@@ -43,7 +43,7 @@
     "@idempot/core": "workspace:*"
   },
   "devDependencies": {
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.25.0",
     "sinon": "^21.1.2"
   }
 }
