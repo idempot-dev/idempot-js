@@ -15,6 +15,7 @@ export {
   shouldProcessRequest,
   getCachedResponse,
   prepareCachedResponse,
+  isSetCookieHeader,
   IDEMPOTENCY_KEY_PROCESSING_MESSAGE
 } from "./validation.js";
 export { withResilience } from "./resilience.js";

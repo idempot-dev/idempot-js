@@ -15,6 +15,7 @@ import {
   shouldProcessRequest,
   getCachedResponse,
   prepareCachedResponse,
+  isSetCookieHeader,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -272,7 +273,9 @@ export const idempotency = (options = {}) => {
         /** @type {Record<string, string>} */
         const responseHeaders = {};
         response.headers.forEach((value, headerKey) => {
-          responseHeaders[headerKey] = value;
+          if (!isSetCookieHeader(headerKey)) {
+            responseHeaders[headerKey] = value;
+          }
         });
 
         try {

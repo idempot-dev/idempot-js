@@ -90,6 +90,16 @@ Expired rows are removed during lookup. Most stores remove at most 10 rows per l
 
 The draft specification leaves this policy to the resource. It only requires the resource to define the policy and publish it: see [SPEC section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-2.3).
 
+## Cookies and replay
+
+The adapters do not store `Set-Cookie` or replay it from existing records. The original response keeps its cookies. A replay keeps cookies that other middleware sets for that request.
+
+An older adapter still stores cookies, even if it loads the fixed `@idempot/core`. If it loads an older core, it can also replay stored cookies.
+
+Expiry prevents replay. It does not guarantee deletion. If you delete an unexpired record, the store can no longer detect a duplicate for that key.
+
+Upgrade every instance that shares a store. To erase old cookies, use the cleanup process for your backend.
+
 ## Field Exclusions
 
 Exclude fields that change on every request but don't affect the outcome:

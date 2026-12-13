@@ -16,6 +16,7 @@ import {
   shouldProcessRequest,
   getCachedResponse,
   prepareCachedResponse,
+  isSetCookieHeader,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -274,10 +275,9 @@ export function idempotency(options = {}) {
           await resilientStore.complete(key, {
             status: res.statusCode,
             headers: Object.fromEntries(
-              Object.entries(res.getHeaders()).map(([k, v]) => [
-                k,
-                /** @type {string} */ (v)
-              ])
+              Object.entries(res.getHeaders())
+                .filter(([name]) => !isSetCookieHeader(name))
+                .map(([k, v]) => [k, /** @type {string} */ (v)])
             ),
             body: capturedBody
           });
