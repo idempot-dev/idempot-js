@@ -326,6 +326,26 @@ test("prepareCachedResponse - adds replay header", (t) => {
   t.end();
 });
 
+test("prepareCachedResponse - excludes stored cookies without changing the record", (t) => {
+  const cookies = Object.freeze(["first=1", "second=2"]);
+  const cached = Object.freeze({
+    status: 202,
+    headers: Object.freeze({ "sEt-CoOkIe": cookies, "x-test": "cached" }),
+    body: "saved response"
+  });
+
+  t.same(prepareCachedResponse(cached), {
+    status: 202,
+    headers: { "x-test": "cached", "x-idempotent-replayed": "true" },
+    body: "saved response"
+  });
+  t.same(cached.headers, {
+    "sEt-CoOkIe": ["first=1", "second=2"],
+    "x-test": "cached"
+  });
+  t.end();
+});
+
 test("prepareCachedResponse - handles empty headers", (t) => {
   const cached = {
     status: 201,

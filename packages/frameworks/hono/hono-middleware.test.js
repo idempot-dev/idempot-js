@@ -7,6 +7,11 @@ import {
   createRaceStubStore,
   RACE_KEY
 } from "../../core/tests/race-store-helper.js";
+import {
+  createCaptureTestStore,
+  TEST_COOKIES,
+  replayTestStores
+} from "../../core/tests/replay-test-stores.js";
 
 // Content negotiation tests
 test("hono - returns markdown format when Accept: text/markdown", async (t) => {
@@ -118,6 +123,60 @@ test("hono - lost race with winner complete replays cached response 200", async 
 
   t.equal(res.status, 200, "loser should get 200 replay");
   t.equal(await res.text(), '{"winner":true}', "replays winner body");
+});
+
+for (const [scenario, store] of replayTestStores()) {
+  test(`hono - keeps only the current cookies on ${scenario}`, async (t) => {
+    const app = new Hono();
+    app.use("/test", async (c, next) => {
+      c.header("Set-Cookie", "current=1");
+      c.header("Set-Cookie", "current=2", { append: true });
+      await next();
+    });
+    app.post("/test", idempotency({ store, required: true }), (c) =>
+      c.body(null, 500)
+    );
+
+    const res = await app.request("/test", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": RACE_KEY
+      },
+      body: "{}"
+    });
+    t.equal(res.status, 202);
+    t.equal(await res.text(), "saved response");
+    t.equal(res.headers.get("x-test"), "cached");
+    t.equal(res.headers.get("x-idempotent-replayed"), "true");
+    t.same(res.headers.getSetCookie(), ["current=1", "current=2"]);
+  });
+}
+
+test("hono - keeps original cookies without storing them", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = new Hono();
+  app.post("/test", idempotency({ store, required: true }), (c) => {
+    for (const cookie of TEST_COOKIES) {
+      c.header("SeT-CoOkIe", cookie, { append: true });
+    }
+    return c.body("sent response", 201, {
+      "Content-Type": "text/plain",
+      "X-Test": "sent"
+    });
+  });
+
+  const res = await app.request("/test", {
+    method: "POST",
+    headers: { "idempotency-key": RACE_KEY },
+    body: "{}"
+  });
+  t.same(res.headers.getSetCookie(), TEST_COOKIES);
+  t.same(await completed, {
+    status: 201,
+    headers: { "content-type": "text/plain", "x-test": "sent" },
+    body: "sent response"
+  });
 });
 
 test("hono - lost race re-lookup finds no record returns 409", async (t) => {

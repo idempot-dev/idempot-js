@@ -6,6 +6,11 @@ import {
   createRaceStubStore,
   RACE_KEY
 } from "../../core/tests/race-store-helper.js";
+import {
+  createCaptureTestStore,
+  TEST_COOKIES,
+  replayTestStores
+} from "../../core/tests/replay-test-stores.js";
 
 test("bun - returns markdown format when Accept: text/markdown", async (t) => {
   const store = new SqliteIdempotencyStore({ path: ":memory:" });
@@ -110,6 +115,43 @@ test("bun - lost race with winner complete replays cached response 200", async (
 
   t.equal(res.status, 200, "loser should get 200 replay");
   t.equal(await res.text(), '{"winner":true}', "replays winner body");
+});
+
+for (const [scenario, store] of replayTestStores()) {
+  test(`bun - keeps only non-cookie stored headers on ${scenario}`, async (t) => {
+    const res = await raceRequest(store);
+    t.equal(res.status, 202);
+    t.equal(await res.text(), "saved response");
+    t.equal(res.headers.get("x-test"), "cached");
+    t.equal(res.headers.get("x-idempotent-replayed"), "true");
+    t.same(res.headers.getSetCookie(), []);
+  });
+}
+
+test("bun - keeps original cookies without storing them", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const handler = idempotency({ store, required: true })(async () => {
+    const headers = new Headers({
+      "content-type": "text/plain",
+      "x-test": "sent"
+    });
+    for (const cookie of TEST_COOKIES) headers.append("SeT-CoOkIe", cookie);
+    return new Response("sent response", { status: 201, headers });
+  });
+
+  const res = await handler(
+    new Request("http://localhost/test", {
+      method: "POST",
+      headers: { "idempotency-key": RACE_KEY },
+      body: "{}"
+    })
+  );
+  t.same(res.headers.getSetCookie(), TEST_COOKIES);
+  t.same(await completed, {
+    status: 201,
+    headers: { "content-type": "text/plain", "x-test": "sent" },
+    body: "sent response"
+  });
 });
 
 test("bun - lost race re-lookup finds no record returns 409", async (t) => {

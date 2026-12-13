@@ -15,6 +15,7 @@ import {
   shouldProcessRequest,
   getCachedResponse,
   prepareCachedResponse,
+  isSetCookieHeader,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -244,7 +245,11 @@ export function idempotency(options = {}) {
       const clonedResponse = c.res.clone();
       const response = {
         status: c.res.status,
-        headers: Object.fromEntries(c.res.headers.entries()),
+        headers: Object.fromEntries(
+          [...c.res.headers.entries()].filter(
+            ([name]) => !isSetCookieHeader(name)
+          )
+        ),
         body: await clonedResponse.text()
       };
 

@@ -7,6 +7,11 @@ import {
   createRaceStubStore,
   RACE_KEY
 } from "../../core/tests/race-store-helper.js";
+import {
+  createCaptureTestStore,
+  TEST_COOKIES,
+  replayTestStores
+} from "../../core/tests/replay-test-stores.js";
 
 // Run shared adapter test suite
 runAdapterTests({
@@ -246,6 +251,65 @@ test("fastify - lost race with winner complete replays cached response 200", asy
 
   t.equal(response.statusCode, 200, "loser should get 200 replay");
   t.equal(response.body, '{"winner":true}', "replays winner body");
+});
+
+for (const [scenario, store] of replayTestStores()) {
+  test(`fastify - keeps only the current cookies on ${scenario}`, async (t) => {
+    const app = Fastify();
+    t.teardown(() => app.close());
+    app.addHook("preHandler", async (_request, reply) => {
+      reply.header("Set-Cookie", ["current=1", "current=2"]);
+    });
+    app.post(
+      "/test",
+      { preHandler: idempotency({ store, required: true }) },
+      async (_request, reply) => reply.code(500).send()
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/test",
+      payload: {},
+      headers: { "idempotency-key": RACE_KEY }
+    });
+    t.equal(response.statusCode, 202);
+    t.equal(response.body, "saved response");
+    t.equal(response.headers["x-test"], "cached");
+    t.equal(response.headers["x-idempotent-replayed"], "true");
+    t.same(response.headers["set-cookie"], ["current=1", "current=2"]);
+  });
+}
+
+test("fastify - keeps original cookies without storing them", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = Fastify();
+  t.teardown(() => app.close());
+  app.post(
+    "/test",
+    { preHandler: idempotency({ store, required: true }) },
+    async (_request, reply) => {
+      reply.header("SeT-CoOkIe", [...TEST_COOKIES]);
+      reply.header("X-Test", "sent");
+      return reply.code(201).send("sent response");
+    }
+  );
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/test",
+    payload: {},
+    headers: { "idempotency-key": RACE_KEY }
+  });
+  t.same(res.headers["set-cookie"], TEST_COOKIES);
+  t.same(await completed, {
+    status: 201,
+    headers: {
+      "content-length": "13",
+      "content-type": "text/plain; charset=utf-8",
+      "x-test": "sent"
+    },
+    body: "sent response"
+  });
 });
 
 test("fastify - lost race re-lookup finds no record returns 409", async (t) => {

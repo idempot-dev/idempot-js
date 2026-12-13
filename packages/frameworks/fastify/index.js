@@ -16,6 +16,7 @@ import {
   shouldProcessRequest,
   getCachedResponse,
   prepareCachedResponse,
+  isSetCookieHeader,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -269,10 +270,9 @@ export function idempotency(options = {}) {
               .complete(meta.idempotencyKey, {
                 status: reply.statusCode,
                 headers: Object.fromEntries(
-                  Object.entries(reply.getHeaders()).map(([k, v]) => [
-                    k,
-                    String(v)
-                  ])
+                  Object.entries(reply.getHeaders())
+                    .filter(([name]) => !isSetCookieHeader(name))
+                    .map(([k, v]) => [k, String(v)])
                 ),
                 body: meta.idempotencyBody || ""
               })

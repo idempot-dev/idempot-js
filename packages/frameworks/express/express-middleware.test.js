@@ -8,6 +8,11 @@ import {
   createRaceStubStore,
   RACE_KEY
 } from "../../core/tests/race-store-helper.js";
+import {
+  createCaptureTestStore,
+  TEST_COOKIES,
+  replayTestStores
+} from "../../core/tests/replay-test-stores.js";
 
 // Content negotiation tests
 test("express - returns markdown format when Accept: text/markdown", async (t) => {
@@ -127,6 +132,10 @@ async function raceRequest(store) {
     res.json({ ok: true })
   );
 
+  return postTestRequest(app);
+}
+
+async function postTestRequest(app) {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
@@ -193,6 +202,50 @@ test("express - lost race with winner complete replays cached response 200", asy
 
   t.equal(response.status, 200, "loser should get 200 replay");
   t.equal(response.body, '{"winner":true}', "replays winner body");
+});
+
+for (const [scenario, store] of replayTestStores()) {
+  test(`express - keeps only the current cookies on ${scenario}`, async (t) => {
+    const app = express();
+    app.use(express.json(), (_req, res, next) => {
+      res.set("Set-Cookie", ["current=1", "current=2"]);
+      next();
+    });
+    app.post("/test", idempotency({ store, required: true }), (_req, res) =>
+      res.status(500).end()
+    );
+
+    const response = await postTestRequest(app);
+    t.equal(response.status, 202);
+    t.equal(response.body, "saved response");
+    t.equal(response.headers["x-test"], "cached");
+    t.equal(response.headers["x-idempotent-replayed"], "true");
+    t.same(response.headers["set-cookie"], ["current=1", "current=2"]);
+  });
+}
+
+test("express - keeps original cookies without storing them", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = express();
+  app.disable("x-powered-by");
+  app.disable("etag");
+  app.use(express.json());
+  app.post("/test", idempotency({ store, required: true }), (_req, res) => {
+    res.set({ "SeT-CoOkIe": [...TEST_COOKIES], "X-Test": "sent" });
+    res.status(201).type("text/plain").send("sent response");
+  });
+
+  const res = await postTestRequest(app);
+  t.same(res.headers["set-cookie"], TEST_COOKIES);
+  t.same(await completed, {
+    status: 201,
+    headers: {
+      "content-length": 13,
+      "content-type": "text/plain; charset=utf-8",
+      "x-test": "sent"
+    },
+    body: "sent response"
+  });
 });
 
 test("express - lost race re-lookup finds no record returns 409", async (t) => {
