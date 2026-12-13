@@ -7,13 +7,15 @@ on:
     branches: [main]
   schedule:
     - cron: '0 0 * * *'  # Daily at midnight
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   link-checker:
     name: Link Checker
     runs-on: ubuntu-latest
-    permissions:
-      issues: write  # Required for creating issues from file
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,27 +34,22 @@ jobs:
       - name: Build docs
         run: pnpm run docs:build
 
-      - name: Link Checker
-        id: lychee
-        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
-        with:
-          # Check all files in the built site
-          args: |
-            docs/.vitepress/dist
-            --root-dir docs/.vitepress/dist
-            --exclude "^file://"
-            --accept '200..=299,403'
-          # Don't fail action on broken links (we'll create an issue instead)
-          fail: false
-          # Output format
-          format: markdown
-          # Output file path
-          output: lychee/out.md
+      - name: Install Lychee
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            -o lychee.tar.gz \
+            https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz
+          echo '1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  lychee.tar.gz' | sha256sum --check
+          mkdir lychee
+          tar -xzf lychee.tar.gz -C lychee --strip-components=1
+          ./lychee/lychee --version
+          echo "$RUNNER_TEMP/lychee" >> "$GITHUB_PATH"
 
-      - name: Create Issue From File
-        if: steps.lychee.outputs.exit_code != 0
-        uses: peter-evans/create-issue-from-file@fca9117c27cdc29c6c4db3b86c48e4115a786710 # v6.0.0
-        with:
-          title: Link Checker Report
-          content-filepath: ./lychee/out.md
-          labels: report, automated issue
+      - name: Check internal links
+        run: ./scripts/link-check.sh internal
+
+      - name: Check live links
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: ./scripts/link-check.sh external
