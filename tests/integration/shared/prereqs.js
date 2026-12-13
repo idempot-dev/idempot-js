@@ -8,8 +8,8 @@ const mysql = require("mysql2/promise");
 import Redis from "ioredis";
 import { readPort } from "./env.js";
 import { POSTGRES_PORT } from "./postgres.js";
+import { DEFAULT_REDIS_PORT, REDIS_PORT } from "./redis.js";
 
-const REDIS_PORT = 6379;
 const MYSQL_PORT = readPort("MYSQL_PORT", 3307);
 const MAX_RETRIES = 30;
 const RETRY_INTERVAL_MS = 1000;
@@ -218,6 +218,13 @@ async function checkPrereqs() {
   const postgresUp = await checkPostgres();
   const redisUp = await checkRedis();
   const mysqlUp = await checkMysql();
+
+  if (!redisUp && REDIS_PORT !== DEFAULT_REDIS_PORT) {
+    error(
+      `Start Redis on the configured port ${REDIS_PORT} before running integration tests.`
+    );
+    return false;
+  }
 
   if (!postgresUp || !redisUp || !mysqlUp) {
     log("Services not reachable. Attempting to start containers...");

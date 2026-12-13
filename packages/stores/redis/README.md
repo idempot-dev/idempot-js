@@ -30,6 +30,18 @@ process.on("SIGINT", async () => {
 });
 ```
 
+## Redis configuration
+
+Use an ioredis `Redis` client with standalone Redis. The store does not support Redis Cluster.
+
+The client needs [`EVAL`](https://redis.io/docs/latest/commands/eval/) and `SET` access to both `<prefix><key>` and `fingerprint:<fingerprint>`, including any ioredis `keyPrefix`. Keep the record and index key patterns separate. For example, do not set the store prefix to `fingerprint:`.
+
+A successful claim writes the record and its fingerprint entry in one script execution. If the connection drops before the reply, the caller cannot tell whether Redis applied the write. [ioredis can resend the script on reconnect](https://github.com/redis/ioredis#auto-reconnect). If the record expires before the resend, Redis can accept a new claim and replace the fingerprint entry.
+
+To disable automatic resends, set `autoResendUnfulfilledCommands: false` on the client. Set a finite `commandTimeout` to bound the caller's wait. A timeout does not undo a write Redis already applied.
+
+The [ioredis offline queue](https://github.com/redis/ioredis#offline-queue) is separate from resends. A queued command can still run after reconnect, even if the caller times out. Set `enableOfflineQueue: false` to fail commands instead of queueing them when the client cannot send them.
+
 ## API
 
 ### `new RedisIdempotencyStore(options)`
@@ -43,7 +55,7 @@ Creates a new Redis store.
 
 ### `store.lookup(key, fingerprint)`
 
-Look up an idempotency record by key and fingerprint. Returns `{byKey, byFingerprint}`.
+Look up a record by key and fingerprint. Returns `{byKey, byFingerprint}`. The fingerprint lookup returns `null` if the referenced record is missing or has a different fingerprint.
 
 ### `store.startProcessing(key, fingerprint, ttlMs)`
 

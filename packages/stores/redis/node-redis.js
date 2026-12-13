@@ -7,6 +7,14 @@
 
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
+const CLAIM_AND_INDEX = `
+  if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
+    return 'exists'
+  end
+  redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+  return 'claimed'
+`;
+
 /**
  * @typedef {Object} RedisIdempotencyStoreOptions
  * @property {Redis} client - The Redis client instance
@@ -71,7 +79,10 @@ export class RedisIdempotencyStore {
     let byFingerprint = null;
     if (fpKeyJson) {
       const recordJson = await this.client.get(`${this.prefix}${fpKeyJson}`);
-      byFingerprint = recordJson ? JSON.parse(recordJson) : null;
+      const record = recordJson ? JSON.parse(recordJson) : null;
+      if (record?.fingerprint === fingerprint) {
+        byFingerprint = record;
+      }
     }
 
     return { byKey, byFingerprint };
@@ -94,44 +105,23 @@ export class RedisIdempotencyStore {
 
     const ttlSeconds = Math.ceil(ttlMs / 1000);
 
-    // Atomically claim the key so only one concurrent request wins. SET ... NX
-    // resolves "OK" for the winner only; the loser gets null and surfaces the
-    // conflict via IdempotencyKeyExistsError (mirrors the SQL stores' integrity
-    // error translation), routing the loser to 409/200 in the middleware.
-    const pipeline = this.client.pipeline();
-    pipeline.set(
+    const result = await this.client.eval(
+      CLAIM_AND_INDEX,
+      2,
       `${this.prefix}${key}`,
+      `fingerprint:${fingerprint}`,
       JSON.stringify(record),
-      "EX",
-      ttlSeconds,
-      "NX"
+      key,
+      ttlSeconds
     );
-    // Fingerprint index is non-unique (multiple keys may share a fingerprint,
-    // matching the SQL stores), so it is a plain SET, not NX.
-    pipeline.set(`fingerprint:${fingerprint}`, key, "EX", ttlSeconds);
-    const results = await pipeline.exec();
 
-    if (!results) {
-      throw new Error("Redis pipeline failed");
-    }
-
-    // ioredis exec returns [err, result] per command; surface a real driver
-    // error (infra failure -> 503) rather than misreporting it as a conflict.
-    const [keyErr, keyResult] = results[0];
-    if (keyErr) {
-      throw keyErr;
-    }
-    if (keyResult !== "OK") {
+    if (result === "exists") {
       throw new IdempotencyKeyExistsError(
         `Idempotency key already exists: ${key}`
       );
     }
-    // The fingerprint-index SET shares the same pipeline; surface its driver
-    // error too, so a partial write (key claimed, index missing) is not
-    // reported as success and silently bypasses byFingerprint dedup.
-    const [fpErr] = results[1] ?? [];
-    if (fpErr) {
-      throw fpErr;
+    if (result !== "claimed") {
+      throw new Error("Unexpected Redis claim reply");
     }
   }
 

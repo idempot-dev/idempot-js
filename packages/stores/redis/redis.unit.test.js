@@ -32,10 +32,14 @@ test("RedisIdempotencyStore - loser does not overwrite winner's record", async (
   const store = new RedisIdempotencyStore({ client });
 
   await store.startProcessing(RACE_KEY, RACE_FP, 60000);
+  const winningRecord = await client.get(`idempotency:${RACE_KEY}`);
   await t.rejects(
-    store.startProcessing(RACE_KEY, RACE_FP, 60000),
+    store.startProcessing(RACE_KEY, "other-fingerprint", 60000),
     IdempotencyKeyExistsError
   );
+  t.equal(await client.get(`idempotency:${RACE_KEY}`), winningRecord);
+  t.equal(await client.get(`fingerprint:${RACE_FP}`), RACE_KEY);
+  t.equal(await client.get("fingerprint:other-fingerprint"), null);
 
   const result = await store.lookup(RACE_KEY, RACE_FP);
   t.equal(
@@ -124,114 +128,64 @@ test("RedisIdempotencyStore - handles pipeline errors gracefully", async (t) => 
   t.end();
 });
 
-test("RedisIdempotencyStore - startProcessing throws when pipeline returns null", async (t) => {
+test("RedisIdempotencyStore - claim script receives two keys, a raw pointer, and the rounded TTL", async (t) => {
   const client = createFakeRedisClient();
-  sinon.replace(
-    client,
-    "pipeline",
-    sinon.fake.returns({
-      set: () => {},
-      exec: sinon.fake.resolves(null)
-    })
-  );
-  t.teardown(() => sinon.restore());
+  const store = new RedisIdempotencyStore({ client, prefix: "custom:" });
 
-  const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("test-key", "test-fp", 1501);
 
-  try {
-    await store.startProcessing("test-key", "test-fp", 60000);
-    t.fail("should have thrown");
-  } catch (err) {
-    t.match(
-      err.message,
-      /pipeline failed/i,
-      "should throw on null pipeline result"
-    );
-  }
-  t.end();
+  const args = client.eval.firstCall?.args;
+  t.same(args?.slice(1, 4), [2, "custom:test-key", "fingerprint:test-fp"]);
+  t.same(args?.slice(5), ["test-key", 2]);
 });
 
-test("RedisIdempotencyStore - startProcessing propagates a real driver error", async (t) => {
+test("RedisIdempotencyStore - claim script rejects an unexpected reply as an infrastructure error", async (t) => {
+  const client = createFakeRedisClient();
+  client.eval = sinon.fake.resolves(null);
+  const store = new RedisIdempotencyStore({ client });
+
+  const error = await store
+    .startProcessing("test-key", "test-fp", 60000)
+    .catch((error) => error);
+
+  t.type(error, Error);
+  t.notOk(error instanceof IdempotencyKeyExistsError);
+});
+
+test("RedisIdempotencyStore - claim script propagates a connection error without retrying", async (t) => {
   const client = createFakeRedisClient();
   const driverError = new Error("Connection is closed");
-  sinon.replace(
-    client,
-    "pipeline",
-    sinon.fake.returns({
-      set: () => {},
-      exec: sinon.fake.resolves([
-        [driverError, undefined],
-        [null, "OK"]
-      ])
-    })
-  );
-  t.teardown(() => sinon.restore());
-
+  client.eval = sinon.fake.rejects(driverError);
   const store = new RedisIdempotencyStore({ client });
 
-  try {
-    await store.startProcessing("test-key", "test-fp", 60000);
-    t.fail("should have thrown");
-  } catch (err) {
-    t.equal(
-      err,
-      driverError,
-      "should propagate the driver error, not a conflict"
-    );
-  }
-  t.end();
+  const error = await store
+    .startProcessing("test-key", "test-fp", 60000)
+    .catch((error) => error);
+
+  t.equal(error, driverError);
+  t.equal(client.eval.callCount, 1);
+  t.equal(await client.get("idempotency:test-key"), null);
+  t.equal(await client.get("fingerprint:test-fp"), null);
 });
 
-test("RedisIdempotencyStore - startProcessing propagates a fingerprint-index driver error", async (t) => {
+test("RedisIdempotencyStore - claim script propagates an index write error and preserves the record", async (t) => {
   const client = createFakeRedisClient();
-  const fpError = new Error(
-    "WRONGTYPE Operation against a key holding the wrong kind of value"
+  const driverError = new Error("Redis denied the fingerprint write");
+  client.eval = sinon.fake(
+    async (_script, _keyCount, recordKey, _indexKey, record, _key, ttl) => {
+      await client.setex(recordKey, ttl, record);
+      throw driverError;
+    }
   );
-  sinon.replace(
-    client,
-    "pipeline",
-    sinon.fake.returns({
-      set: () => {},
-      exec: sinon.fake.resolves([
-        [null, "OK"],
-        [fpError, undefined]
-      ])
-    })
-  );
-  t.teardown(() => sinon.restore());
-
   const store = new RedisIdempotencyStore({ client });
 
-  try {
-    await store.startProcessing("test-key", "test-fp", 60000);
-    t.fail("should have thrown");
-  } catch (err) {
-    t.equal(
-      err,
-      fpError,
-      "should propagate the fingerprint-index driver error"
-    );
-  }
-  t.end();
-});
+  const error = await store
+    .startProcessing("test-key", "test-fp", 60000)
+    .catch((error) => error);
 
-test("RedisIdempotencyStore - startProcessing tolerates a missing fingerprint result slot", async (t) => {
-  const client = createFakeRedisClient();
-  sinon.replace(
-    client,
-    "pipeline",
-    sinon.fake.returns({
-      set: () => {},
-      exec: sinon.fake.resolves([[null, "OK"]])
-    })
-  );
-  t.teardown(() => sinon.restore());
-
-  const store = new RedisIdempotencyStore({ client });
-
-  await store.startProcessing("test-key", "test-fp", 60000);
-  t.pass("should not throw when the fingerprint result slot is absent");
-  t.end();
+  t.equal(error, driverError);
+  t.equal((await store.lookup("test-key", "test-fp")).byKey?.key, "test-key");
+  t.equal(await client.get("fingerprint:test-fp"), null);
 });
 
 test("RedisIdempotencyStore - complete throws when TTL is expired", async (t) => {
@@ -272,5 +226,6 @@ test("RedisIdempotencyStore - lookup handles deleted fingerprint record", async 
     null,
     "byFingerprint should be null when record deleted"
   );
+  t.equal(await client.get("fingerprint:fp-1"), "key-1");
   t.end();
 });
