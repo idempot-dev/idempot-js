@@ -47,39 +47,38 @@ export function createFakeRedisClient() {
 
     quit: sinon.fake.resolves(undefined),
 
-    pipeline: sinon.fake(() => {
-      const commands = [];
-      const pipelineObj = {
-        get: (key) => {
-          commands.push(["get", key]);
-          return pipelineObj;
+    eval: sinon.fake(
+      async (
+        _script,
+        _keyCount,
+        recordKey,
+        indexKey,
+        record,
+        key,
+        ttlSeconds
+      ) => {
+        if (store.has(recordKey)) return "exists";
+        const expiresAt = Date.now() + ttlSeconds * 1000;
+        store.set(recordKey, record);
+        store.set(indexKey, key);
+        store.expiryTimers.set(recordKey, expiresAt);
+        store.expiryTimers.set(indexKey, expiresAt);
+        return "claimed";
+      }
+    ),
+
+    pipeline() {
+      const keys = [];
+      return {
+        get(key) {
+          keys.push(key);
+          return this;
         },
-        set: (key, value, ...flags) => {
-          commands.push(["set", key, value, ...flags]);
-          return pipelineObj;
-        },
-        exec: sinon.fake(async () => {
-          const results = [];
-          for (const [cmd, ...args] of commands) {
-            if (cmd === "get") {
-              const val = store.get(args[0]) ?? null;
-              results.push([null, val]);
-            } else if (cmd === "set") {
-              const [skey, svalue, , sttl, nx] = args;
-              if (nx === "NX" && store.has(skey)) {
-                results.push([null, null]);
-              } else {
-                store.set(skey, svalue);
-                store.expiryTimers.set(skey, Date.now() + sttl * 1000);
-                results.push([null, "OK"]);
-              }
-            }
-          }
-          return results;
-        })
+        async exec() {
+          return keys.map((key) => [null, store.get(key) ?? null]);
+        }
       };
-      return pipelineObj;
-    })
+    }
   };
 
   return client;
