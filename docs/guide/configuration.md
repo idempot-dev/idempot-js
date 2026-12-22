@@ -179,8 +179,10 @@ app.post("/orders", idempotency({ store }), async (req, res) => {
 ```javascript
 import { idempotency } from "@idempot/hono-middleware";
 import { RedisIdempotencyStore } from "@idempot/redis-store";
+import Redis from "ioredis";
 
-const store = new RedisIdempotencyStore({ host: "redis.internal" });
+const redis = new Redis({ host: "redis.internal" });
+const store = new RedisIdempotencyStore({ client: redis });
 
 app.post(
   "/webhooks",
