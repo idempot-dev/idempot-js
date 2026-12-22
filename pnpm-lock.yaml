@@ -90,8 +90,8 @@ importers:
         specifier: ^3.1.0
         version: 3.1.0(typescript@6.0.3)
       mysql2:
-        specifier: ^3.24.6
-        version: 3.24.6(@types/node@20.19.37)
+        specifier: ^3.27.0
+        version: 3.27.0(@types/node@20.19.37)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -198,8 +198,8 @@ importers:
         version: link:../../core
     devDependencies:
       mysql2:
-        specifier: ^3.24.6
-        version: 3.24.6(@types/node@20.19.37)
+        specifier: ^3.27.0
+        version: 3.27.0(@types/node@20.19.37)
       sinon:
         specifier: ^21.1.2
         version: 21.1.2
@@ -3247,18 +3247,14 @@ packages:
     engines: {node: '>=16 || ^14.17', yarn: '>=1.0.0'}
     hasBin: true
 
-  mysql2@3.24.6:
-    resolution: {integrity: sha512-enu73KhbAua2L3dIxjc6qg6ZJ7H3pt1BImZASWNWY5xSsmJ1ZuUPULTDGXgmJbI61vb+nJAG19IZclIq19UidQ==}
+  mysql2@3.27.0:
+    resolution: {integrity: sha512-KpQtTHxL5zxnAgkxeTGxqD7IJozLIXleWLXw814ic07jY/+1N6r2CFjdvzdwGmN8hmKRbkFzWSPigEhpubliLw==}
     engines: {node: '>= 8.0'}
     peerDependencies:
       '@types/node': '>= 8'
 
   mz@2.7.0:
     resolution: {integrity: sha512-z81GNO7nnYMEhrGh9LeymoE4+Yr0Wn5McHIZMK5cfQCl+NDX08sCZgUc9/6MHni9IWuFLm1Z3HTCXu2z9fN62Q==}
-
-  named-placeholders@1.1.6:
-    resolution: {integrity: sha512-Tz09sEL2EEuv5fFowm419c1+a/jSMiBjI9gHxVLrVdbUkkNUUfjsVYs9pVZu5oCon/kmRh9TfLEObFtkVxmY0w==}
-    engines: {node: '>=8.0.0'}
 
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
@@ -4211,8 +4207,8 @@ packages:
   sprintf-js@1.0.3:
     resolution: {integrity: sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g==}
 
-  sql-escaper@1.5.2:
-    resolution: {integrity: sha512-6CKD38c31SENivxOADeMNLdukOnUxUcflKtzVWzace7Riv1v7cAEym5Cx9Q7gYZ3ezIJI7ZpqecQq8cqNeSSFg==}
+  sql-escaper@1.10.5:
+    resolution: {integrity: sha512-DotNgN3M23/3vqZnryYwphKRx5gzKLgc/9jVQ73ZaD3JkgTvqLJh2dc+pXH//EbLbvORU9ibedWFbKUN389EFg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
 
   ssri@13.0.1:
@@ -8031,7 +8027,7 @@ snapshots:
       - supports-color
       - typescript
 
-  mysql2@3.24.6(@types/node@20.19.37):
+  mysql2@3.27.0(@types/node@20.19.37):
     dependencies:
       '@types/node': 20.19.37
       aws-ssl-profiles: 1.1.2
@@ -8039,18 +8035,13 @@ snapshots:
       iconv-lite: 0.7.3
       long: 5.3.2
       lru.min: 1.1.5
-      named-placeholders: 1.1.6
-      sql-escaper: 1.5.2
+      sql-escaper: 1.10.5
 
   mz@2.7.0:
     dependencies:
       any-promise: 1.3.0
       object-assign: 4.1.1
       thenify-all: 1.6.0
-
-  named-placeholders@1.1.6:
-    dependencies:
-      lru.min: 1.1.5
 
   nanoid@3.3.20: {}
 
@@ -9028,7 +9019,7 @@ snapshots:
 
   sprintf-js@1.0.3: {}
 
-  sql-escaper@1.5.2: {}
+  sql-escaper@1.10.5: {}
 
   ssri@13.0.1:
     dependencies:

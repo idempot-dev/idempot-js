@@ -168,6 +168,7 @@ async function verifyMysqlConnection(maxRetries = 10) {
         database: "test",
         user: "idempot",
         password: "idempot",
+        allowPublicKeyRetrieval: true,
         connectTimeout: 5000
       });
       try {

@@ -49,6 +49,8 @@ The store creates a table named `idempotency_records` with:
 
 Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 
+> **mysql2 >= 3.26:** mysql2 refuses the `caching_sha2_password` RSA public-key handshake (the MySQL 8 default) over connections without TLS. Enable TLS with the `ssl` option, or provide the server key with `serverPublicKey`. `allowPublicKeyRetrieval: true` also works, but lets anyone on the network path substitute their own key and recover the password.
+
 **Common Options:**
 
 - `connectionString`: MySQL connection string (e.g., `mysql://user:pass@host:port/db`)

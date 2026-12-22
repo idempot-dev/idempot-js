@@ -18,6 +18,7 @@ async function createStore() {
     port: 3306,
     user: "idempot",
     password: "idempot",
+    allowPublicKeyRetrieval: true,
     database: "test"
   });
   await connection.query("DROP TABLE IF EXISTS idempotency_records");
@@ -42,6 +43,7 @@ async function teardownStore(state) {
         port: 3306,
         user: "idempot",
         password: "idempot",
+        allowPublicKeyRetrieval: true,
         database: "test"
       });
       await connection.query("DROP TABLE IF EXISTS idempotency_records");
