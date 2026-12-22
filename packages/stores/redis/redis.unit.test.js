@@ -229,3 +229,13 @@ test("RedisIdempotencyStore - lookup handles deleted fingerprint record", async 
   t.equal(await client.get("fingerprint:fp-1"), "key-1");
   t.end();
 });
+
+test("RedisIdempotencyStore - constructor throws without a client", async (t) => {
+  const expected = /requires a `client` option/;
+
+  t.throws(() => new RedisIdempotencyStore(), expected);
+  t.throws(
+    () => new RedisIdempotencyStore({ host: "redis.internal" }),
+    expected
+  );
+});
