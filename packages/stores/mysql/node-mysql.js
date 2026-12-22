@@ -63,7 +63,12 @@ export class MysqlIdempotencyStore {
    * @param {MysqlIdempotencyStoreOptions} [options]
    */
   constructor(options = {}) {
-    const { tableName = "idempotency_records", pool, ...poolOptions } = options;
+    const {
+      tableName = "idempotency_records",
+      pool,
+      connectionString,
+      ...poolOptions
+    } = options;
     this.tableName = tableName;
     if (pool) {
       this.pool = pool;
@@ -71,6 +76,7 @@ export class MysqlIdempotencyStore {
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
       this.pool = mysql.createPool({
+        uri: connectionString,
         ...poolOptions,
         // The store owns this pool and all its queries bind values as
         // placeholders, so batching the lookup into one round trip is safe.
