@@ -281,3 +281,19 @@ test("MysqlIdempotencyStore - startProcessing reclaims an expired row for the sa
   await store.close();
   t.end();
 });
+
+test("MysqlIdempotencyStore - passes connectionString to mysql2", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connectionString: "mysql://u:p@db.example.invalid:3999/x"
+  });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.pool.config.connectionConfig, {
+    host: "db.example.invalid",
+    port: 3999,
+    user: "u",
+    password: "p",
+    database: "x",
+    multipleStatements: true
+  });
+});
