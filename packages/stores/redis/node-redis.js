@@ -46,6 +46,11 @@ export class RedisIdempotencyStore {
    * @param {RedisIdempotencyStoreOptions} options
    */
   constructor(options) {
+    if (!options?.client) {
+      throw new Error(
+        "RedisIdempotencyStore requires a `client` option: an ioredis instance"
+      );
+    }
     this.client = options.client;
     this.prefix = options.prefix ?? "idempotency:";
   }
