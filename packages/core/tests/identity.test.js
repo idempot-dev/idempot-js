@@ -139,6 +139,16 @@ test("deriveScopeToken - an absent principal is the route-only token", async (t)
   t.equal(emptyPrincipal, routeOnly, "an empty string should fall back");
 });
 
+test("deriveScopeToken - a non-string principal is rejected", async (t) => {
+  for (const principal of [0, 42, {}, { id: "alice" }, ["alice"], false]) {
+    await t.rejects(
+      deriveScopeToken({ method: "POST", url: "/orders", principal }),
+      TypeError,
+      `principal ${JSON.stringify(principal)} should not be stringified into a scope`
+    );
+  }
+});
+
 test("deriveScopeToken - a principal cannot impersonate the route", async (t) => {
   const withPrincipal = await deriveScopeToken({
     method: "POST",

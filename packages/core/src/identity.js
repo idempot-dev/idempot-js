@@ -37,12 +37,17 @@ function routeOf(url) {
  * principal that owns it when one is configured. A principal of `undefined`,
  * `null` or the empty string is treated as absent, so a principal source that
  * can return `''` produces the shared route-only scope rather than isolation.
+ * Any other non-string principal throws, because joining it would collapse
+ * distinct callers into one scope.
  * @param {{method: string, url: string, principal?: string | null}} request
  * @returns {Promise<string>} 64 bit hash as 16 lowercase hex characters
  */
 export async function deriveScopeToken({ method, url, principal }) {
   const parts = [SCOPE_VERSION, method.toUpperCase(), routeOf(url)];
-  if (principal) {
+  if (principal !== undefined && principal !== null && principal !== "") {
+    if (typeof principal !== "string") {
+      throw new TypeError("principal must be a string, null or undefined");
+    }
     parts.push(principal);
   }
   return hash64(parts.join("\n"));
