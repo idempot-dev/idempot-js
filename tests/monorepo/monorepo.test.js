@@ -1,7 +1,8 @@
 import { test } from "tap";
-import { readFileSync, existsSync } from "fs";
+import { execFileSync } from "child_process";
+import { readFileSync, existsSync, readdirSync } from "fs";
 import { fileURLToPath } from "url";
-import { dirname, join } from "path";
+import { dirname, join, posix } from "path";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -151,5 +152,37 @@ test("each package has valid package.json", async (t) => {
     t.ok(packageJson.type === "module", `${pkgDir}: is ESM (type: module)`);
     t.ok(packageJson.exports, `${pkgDir}: has exports field`);
     t.ok(packageJson.scripts, `${pkgDir}: has scripts field`);
+  }
+});
+
+test("published packages include every file that they import", async (t) => {
+  const packageDirs = ["core", "frameworks", "stores"].flatMap((group) => {
+    const groupDir = join(rootDir, "packages", group);
+    return group === "core"
+      ? [groupDir]
+      : readdirSync(groupDir).map((name) => join(groupDir, name));
+  });
+
+  for (const pkgDir of packageDirs) {
+    if (!existsSync(join(pkgDir, "package.json"))) continue;
+
+    const { files } = JSON.parse(
+      execFileSync("pnpm", ["pack", "--dry-run", "--json"], {
+        cwd: pkgDir,
+        encoding: "utf-8"
+      })
+    );
+    const packed = new Set(files.map((file) => file.path));
+
+    for (const file of packed) {
+      if (!file.endsWith(".js")) continue;
+      const source = readFileSync(join(pkgDir, file), "utf-8");
+      for (const [, specifier] of source.matchAll(
+        /^(?:import|export)\b[^;]*?["'](\.[^"']+)["']/gm
+      )) {
+        const target = posix.join(posix.dirname(file), specifier);
+        t.ok(packed.has(target), `${pkgDir}: ${file} imports ${target}`);
+      }
+    }
   }
 });

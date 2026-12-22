@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js",
+    "prepared-statement-pool.js",
     "types",
     "README.md",
     "LICENSE"
