@@ -297,3 +297,24 @@ test("MysqlIdempotencyStore - passes connectionString to mysql2", async (t) => {
     multipleStatements: true
   });
 });
+
+test("MysqlIdempotencyStore - passes top-level options to mysql2", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    host: "db.example.invalid",
+    connectionLimit: 3
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.pool.config.connectionConfig.host, "db.example.invalid");
+  t.equal(store.pool.pool.config.connectionLimit, 3);
+});
+
+test("MysqlIdempotencyStore - connection option", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connection: { host: "db.example.invalid", connectionLimit: 3 }
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.pool.config.connectionConfig.host, "localhost");
+  t.equal(store.pool.pool.config.connectionLimit, 10);
+});
