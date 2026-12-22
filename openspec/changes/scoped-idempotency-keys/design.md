@@ -126,6 +126,9 @@ string or a principal value can contain a newline; hashing first removes the bou
 and the token in the key is byte-identical to the token in the fingerprint, so a row reached
 through either index visibly belongs to one scope.
 
+Inside the token, the version, method, route and principal are JSON-encoded as one array
+before hashing, so a newline in the route or principal cannot move a field boundary.
+
 ### 3. Principal scope is opt-in and separate from the route
 
 A new `scope` option takes a function of the framework's request object and returns a string,

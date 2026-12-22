@@ -149,6 +149,39 @@ test("deriveScopeToken - a non-string principal is rejected", async (t) => {
   }
 });
 
+test("deriveScopeToken - a newline in the route cannot stand in for a principal", async (t) => {
+  const withPrincipal = await deriveScopeToken({
+    method: "POST",
+    url: "/orders",
+    principal: "alice"
+  });
+  const newlineRoute = await deriveScopeToken({
+    method: "POST",
+    url: "/orders\nalice"
+  });
+  const newlinePrincipal = await deriveScopeToken({
+    method: "POST",
+    url: "/orders",
+    principal: "a\nb"
+  });
+  const splitPrincipal = await deriveScopeToken({
+    method: "POST",
+    url: "/orders\na",
+    principal: "b"
+  });
+
+  t.not(
+    newlineRoute,
+    withPrincipal,
+    "a route newline must not add a principal"
+  );
+  t.not(
+    newlinePrincipal,
+    splitPrincipal,
+    "a principal newline must not move into the route"
+  );
+});
+
 test("deriveScopeToken - a principal cannot impersonate the route", async (t) => {
   const withPrincipal = await deriveScopeToken({
     method: "POST",

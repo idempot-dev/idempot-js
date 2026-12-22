@@ -43,14 +43,23 @@ function routeOf(url) {
  * @returns {Promise<string>} 64 bit hash as 16 lowercase hex characters
  */
 export async function deriveScopeToken({ method, url, principal }) {
-  const parts = [SCOPE_VERSION, method.toUpperCase(), routeOf(url)];
-  if (principal !== undefined && principal !== null && principal !== "") {
-    if (typeof principal !== "string") {
-      throw new TypeError("principal must be a string, null or undefined");
-    }
-    parts.push(principal);
+  if (
+    principal !== undefined &&
+    principal !== null &&
+    principal !== "" &&
+    typeof principal !== "string"
+  ) {
+    throw new TypeError("principal must be a string, null or undefined");
   }
-  return hash64(parts.join("\n"));
+  // JSON encoding keeps field boundaries unambiguous when a value contains a newline.
+  return hash64(
+    JSON.stringify([
+      SCOPE_VERSION,
+      method.toUpperCase(),
+      routeOf(url),
+      principal || null
+    ])
+  );
 }
 
 /**
