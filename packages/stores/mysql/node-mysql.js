@@ -26,7 +26,7 @@ function poolSupportsMultipleStatements(pool) {
 }
 
 /**
- * @typedef {Object} MysqlIdempotencyStoreOptions
+ * @typedef {Object} MysqlIdempotencyStoreOwnOptions
  * @property {string} [connectionString] - MySQL connection string
  * @property {string} [host] - MySQL host
  * @property {number} [port] - MySQL port
@@ -34,8 +34,13 @@ function poolSupportsMultipleStatements(pool) {
  * @property {string} [password] - MySQL password
  * @property {string} [database] - MySQL database
  * @property {string} [tableName] - MySQL table name (default: "idempotency_records")
- * @property {import("mysql2/promise").PoolOptions} [connection] - Additional pool options
+ * @property {import("mysql2/promise").PoolOptions} [connection] - Additional pool options.
+ *   Top-level options take precedence.
  * @property {import("mysql2/promise").Pool} [pool] - Optional pre-configured pool (for testing)
+ */
+
+/**
+ * @typedef {MysqlIdempotencyStoreOwnOptions & import("mysql2/promise").PoolOptions} MysqlIdempotencyStoreOptions
  */
 
 /**
@@ -67,6 +72,7 @@ export class MysqlIdempotencyStore {
       tableName = "idempotency_records",
       pool,
       connectionString,
+      connection,
       ...poolOptions
     } = options;
     this.tableName = tableName;
@@ -76,8 +82,13 @@ export class MysqlIdempotencyStore {
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
       this.pool = mysql.createPool({
-        uri: connectionString,
-        ...poolOptions,
+        ...connection,
+        // An unset top-level option must not hide the value in connection.
+        ...Object.fromEntries(
+          Object.entries({ uri: connectionString, ...poolOptions }).filter(
+            ([, value]) => value !== undefined
+          )
+        ),
         // The store owns this pool and all its queries bind values as
         // placeholders, so batching the lookup into one round trip is safe.
         multipleStatements: true

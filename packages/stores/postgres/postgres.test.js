@@ -260,13 +260,51 @@ test("PostgresIdempotencyStore - passes top-level options to the pool and the de
   await connected;
 });
 
-test("PostgresIdempotencyStore - connection option", async (t) => {
+test("PostgresIdempotencyStore - passes the connection option to the pool and the dedicated clients", async (t) => {
+  const { server, port } = await listen(t);
+  const connected = once(server, "connection");
   const store = new OwnedPoolStore({
-    connection: { host: "127.0.0.1", max: 3 },
+    connection: { host: "127.0.0.1", port, max: 3 }
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.options.host, "127.0.0.1");
+  t.equal(store.pool.options.max, 3);
+  await connected;
+});
+
+test("PostgresIdempotencyStore - top-level options take precedence over the connection option", async (t) => {
+  const store = new OwnedPoolStore({
+    host: "top.example.invalid",
+    connection: { host: "nested.example.invalid", max: 3 },
     preparedPoolSize: 0
   });
   t.teardown(() => store.close());
 
-  t.equal(store.pool.options.host, undefined);
-  t.equal(store.pool.options.max, 10);
+  t.match(store.pool.options, { host: "top.example.invalid", max: 3 });
+});
+
+test("PostgresIdempotencyStore - connectionString overrides separate fields, also from the connection option", async (t) => {
+  const { server, port } = await listen(t);
+  const connected = once(server, "connection");
+  const store = new OwnedPoolStore({
+    host: "127.0.0.1",
+    port: 1,
+    connection: { connectionString: `postgres://u:p@127.0.0.1:${port}/x` }
+  });
+  t.teardown(() => store.close());
+
+  // Only the port in the connection string has a listener.
+  await connected;
+});
+
+test("PostgresIdempotencyStore - an undefined top-level option keeps the value in the connection option", async (t) => {
+  const store = new OwnedPoolStore({
+    host: undefined,
+    connection: { host: "nested.example.invalid" },
+    preparedPoolSize: 0
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.options.host, "nested.example.invalid");
 });

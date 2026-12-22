@@ -309,12 +309,71 @@ test("MysqlIdempotencyStore - passes top-level options to mysql2", async (t) => 
   t.equal(store.pool.pool.config.connectionLimit, 3);
 });
 
-test("MysqlIdempotencyStore - connection option", async (t) => {
+test("MysqlIdempotencyStore - passes the connection option to mysql2", async (t) => {
   const store = new MysqlIdempotencyStore({
     connection: { host: "db.example.invalid", connectionLimit: 3 }
   });
   t.teardown(() => store.close());
 
-  t.equal(store.pool.pool.config.connectionConfig.host, "localhost");
-  t.equal(store.pool.pool.config.connectionLimit, 10);
+  t.equal(store.pool.pool.config.connectionConfig.host, "db.example.invalid");
+  t.equal(store.pool.pool.config.connectionLimit, 3);
+});
+
+test("MysqlIdempotencyStore - top-level options take precedence over the connection option", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connectionString: "mysql://top.example.invalid/x",
+    connectionLimit: 3,
+    connection: {
+      uri: "mysql://nested.example.invalid/y",
+      connectionLimit: 5,
+      queueLimit: 7
+    }
+  });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.pool.config, {
+    connectionConfig: { host: "top.example.invalid", database: "x" },
+    connectionLimit: 3,
+    queueLimit: 7
+  });
+});
+
+test("MysqlIdempotencyStore - accepts uri in the connection option", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connection: { uri: "mysql://nested.example.invalid/y" }
+  });
+  t.teardown(() => store.close());
+
+  t.equal(
+    store.pool.pool.config.connectionConfig.host,
+    "nested.example.invalid"
+  );
+});
+
+test("MysqlIdempotencyStore - separate fields override connectionString, also from the connection option", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connectionString: "mysql://u:p@string.example.invalid/x",
+    connection: { host: "field.example.invalid" }
+  });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.pool.config.connectionConfig, {
+    host: "field.example.invalid",
+    user: "u",
+    database: "x"
+  });
+});
+
+test("MysqlIdempotencyStore - an undefined top-level option keeps the value in the connection option", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connectionString: undefined,
+    host: undefined,
+    connection: { uri: "mysql://u@string.example.invalid/x", host: "nested" }
+  });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.pool.config.connectionConfig, {
+    host: "nested",
+    user: "u"
+  });
 });

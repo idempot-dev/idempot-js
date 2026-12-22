@@ -51,6 +51,7 @@ Creates a new PostgreSQL store.
 **Options:**
 
 - `pool`: PostgreSQL connection pool (from `pg` package)
+- `connection`: Object with `pg.Pool` options for the pool that the store creates when you do not set `pool`. You can also set these options at the top level. If an option is in both places, the top-level value applies. `connectionString` overrides separate fields, for example `host`, also when it is in `connection`.
 
 ### `store.lookup(key, fingerprint)`
 
