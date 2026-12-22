@@ -1,8 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
+  # Runs on main through release.yml, which publishes only if this passes.
+  workflow_call:
   pull_request:
     branches: [main]
 
