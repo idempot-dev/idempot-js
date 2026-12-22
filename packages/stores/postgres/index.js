@@ -10,14 +10,60 @@ import { PreparedStatementPool } from "./prepared-statement-pool.js";
 const require = createRequire(import.meta.url);
 
 /**
- * @typedef {Object} PostgresIdempotencyStoreOptions
+ * @typedef {Object} PostgresIdempotencyStoreOwnOptions
  * @property {string} [connectionString] - PostgreSQL connection string
- * @property {import("pg").PoolConfig} [connection] - Connection pool options (passed to pg.Pool)
+ * @property {import("pg").PoolConfig} [connection] - Connection pool options (passed to pg.Pool).
+ *   Top-level options take precedence.
  * @property {string} [schema="public"] - Database schema for the idempotency table
  * @property {number} [preparedPoolSize=2] - Dedicated prepared-statement clients for lookups
  *   (store-owned pools only; 0 falls back to pool.query). User-provided pools always use
  *   pool.query.
  * @property {import("pg").Pool} [pool] - Optional pre-configured pool (for testing)
+ */
+
+/**
+ * The options of pg.Pool, except connectionString. This is a copy of PoolConfig
+ * from @types/pg 8.23.1: an import becomes "any" without @types/pg, and "any"
+ * disables the type check of all store options.
+ *
+ * @typedef {Object} PostgresPoolOptions
+ * @property {string} [host]
+ * @property {number} [port]
+ * @property {string} [user]
+ * @property {string | (() => string | Promise<string>)} [password]
+ * @property {string} [database]
+ * @property {boolean | object} [ssl]
+ * @property {"postgres" | "direct"} [sslnegotiation]
+ * @property {boolean} [enableChannelBinding]
+ * @property {string} [application_name]
+ * @property {string} [fallback_application_name]
+ * @property {string} [client_encoding]
+ * @property {string} [options]
+ * @property {false | number} [statement_timeout]
+ * @property {number} [query_timeout]
+ * @property {number} [lock_timeout]
+ * @property {number} [idle_in_transaction_session_timeout]
+ * @property {number} [connectionTimeoutMillis]
+ * @property {boolean} [keepAlive]
+ * @property {number} [keepAliveInitialDelayMillis]
+ * @property {boolean} [pipeline]
+ * @property {object} [types]
+ * @property {Function} [stream]
+ * @property {number} [max]
+ * @property {number} [min]
+ * @property {number | null} [idleTimeoutMillis]
+ * @property {number} [maxUses]
+ * @property {number} [maxLifetimeSeconds]
+ * @property {boolean} [allowExitOnIdle]
+ * @property {Function} [log]
+ * @property {Function} [onConnect]
+ * @property {Function} [verify]
+ * @property {Function} [Client]
+ * @property {Function} [Promise]
+ */
+
+/**
+ * @typedef {PostgresIdempotencyStoreOwnOptions & PostgresPoolOptions} PostgresIdempotencyStoreOptions
  */
 
 /**
@@ -75,13 +121,25 @@ export class PostgresIdempotencyStore {
       this.preparedPool = null;
     } else {
       const { Pool, Client } = require("pg");
-      this.pool = new Pool(options);
+      // pg uses the key "connection" for its internal connection object, so
+      // the option must not reach pg under that name.
+      const { connection, ...topLevelOptions } = options;
+      const poolOptions = {
+        ...connection,
+        // An unset top-level option must not hide the value in connection.
+        ...Object.fromEntries(
+          Object.entries(topLevelOptions).filter(
+            ([, value]) => value !== undefined
+          )
+        )
+      };
+      this.pool = new Pool(poolOptions);
       // Named prepared statements are per server session, so the store's
       // statements run on dedicated clients instead of the rotating pool.
       // A preparedPoolSize of 0 creates an empty pool: every statement
       // then falls back to the regular pool.
       this.preparedPool = new PreparedStatementPool({
-        clientFactory: () => new Client(options),
+        clientFactory: () => new Client(poolOptions),
         size: options.preparedPoolSize ?? 2
       });
     }

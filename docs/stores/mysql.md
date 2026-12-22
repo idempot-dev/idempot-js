@@ -59,6 +59,7 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 - `user`: MySQL user (default: `root`)
 - `password`: MySQL password
 - `database`: MySQL database name
+- `connection`: Object with more `mysql2` pool options. If an option is also at the top level, the top-level value applies. Separate fields, for example `host`, override `connectionString`, also when they are in `connection`.
 
 ### `store.close()`
 
