@@ -21,7 +21,6 @@ jobs:
   release:
     name: Release
     needs: ci
-    if: ${{ !startsWith(github.event.head_commit.message, 'chore(deps-dev)') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
