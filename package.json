@@ -120,7 +120,7 @@
     "ioredis": "^5.11.1",
     "lint-staged": "^16.4.0",
     "multi-semantic-release": "^3.1.0",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "prettier": "^3.9.10",
     "semantic-release": "^25.0.9",

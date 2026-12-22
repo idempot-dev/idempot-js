@@ -21,6 +21,7 @@ async function createStore() {
     database: "test",
     user: "idempot",
     password: "idempot",
+    allowPublicKeyRetrieval: true,
     tableName: `bench_mysql_${process.pid}_${tableCounter}`
   });
   await store.pool.query(`

@@ -17,6 +17,7 @@ export async function initMysqlSchema(tableName = "idempotency_records") {
     port: MYSQL_PORT,
     user: "idempot",
     password: "idempot",
+    allowPublicKeyRetrieval: true,
     database: "test"
   });
 

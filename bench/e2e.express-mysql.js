@@ -25,6 +25,7 @@ async function createStore() {
     database: "test",
     user: "idempot",
     password: "idempot",
+    allowPublicKeyRetrieval: true,
     tableName
   });
   await store.pool.query(`

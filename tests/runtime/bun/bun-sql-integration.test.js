@@ -318,6 +318,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       port: Number(MYSQL_PORT),
       user: "idempot",
       password: "idempot",
+      allowPublicKeyRetrieval: true,
       database: "test"
     });
 

@@ -10,6 +10,7 @@ export function nodeMysqlOptions(tableName = "idempotency_records") {
     database: "test",
     user: "idempot",
     password: "idempot",
+    allowPublicKeyRetrieval: true,
     tableName
   };
 }
