@@ -2,6 +2,8 @@
 // This file runs the shared store adapter test suite via runStoreTests()
 // then adds PostgreSQL-specific edge cases not covered by the shared tests.
 // See packages/core/tests/store-adapter-suite.js for the shared tests.
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { test } from "tap";
 import { PostgresIdempotencyStore } from "@idempot/postgres-store";
 import { createFakePgPool } from "./tests/pg-test-helpers.js";
@@ -227,4 +229,44 @@ test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the
 
   await store.close();
   t.end();
+});
+
+// Skips the schema queries, which need a real server.
+class OwnedPoolStore extends PostgresIdempotencyStore {
+  async initSchema() {}
+}
+
+/**
+ * Listen on a free port and drop every connection.
+ * @param {any} t
+ * @returns {Promise<{server: import("node:net").Server, port: number}>}
+ */
+async function listen(t) {
+  const server = createServer((socket) => socket.destroy());
+  t.teardown(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return { server, port: server.address().port };
+}
+
+test("PostgresIdempotencyStore - passes top-level options to the pool and the dedicated clients", async (t) => {
+  const { server, port } = await listen(t);
+  const connected = once(server, "connection");
+  const store = new OwnedPoolStore({ host: "127.0.0.1", port, max: 3 });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.options, { host: "127.0.0.1", port, max: 3 });
+  // The pool runs no query here, so only a dedicated client can connect.
+  await connected;
+});
+
+test("PostgresIdempotencyStore - connection option", async (t) => {
+  const store = new OwnedPoolStore({
+    connection: { host: "127.0.0.1", max: 3 },
+    preparedPoolSize: 0
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.options.host, undefined);
+  t.equal(store.pool.options.max, 10);
 });
