@@ -8,9 +8,16 @@ import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
 const SETUP_TIMEOUT_MS = 5000;
+const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
-// lock_not_available of PostgreSQL
-const LOCK_ERRORS = ["55P03"];
+// The wait for the lock of an index blocks the writes of all instances, so keep
+// it well below the default store timeout of the middlewares (500 ms). Without
+// a limit, a blocked statement stays on the server after its connection closes.
+const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
+
+const ER_NO_SUCH_TABLE = 1146;
+// ER_LOCK_WAIT_TIMEOUT of MySQL and lock_not_available of PostgreSQL
+const LOCK_ERRORS = [1205, "55P03"];
 
 /**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
@@ -207,7 +214,9 @@ export class BunSqlIdempotencyStore {
   #ready() {
     if (this.isSqlite) return;
     this.#setup ??= this.#onSetupConnection((connection) =>
-      this.#prepareTable(connection)
+      this.isMySQL
+        ? this.#prepareMysqlTable(connection)
+        : this.#preparePostgresTable(connection)
     ).catch((error) => {
       this.#setup = undefined;
       this.#logFailure(error);
@@ -287,20 +296,63 @@ export class BunSqlIdempotencyStore {
    * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<void>}
    */
-  async #prepareTable(connection) {
-    // The CREATE statements need more privileges, and on PostgreSQL CREATE INDEX
-    // locks the table, also when the index exists.
-    const indexes = await this.#existingIndexes(connection);
-    // The primary key is also an index, so no index means no table.
-    if (indexes.length === 0) {
-      await this.#createTable(connection);
+  async #prepareMysqlTable(connection) {
+    // Without this limit, a blocked statement stays on the server after the
+    // connection closes.
+    await connection.unsafe("SET SESSION lock_wait_timeout = 1");
+    let rows;
+    try {
+      rows = await connection.unsafe("SHOW INDEX FROM idempotency_records");
+    } catch (error) {
+      if (error?.errno !== ER_NO_SUCH_TABLE) throw error;
+      await connection.unsafe(`
+        CREATE TABLE IF NOT EXISTS idempotency_records (
+          \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
+          fingerprint VARCHAR(255) NOT NULL,
+          status VARCHAR(50) NOT NULL,
+          response_status INT,
+          response_headers TEXT,
+          response_body MEDIUMTEXT,
+          expires_at BIGINT NOT NULL,
+          INDEX idx_fingerprint (fingerprint),
+          INDEX idx_expires_at (expires_at)
+        ) DEFAULT CHARSET = utf8mb4`);
+      return;
     }
 
-    for (const column of ["fingerprint", "expires_at"]) {
+    const missing = INDEXED_COLUMNS.filter(
+      (column) =>
+        !rows.some(
+          (row) => row.Column_name === column && Number(row.Seq_in_index) === 1
+        )
+    );
+    // CREATE INDEX can block the table for all instances, so an administrator
+    // must choose the time.
+    if (missing.length > 0 && !this.#closed) {
+      console.error(
+        `The idempotency store is slower, because the table idempotency_records has no index on: ${missing.join(", ")}`
+      );
+    }
+  }
+
+  /**
+   * @param {import("bun").ReservedSQL} connection
+   * @returns {Promise<void>}
+   */
+  async #preparePostgresTable(connection) {
+    // The CREATE statements need more privileges, and CREATE INDEX locks the
+    // table, also when the index exists.
+    const indexes = await this.#postgresIndexes(connection);
+    // The primary key is also an index, so no index means no table.
+    if (indexes.length === 0) {
+      await this.#createPostgresTable(connection);
+    }
+
+    for (const column of INDEXED_COLUMNS) {
       if (indexes.includes(`idx_${column}`)) continue;
       try {
         await connection.unsafe(
-          `${this.#lockLimit}CREATE INDEX idx_${column} ON idempotency_records(${column})`
+          `${POSTGRES_LOCK_LIMIT}CREATE INDEX idx_${column} ON idempotency_records(${column})`
         );
       } catch {
         // The index exists, or the store works without it, but slower.
@@ -309,32 +361,16 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * The start of a CREATE statement on PostgreSQL. The wait for the lock of an
-   * index blocks the writes of all instances, so keep it well below the
-   * default store timeout of the middlewares (500 ms). Without a limit, a
-   * blocked statement also stays on the server after the connection closes.
-   * @returns {string}
-   */
-  get #lockLimit() {
-    return this.isMySQL ? "" : "SET LOCAL lock_timeout = '100ms'; ";
-  }
-
-  /**
    * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<string[]>} the names of the indexes of the table in the
    *   schema where CREATE TABLE puts it
    */
-  async #existingIndexes(connection) {
+  async #postgresIndexes(connection) {
     const rows = await connection.unsafe(
-      this.isMySQL
-        ? `SELECT LOWER(index_name) AS name
-           FROM information_schema.statistics
-           WHERE table_schema = DATABASE()
-             AND table_name = 'idempotency_records'`
-        : `SELECT indexname AS name
-           FROM pg_indexes
-           WHERE schemaname = current_schema()
-             AND tablename = 'idempotency_records'`
+      `SELECT indexname AS name
+       FROM pg_indexes
+       WHERE schemaname = current_schema()
+         AND tablename = 'idempotency_records'`
     );
     return rows.map(({ name }) => name);
   }
@@ -343,42 +379,25 @@ export class BunSqlIdempotencyStore {
    * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<void>}
    */
-  async #createTable(connection) {
-    const keyColumn = this.isMySQL ? "`key`" : '"key"';
-
+  async #createPostgresTable(connection) {
     try {
-      if (this.isMySQL) {
-        await connection.unsafe(`
-            CREATE TABLE IF NOT EXISTS idempotency_records (
-              ${keyColumn} VARCHAR(255) PRIMARY KEY,
-              fingerprint VARCHAR(255) NOT NULL,
-              status VARCHAR(50) NOT NULL,
-              response_status INT,
-              response_headers TEXT,
-              response_body TEXT,
-              expires_at BIGINT NOT NULL
-            )
-          `);
-      } else {
-        await connection.unsafe(`${this.#lockLimit}
-            CREATE TABLE IF NOT EXISTS idempotency_records (
-              ${keyColumn} TEXT PRIMARY KEY,
-              fingerprint TEXT NOT NULL,
-              status TEXT NOT NULL,
-              response_status INT,
-              response_headers TEXT,
-              response_body TEXT,
-              expires_at BIGINT NOT NULL
-            )
-          `);
-      }
+      await connection.unsafe(`${POSTGRES_LOCK_LIMIT}
+        CREATE TABLE IF NOT EXISTS idempotency_records (
+          key TEXT PRIMARY KEY,
+          fingerprint TEXT NOT NULL,
+          status TEXT NOT NULL,
+          response_status INT,
+          response_headers TEXT,
+          response_body TEXT,
+          expires_at BIGINT NOT NULL
+        )`);
     } catch (error) {
       // The table can exist here: another instance created it at the same
       // time, or the user can use the table but not create it.
       const tables = await connection
         .unsafe(
           `SELECT 1 FROM information_schema.tables
-           WHERE table_schema = ${this.isMySQL ? "DATABASE()" : "current_schema()"}
+           WHERE table_schema = current_schema()
              AND table_name = 'idempotency_records'`
         )
         .catch(() => []);
