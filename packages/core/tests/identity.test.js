@@ -102,6 +102,49 @@ test("deriveScopeToken - an unparseable absolute target still yields a token", a
   t.equal(second, first, "the same rejected target should stay one operation");
 });
 
+test("deriveScopeToken - an absolute target keeps its path and query as received", async (t) => {
+  const targets = [
+    "/orders?",
+    "/a/../b",
+    "/orders?recipient=O'Reilly",
+    "/orders?recipient=O%27Reilly",
+    "//x.com/orders"
+  ];
+  const tokens = new Set();
+  for (const url of targets) {
+    const origin = await deriveScopeToken({ method: "POST", url });
+    const absolute = await deriveScopeToken({
+      method: "POST",
+      url: `https://api.example.com${url}`
+    });
+    t.equal(absolute, origin, `${url} should not depend on the origin`);
+    tokens.add(origin);
+  }
+  t.equal(tokens.size, targets.length, "each target should stay distinct");
+});
+
+test("deriveScopeToken - an absolute target without a path is the root", async (t) => {
+  const token = (url) => deriveScopeToken({ method: "POST", url });
+
+  t.equal(await token("https://x.com"), await token("/"));
+  t.equal(await token("https://x.com?a=1"), await token("/?a=1"));
+  t.not(
+    await token("https://x.com\\orders"),
+    await token("https://x.com\\payments"),
+    "a backslash must not hide the path inside the host"
+  );
+});
+
+test("deriveScopeToken - a non-string url is rejected", async (t) => {
+  for (const url of [undefined, null, 42, {}]) {
+    await t.rejects(
+      deriveScopeToken({ method: "POST", url }),
+      { name: "TypeError", message: "url must be a string" },
+      `url ${JSON.stringify(url)} must not collapse every route into one scope`
+    );
+  }
+});
+
 test("deriveScopeToken - a principal separates callers", async (t) => {
   const anonymous = await deriveScopeToken({ method: "POST", url: "/orders" });
   const alice = await deriveScopeToken({

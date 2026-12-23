@@ -112,20 +112,21 @@ scheme, host and port removed:
   POST /orders/1/cancel?a=1
 ```
 
-- Hono: `new URL(c.req.url)` and take pathname plus search, because `c.req.url` is absolute.
+- Hono: `new URL(c.req.url)` and take pathname plus search. `@hono/node-server` normalises
+  `c.req.url` for some `Host` values only, so the raw string can differ between two retries.
 - Express: `req.originalUrl`, not `req.url`. Under a mounted router `req.url` drops the mount
   path, so `app.use('/api', m)` and `app.use(m)` would otherwise disagree for one endpoint.
 - Fastify: `request.url`, already path plus query.
-- Bun: `new URL(req.url)` and take pathname plus search.
+- Bun: `req.url`. It is absolute, and the helper removes the origin.
 
 The host is deliberately excluded: behind a proxy, HTTP/2 `:authority` and redirects, the same
 request can be presented under a different origin, and a retry must still match.
 
-Origin-form targets are used verbatim: no dot-segment or percent-encoding normalisation, so the
+The path and query are used verbatim: no dot-segment or percent-encoding normalisation, so the
 token follows what the server received rather than a reconstruction of it, and a scheme-relative
-target such as `//host/path` stays distinct from `/path`. Only a target with a scheme is parsed,
-to drop its origin. A target the parser rejects is kept verbatim rather than raising, because it
-arrives from the client and must not become an unhandled error inside middleware.
+target such as `//host/path` stays distinct from `/path`. The origin of an absolute target is cut
+from the string, not parsed with `URL`, because `URL` normalises the path and query and the same
+target would then differ between its absolute and origin forms. A malformed target cannot raise.
 
 The route and the principal are hashed to a fixed-width token before they are combined with
 anything else. Composing `scope + "\n" + body` directly would be ambiguous, because a query

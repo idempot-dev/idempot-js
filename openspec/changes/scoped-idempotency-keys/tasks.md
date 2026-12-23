@@ -9,10 +9,10 @@
 
 ## 2. Framework adapters
 
-- [ ] 2.1 Hono: derive the identity from `c.req.method` and the pathname and search of `c.req.url`, and verify a middleware test that completes a request on `/api` then sends the same key and body to `/other`, which must run the handler again.
+- [ ] 2.1 Hono: derive the identity from `c.req.method` and the pathname and search of `new URL(c.req.url)`, and verify a middleware test that completes a request on `/api` then sends the same key and body to `/other`, which must run the handler again. Also verify through `getRequestListener` that a retry of `/orders?r=O'Reilly` with `:443` added to the `Host` header replays the stored response.
 - [ ] 2.2 Express: derive it from `req.method` and `req.originalUrl`, and verify a middleware test proving the mounted prefix is part of the operation, so `app.use('/api', m)` and `app.use(m)` do not share a record.
 - [ ] 2.3 Fastify: derive it from `request.method` and `request.url`, and verify a middleware test with two routes and one key.
-- [ ] 2.4 Bun: derive it from `req.method` and the pathname and search of `req.url`, and verify a handler test with two routes and one key.
+- [ ] 2.4 Bun: derive it from `req.method` and `req.url`, and verify a handler test with two routes and one key.
 - [ ] 2.5 Extend `packages/core/tests/framework-adapter-suite.js` so all four adapters prove that the same key and body on two routes are independent, that a different key with the same body on another route is not a 409, and that a seeded record is composed with the identity the adapter itself uses. Verify all four adapter suites pass.
 - [ ] 2.6 Correct `docs/guide/shared-middleware.md`, whose current text claims the method is part of the fingerprint and that endpoints are isolated, and verify `pnpm docs:build` succeeds.
 

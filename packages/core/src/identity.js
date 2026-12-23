@@ -6,30 +6,22 @@ import { sha256 } from "./hash.js";
  */
 const SCOPE_VERSION = "scope:v1";
 
-/** Matches a scheme at the start of an absolute URL, so `//host/path` is not one. */
-const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
+/**
+ * The scheme and authority of an absolute URL. `//host/path` has no scheme, so it
+ * does not match. The authority also ends at a backslash, as in the URL parser.
+ */
+const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/\\?#]*/i;
 
 /**
- * The path and query as received, without scheme, host or port. Origin-form
- * targets are kept verbatim, so a client that sends `//host/path` cannot be
- * mistaken for `/path`, and dot segments stay as sent. Only an absolute URL is
- * parsed, because the adapters that expose one include the origin and a retry
- * can arrive through a proxy with a different host.
+ * The path and query as received, without scheme, host or port. The origin is cut
+ * from the string instead of parsed, because `URL` normalises the rest and an
+ * absolute target would then differ from the same target in origin form.
  * @param {string} url
  * @returns {string}
  */
 function routeOf(url) {
-  if (!ABSOLUTE_URL.test(url)) {
-    return url;
-  }
-  try {
-    const parsed = new URL(url);
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    // A target the parser rejects is still an operation of its own; keeping it
-    // verbatim beats throwing inside middleware on a client-supplied value.
-    return url;
-  }
+  const route = url.replace(ORIGIN, "");
+  return route === url || route.startsWith("/") ? route : `/${route}`;
 }
 
 /**
@@ -43,6 +35,9 @@ function routeOf(url) {
  * @returns {Promise<string>} 256 bit hash as 64 lowercase hex characters
  */
 export async function deriveScopeToken({ method, url, principal }) {
+  if (typeof url !== "string") {
+    throw new TypeError("url must be a string");
+  }
   if (
     principal !== undefined &&
     principal !== null &&
