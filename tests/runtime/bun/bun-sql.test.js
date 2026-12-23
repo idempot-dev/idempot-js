@@ -1,6 +1,43 @@
 import { sleep } from "bun";
-import { describe, test, expect, beforeEach, spyOn } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test
+} from "bun:test";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
+
+const POSTGRES_URL = "postgres://user:pass@localhost:5432/test";
+
+/**
+ * Replace the pool and the setup connections of a store.
+ * @param {BunSqlIdempotencyStore} store
+ * @param {(sql: string) => Promise<any>} unsafe
+ * @returns {{opened: number, closed: number}} the setup connections
+ */
+function replaceConnections(store, unsafe) {
+  const setup = { opened: 0, closed: 0 };
+  store.db = Object.assign(async (strings) => unsafe(strings.join("?")), {
+    unsafe,
+    close: async () => {}
+  });
+  store.openSetupConnection = () => ({
+    async reserve() {
+      setup.opened++;
+      return {
+        unsafe,
+        async close() {
+          setup.closed++;
+        }
+      };
+    },
+    close: async () => {}
+  });
+  return setup;
+}
 
 describe("BunSqlIdempotencyStore", () => {
   let store;
@@ -202,17 +239,10 @@ describe("BunSqlIdempotencyStore", () => {
         "mysql://user:pass@localhost:3306/test"
       );
       const statements = [];
-      const db = (strings) => {
-        statements.push(strings.join("?"));
-        return Promise.resolve([]);
-      };
-      db.unsafe = (sql) => {
+      replaceConnections(store, async (sql) => {
         statements.push(sql);
-        if (sql.startsWith("UPDATE")) return Promise.resolve({ changes: 1 });
-        return Promise.resolve([]);
-      };
-      db.close = () => {};
-      store.db = db;
+        return sql.startsWith("UPDATE") ? { changes: 1 } : [];
+      });
 
       await store.lookup("key1", "fp1");
       await store.startProcessing("key1", "fp1", 60000);
@@ -230,14 +260,12 @@ describe("BunSqlIdempotencyStore", () => {
       const store = new BunSqlIdempotencyStore(
         "postgres://user:pass@localhost:5432/test"
       );
-      const db = async () => [];
-      db.unsafe = async (sql) => {
+      replaceConnections(store, async (sql) => {
         if (sql.includes("CREATE TABLE")) {
           throw new Error("duplicate key value violates unique constraint");
         }
         return sql.includes("information_schema.tables") ? [{}] : [];
-      };
-      store.db = db;
+      });
 
       expect((await store.lookup("key", "fp")).byKey).toBeNull();
     });
@@ -246,30 +274,41 @@ describe("BunSqlIdempotencyStore", () => {
       const store = new BunSqlIdempotencyStore(
         "postgres://user:pass@localhost:5432/test"
       );
-      const db = async () => [];
-      db.unsafe = async (sql) => {
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      replaceConnections(store, async (sql) => {
         if (sql.includes("CREATE TABLE")) throw new Error("permission denied");
         return [];
-      };
-      store.db = db;
+      });
 
-      await expect(store.lookup("key", "fp")).rejects.toThrow(
-        "permission denied"
-      );
+      try {
+        await expect(store.lookup("key", "fp")).rejects.toThrow(
+          "permission denied"
+        );
+      } finally {
+        log.mockRestore();
+      }
     });
   });
 
   describe("first operations on a database server", () => {
+    let log;
+
+    beforeEach(() => {
+      log = spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+      log.mockRestore();
+    });
+
     /**
      * @param {(sql: string) => Promise<any>} unsafe
-     * @returns {BunSqlIdempotencyStore}
+     * @returns {{store: BunSqlIdempotencyStore, setup: object}}
      */
     function createStoreWithDb(unsafe) {
-      const store = new BunSqlIdempotencyStore(
-        "postgres://user:pass@localhost:5432/test"
-      );
-      store.db = Object.assign(async () => [], { unsafe });
-      return store;
+      const store = new BunSqlIdempotencyStore(POSTGRES_URL);
+      return { store, setup: replaceConnections(store, unsafe) };
     }
 
     test("sets no connect limit", async () => {
@@ -281,44 +320,185 @@ describe("BunSqlIdempotencyStore", () => {
       await store.close();
     });
 
-    test("parallel first operations each look for the table", async () => {
-      let looks = 0;
-      const store = createStoreWithDb(async (sql) => {
-        if (sql.includes("pg_indexes")) looks++;
-        return [];
-      });
+    test("parallel first operations share one setup", async () => {
+      const { store, setup } = createStoreWithDb(async () => []);
 
       await Promise.all([
         store.lookup("a", "a"),
         store.lookup("b", "b"),
-        store.lookup("c", "c")
+        store.startProcessing("c", "c", 60000)
       ]);
 
-      expect(looks).toBe(3);
+      expect(setup).toEqual({ opened: 1, closed: 1 });
+      expect(log).not.toHaveBeenCalled();
     });
 
-    test("a failed setup writes no log", async () => {
-      const methods = ["error", "warn", "log"].map((name) =>
-        spyOn(console, name).mockImplementation(() => {})
-      );
-      const store = createStoreWithDb(async () => {
-        throw new Error("connection refused");
+    test("runs the setup again after a failure and logs each cause once", async () => {
+      const refused = Object.assign(new Error("refused"), { code: "A" });
+      const denied = Object.assign(new Error("denied"), { code: "B" });
+      const failures = [refused, refused, denied];
+      const { store, setup } = createStoreWithDb(async (sql) => {
+        if (sql.includes("pg_indexes") && failures.length > 0) {
+          throw failures.shift();
+        }
+        return [];
       });
 
-      try {
-        await expect(store.lookup("key", "fp")).rejects.toThrow(
-          "connection refused"
-        );
-        for (const method of methods) expect(method).not.toHaveBeenCalled();
-      } finally {
-        for (const method of methods) method.mockRestore();
+      for (const { message } of [...failures]) {
+        await expect(store.lookup("key", "fp")).rejects.toThrow(message);
       }
+      await store.lookup("key", "fp");
+
+      expect(log.mock.calls.map(([, error]) => error)).toEqual([
+        refused,
+        denied
+      ]);
+      expect(setup).toEqual({ opened: 4, closed: 4 });
+    });
+
+    test("a stalled setup fails after 5 seconds and closes its connection", async () => {
+      jest.useFakeTimers();
+      const asked = Promise.withResolvers();
+      const { store, setup } = createStoreWithDb(() => {
+        asked.resolve();
+        return new Promise(() => {});
+      });
+
+      const lookup = store.lookup("key", "fp");
+      lookup.catch(() => {});
+      await asked.promise;
+      jest.advanceTimersByTime(4999);
+      expect(setup.closed).toBe(0);
+      jest.advanceTimersByTime(1);
+
+      await expect(lookup).rejects.toThrow("did not finish in 5000 ms");
+      expect(setup.closed).toBe(1);
+      expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(["arrives", "fails"])(
+      "a connection that %s after the limit has no effect",
+      async (outcome) => {
+        jest.useFakeTimers();
+        const { store, setup } = createStoreWithDb(async () => []);
+        const arrival = Promise.withResolvers();
+        const { reserve, close } = store.openSetupConnection();
+        const connection = await reserve();
+        store.openSetupConnection = () => ({
+          reserve: () => arrival.promise,
+          close
+        });
+
+        const lookup = store.lookup("key", "fp");
+        lookup.catch(() => {});
+        jest.advanceTimersByTime(5000);
+        await expect(lookup).rejects.toThrow("did not finish");
+
+        // An unhandled rejection makes bun fail this test.
+        if (outcome === "arrives") arrival.resolve(connection);
+        else arrival.reject(new Error("timeout"));
+        await arrival.promise.catch(() => {});
+        await Promise.resolve();
+        expect(setup.closed).toBe(outcome === "arrives" ? 1 : 0);
+        expect(log).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    /**
+     * @param {(sql: string, params: any[]) => any} [reply] - for each statement
+     *   after the setup
+     */
+    function createStoreWithSlowSetup(reply = () => []) {
+      const asked = Promise.withResolvers();
+      const table = Promise.withResolvers();
+      const { store } = createStoreWithDb(async (sql, params) => {
+        if (!sql.includes("pg_indexes")) return reply(sql, params);
+        asked.resolve();
+        await table.promise;
+        return [];
+      });
+      return { store, asked: asked.promise, finishSetup: table.resolve };
+    }
+
+    test.each(["INSERT", "UPDATE"])(
+      "the TTL of a claim with %s starts after the setup",
+      async (statement) => {
+        const claims = [];
+        const { store, asked, finishSetup } = createStoreWithSlowSetup(
+          (sql, params) => {
+            if (!sql.startsWith(statement)) return [];
+            claims.push(params);
+            return { changes: 1 };
+          }
+        );
+
+        const claim = store.startProcessing("key", "fp", 60000);
+        await asked;
+        await sleep(50);
+        const ready = Date.now();
+        finishSetup();
+        await claim;
+
+        expect(claims[0][2]).toBeGreaterThanOrEqual(ready + 60000);
+      }
+    );
+
+    test("complete waits for the setup", async () => {
+      const statements = [];
+      const { store, asked, finishSetup } = createStoreWithSlowSetup((sql) => {
+        statements.push(sql);
+        return { changes: 1 };
+      });
+
+      const complete = store
+        .complete("key", { status: 200, headers: {}, body: "" })
+        .catch(() => {});
+      await Promise.race([asked, sleep(100)]);
+      await sleep(10);
+      expect(statements).toEqual([]);
+
+      finishSetup();
+      await complete;
+      expect(statements).toContainEqual(expect.stringMatching(/^\s*UPDATE/));
+    });
+
+    test("reports why the table was not created if the connection is lost", async () => {
+      const { store } = createStoreWithDb(async (sql) => {
+        if (sql.includes("CREATE TABLE")) throw new Error("Connection closed");
+        if (sql.includes("information_schema"))
+          throw new Error("no connection");
+        return [];
+      });
+
+      await expect(store.lookup("key", "fp")).rejects.toThrow(
+        "Connection closed"
+      );
+    });
+
+    test("close ends a setup without a log", async () => {
+      const asked = Promise.withResolvers();
+      const { store, setup } = createStoreWithDb(() => {
+        asked.resolve();
+        return new Promise(() => {});
+      });
+      const lookup = store.lookup("key", "fp");
+      lookup.catch(() => {});
+      await asked.promise;
+
+      await store.close();
+
+      await expect(lookup).rejects.toThrow("store is closed");
+      await expect(store.lookup("key", "fp")).rejects.toThrow(
+        "store is closed"
+      );
+      expect(setup).toEqual({ opened: 1, closed: 1 });
+      expect(log).not.toHaveBeenCalled();
     });
 
     test("the first operation waits for the indexes", async () => {
       const started = Promise.withResolvers();
       const index = Promise.withResolvers();
-      const store = createStoreWithDb(async (sql) => {
+      const { store } = createStoreWithDb(async (sql) => {
         if (sql.includes("CREATE INDEX")) {
           started.resolve();
           await index.promise;
