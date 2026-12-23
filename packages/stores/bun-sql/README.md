@@ -38,13 +38,27 @@ const mysqlStore = new BunSqlIdempotencyStore(
 
 > **MySQL on Bun >= 1.4:** Bun's MySQL client refuses the `caching_sha2_password` RSA public-key handshake over insecure connections by default. Either pass `allowPublicKeyRetrieval: true` in the store options, or enable TLS on the connection. Bun <= 1.3 and TLS connections are unaffected.
 
-## Database privileges
+## Schema setup
 
-On PostgreSQL and MySQL, the store creates the `idempotency_records` table and its indexes, `idx_fingerprint` and `idx_expires_at`, if they do not exist.
+On PostgreSQL and MySQL, the first operation creates the `idempotency_records` table if it does not exist. Operations wait for this setup, for at most 5 seconds. If the setup fails, the store logs the cause, and the next operation starts the setup again. On SQLite, the constructor creates the table.
 
-If the database user does not have the privileges to create them, run the store one time as a user that has them. Then make sure that both indexes exist: on PostgreSQL, an open write transaction can prevent their creation, and the store works without them, but slower. If an index is missing, start the store again as that user. After that, the store needs only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. On PostgreSQL, it also needs `USAGE` on the schema, and the two users must use the same schema.
+Run one lookup before your application accepts requests. If the database has a problem, the store logs the cause at startup and the lookup fails. To let the application start in that case, catch the error, and a later operation starts the setup again. Without this step, the first requests can wait longer than the store timeout of the middleware (500 ms by default), and the middleware responds with 503.
 
-On PostgreSQL, the store blocks writes to the table while it creates a missing index. If the table is large, create the missing index before you start the store:
+```javascript
+await store.lookup("startup", "startup").catch(() => {});
+```
+
+The setup opens one connection in addition to the connections of the pool, and closes it again. On PostgreSQL, the store does the same for each missing index.
+
+### Database privileges
+
+If the database user does not have the privileges to create the table, run one lookup as a user that has them. On PostgreSQL, do not close that store until the indexes `idx_fingerprint` and `idx_expires_at` exist, because the store creates them after the lookup. If an index is still missing, create it with the statement below. After that, the store needs only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. On PostgreSQL, it also needs `USAGE` on the schema, and the two users must use the same schema.
+
+### Missing indexes on PostgreSQL
+
+The store creates missing indexes in the background, after the first operation. An open write transaction can prevent this. The store then logs the names of the missing indexes and works without them, but slower. The next instance that starts tries again.
+
+PostgreSQL blocks writes to the table while it builds an index, and each lookup is also a write. If the table is large, create the missing index before you start the store:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_fingerprint ON idempotency_records (fingerprint);
@@ -52,6 +66,28 @@ CREATE INDEX CONCURRENTLY idx_expires_at ON idempotency_records (expires_at);
 ```
 
 Run each command separately, outside a transaction, in the schema that the store uses. If a command fails or stops before it is complete, it can leave an invalid index, which the store does not repair. Remove that index with `DROP INDEX CONCURRENTLY`, then run the command again.
+
+### Missing indexes on MySQL
+
+A new table has its indexes from the start. The store does not add an index to a table that exists, because MySQL can block the table during the change. It logs the names of the columns that have no index. Create the indexes that the log names:
+
+```sql
+CREATE INDEX idx_fingerprint ON idempotency_records (fingerprint);
+CREATE INDEX idx_expires_at ON idempotency_records (expires_at);
+```
+
+### MySQL tables from earlier versions
+
+The store does not change a table that exists. In a table from an earlier version, keys that differ only in case are the same key, and the store cannot save a response larger than 64 KB. If the character set of the table is not `utf8mb4`, for example `latin1`, it also cannot save a response with emoji. To correct this, change the table:
+
+```sql
+ALTER TABLE idempotency_records
+  MODIFY `key` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY response_headers TEXT CHARACTER SET utf8mb4,
+  MODIFY response_body MEDIUMTEXT CHARACTER SET utf8mb4;
+```
+
+This statement can block the table while it runs. If the table is large, run it when the application has little traffic. If it fails with `ER_DUP_ENTRY`, two keys differ only in trailing spaces, and the table does not change.
 
 ## API
 
@@ -61,6 +97,7 @@ Creates a new store instance.
 
 - `connectionString`: Database connection string or path (default: `sqlite://idempotency.db`)
 - `options.lazy`: Don't create connection until first query (default: `false`)
+- `options.connectionTimeout`: Time limit in seconds for a connection attempt to PostgreSQL or MySQL (default: `4`). Bun ignores this option in the connection string.
 
 ### `store.lookup(key, fingerprint)`
 
