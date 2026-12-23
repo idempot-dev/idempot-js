@@ -196,12 +196,12 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 **Implementation:**
 
 - `MysqlIdempotencyStore` uses `mysql2` with connection pooling
-- JSON column for response headers
+- TEXT column for response headers
 - Indexed queries on key and fingerprint
 
 **Similar schema to PostgreSQL but with:**
 
-- MySQL-specific syntax (backticks, different JSON handling)
+- MySQL-specific syntax (backticks)
 - Connection pooling via `mysql2` Pool
 
 ### Bun SQL (`packages/stores/bun-sql/`)

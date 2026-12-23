@@ -35,13 +35,61 @@ process.on("SIGINT", async () => {
 
 The store creates a table named `idempotency_records` with:
 
-- `key` (VARCHAR(255), PRIMARY KEY)
-- `fingerprint` (VARCHAR(64), indexed)
-- `status` (ENUM: 'processing', 'complete')
+- `key` (VARCHAR(255), case-sensitive, PRIMARY KEY)
+- `fingerprint` (VARCHAR(255), indexed)
+- `status` (VARCHAR(50): 'processing' or 'complete')
 - `response_status` (INT)
-- `response_headers` (JSON)
-- `response_body` (TEXT)
-- `expires_at` (BIGINT, indexed)
+- `response_headers` (TEXT)
+- `response_body` (MEDIUMTEXT)
+- `expires_at` (BIGINT, Unix time in milliseconds, indexed)
+
+The first operation creates the table and its indexes if the table does not exist. Operations wait for this setup, for at most 5 seconds. If the setup fails, the store logs the cause, and the next operation starts the setup again.
+
+Run one lookup before your application accepts requests. If the database has a problem, the store logs the cause at startup and the lookup fails. To let the application start in that case, catch the error, and a later operation starts the setup again. Without this step, the first requests can wait longer than the store timeout of the middleware (500 ms by default), and the middleware responds with 503.
+
+```javascript
+await store.lookup("startup", "startup").catch(() => {});
+```
+
+If the database user does not have the `CREATE` privilege, create the table before you start the application. If you set the `tableName` option, use that name:
+
+```sql
+CREATE TABLE idempotency_records (
+  `key` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
+  fingerprint VARCHAR(255) NOT NULL,
+  status VARCHAR(50) NOT NULL,
+  response_status INT,
+  response_headers TEXT,
+  response_body MEDIUMTEXT,
+  expires_at BIGINT NOT NULL,
+  INDEX idx_fingerprint (fingerprint),
+  INDEX idx_expires_at (expires_at)
+) DEFAULT CHARSET = utf8mb4;
+```
+
+The user then needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. The connection must use the `utf8mb4` character set, which is the default of `mysql2`.
+
+### Missing indexes
+
+The store does not add an index to a table that exists, because MySQL can block the table during the change. It logs the names of the columns that have no index. Without the indexes, each lookup reads the full table. On a large table, a lookup can then take longer than the store timeout of the middleware. Create the indexes that the log names:
+
+```sql
+CREATE INDEX idx_fingerprint ON idempotency_records (fingerprint);
+CREATE INDEX idx_expires_at ON idempotency_records (expires_at);
+```
+
+### Tables from earlier versions
+
+The store does not change a table that exists. Earlier versions of this guide gave other column types. With those types, keys that differ only in case are the same key, and the store cannot save a response larger than 64 KB. If the character set of the table is not `utf8mb4`, for example `latin1`, it also cannot save a response with emoji. To correct this, change the table:
+
+```sql
+ALTER TABLE idempotency_records
+  MODIFY `key` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY response_headers TEXT CHARACTER SET utf8mb4,
+  MODIFY response_body MEDIUMTEXT CHARACTER SET utf8mb4;
+```
+
+This statement can block the table while it runs. If the table is large, run it when the application has little traffic. If it fails with `ER_DUP_ENTRY`, two keys differ only in trailing spaces, and the table does not change.
 
 ## API
 
@@ -60,7 +108,10 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 - `password`: MySQL password
 - `database`: MySQL database name
 - `connection`: Object with more `mysql2` pool options. If an option is also at the top level, the top-level value applies. Separate fields, for example `host`, override `connectionString`, also when they are in `connection`.
+- `connectTimeout`: Time limit in milliseconds for a connection attempt (default: `4000`). You can also set it in `connectionString`.
+- `tableName`: Name of the table (default: `idempotency_records`)
+- `pool`: A pool from `mysql2/promise` that the store uses instead of its own. The pool must have `getConnection()`, so a single connection does not work. Set `connectTimeout` on this pool to less than 5 seconds. The default of `mysql2` is 10 seconds, and an attempt that stalls keeps its place in the pool for that time.
 
 ### `store.close()`
 
-Close the connection pool.
+Close the connection pool. If the database does not reply to a connection attempt, this call fails when `connectTimeout` ends.
