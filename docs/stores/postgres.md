@@ -24,6 +24,9 @@ const pool = new Pool({
   password: "postgres"
 });
 
+// Without this listener, a lost idle connection ends the process
+pool.on("error", (error) => console.error("PostgreSQL pool error:", error));
+
 const store = new PostgresIdempotencyStore({ pool });
 
 // Close on shutdown
