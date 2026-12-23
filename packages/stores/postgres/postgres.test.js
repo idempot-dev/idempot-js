@@ -480,6 +480,30 @@ test("PostgresIdempotencyStore - the time for CREATE TABLE includes a slow start
   t.equal(pool.attempts, 2);
 });
 
+test("PostgresIdempotencyStore - reports each new cause of a failed setup one time", async (t) => {
+  const logged = t.capture(console, "error");
+  const down = Object.assign(new Error(""), { code: "ECONNREFUSED" });
+  const denied = Object.assign(new Error("permission denied"), {
+    code: "42501"
+  });
+  let failure = down;
+  const query = async () => {
+    throw failure;
+  };
+  const store = new PostgresIdempotencyStore({ pool: { query } });
+
+  await t.rejects(store.lookup("key", "fp"), down);
+  await t.rejects(store.startProcessing("key", "fp", 60000), down);
+  failure = denied;
+  await t.rejects(store.lookup("key", "fp"), denied);
+  await t.rejects(store.complete("key", { status: 200 }), denied);
+
+  t.same(
+    logged().map(({ args }) => args[1].code),
+    ["ECONNREFUSED", "42501"]
+  );
+});
+
 test("PostgresIdempotencyStore - does not report a setup that close ended", async (t) => {
   const logged = t.capture(console, "error");
   const pool = createFakePgPool();
