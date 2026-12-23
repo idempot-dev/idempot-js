@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import xxhash from "xxhash-wasm";
 
 /** @typedef {import("xxhash-wasm").XXHashAPI} XXHashAPI */
@@ -18,10 +19,21 @@ async function getHasher() {
 }
 
 /**
+ * Not collision-resistant: only for the pre-scoping fingerprint, which stored
+ * records already depend on.
  * @param {string} input
  * @returns {Promise<string>} 64 bit hash as 16 lowercase hex characters
  */
 export async function hash64(input) {
   const hasher = await getHasher();
   return hasher.h64ToString(input);
+}
+
+/**
+ * For identities that must hold against a client that chooses the input.
+ * @param {string} input
+ * @returns {string} 256 bit hash as 64 lowercase hex characters
+ */
+export function sha256(input) {
+  return createHash("sha256").update(input).digest("hex");
 }

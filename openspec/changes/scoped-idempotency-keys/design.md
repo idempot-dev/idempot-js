@@ -64,10 +64,14 @@ fits inside them or the interface grows a third thing. K keeps `lookup(key, fing
 byte-identical:
 
 ```text
-  scopeToken  = h64("scope:v1\n" + METHOD + "\n" + path?query [+ "\n" + principal])
+  scopeToken  = sha256(JSON.stringify(["scope:v1", METHOD, path?query, principal or null]))
   recordKey   = scopeToken + ":" + clientKey
-  fingerprint = h64("fp:v2\n" + scopeToken + "\n" + canonicalBody)
+  fingerprint = sha256("fp:v2\n" + scopeToken + "\n" + canonicalBody)
 ```
+
+SHA-256, not `h64`: the client controls the URL and the body, and xxh64 has no secret and can be
+solved for a collision, so a caller could forge another scope's fingerprint. The 64-character
+digest also cannot equal a 16-character pre-scoping hash.
 
 Why K:
 
@@ -98,8 +102,8 @@ middleware already computes, and the migration is additive rather than a key rec
 
 ### 2. Route composition
 
-The route part is `METHOD` in upper case, a newline, then the path and query exactly as
-received, with any scheme, host and port removed:
+The route part is `METHOD` in upper case and the path and query exactly as received, with any
+scheme, host and port removed:
 
 ```text
   POST /orders/1/cancel?a=1
@@ -192,10 +196,10 @@ lookup path.
 - **A key reused across routes no longer errors, so a client bug becomes two side effects** →
   the draft permits it (2.2 is about payloads), and the alternative leaks key existence. Say so
   in the docs rather than reintroducing 422 by stealth.
-- **MySQL key length.** A 16-character token, a separator and a 255-character key is 272
+- **MySQL key length.** A 64-character token, a separator and a 255-character key is 320
   characters, so the two MySQL-family columns widen to `VARCHAR(512)`: 2048 bytes against
   InnoDB's 3072-byte index limit. New installations get the wider column from `CREATE TABLE`;
-  existing deployments that carry keys over 238 characters run one documented `ALTER`. Lowering
+  existing deployments that carry keys over 190 characters run one documented `ALTER`. Lowering
   `maxKeyLength` was rejected because it starts rejecting keys that are valid today.
 - **Records are harder for operators to read.** The composite key shows the client key in clear
   text but the scope only as a token, so purging or counting by scope needs the library to
@@ -211,7 +215,7 @@ lookup path.
 2. Release notes state that in-flight records are honoured only for their remaining TTL, and
    name the fallback so operators know retries keep working through the deploy.
 3. New installations create the wider key column. Existing MySQL-family deployments that carry
-   keys over 238 characters run the documented ``ALTER TABLE idempotency_records MODIFY `key`
+   keys over 190 characters run the documented ``ALTER TABLE idempotency_records MODIFY `key`
 VARCHAR(512)`` before upgrading; shorter keys need nothing.
 4. Delete the legacy fallback in the release after this one, once no record can predate the
    scoped identity.
@@ -221,7 +225,7 @@ VARCHAR(512)`` before upgrading; shorter keys need nothing.
 ## Open Questions
 
 - Should the scope token be salted with a per-deployment secret? The token is already a hash, so
-  no user id lands in clear text, but an unsalted 64-bit hash of a guessable principal can be
+  no user id lands in clear text, but an unsalted hash of a guessable principal can be
   confirmed offline by anyone who reads the table. Deferrable: it changes how the token is
   derived, not what the token identifies.
 - Should `scope` also accept a plain value or a header name for callers who do not want a

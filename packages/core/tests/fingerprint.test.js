@@ -1,6 +1,9 @@
 import { test } from "tap";
 import { generateFingerprint, generateScopedFingerprint } from "@idempot/core";
 
+const SCOPE_A = "0123456789abcdef".repeat(4);
+const SCOPE_B = "fedcba9876543210".repeat(4);
+
 test("generateFingerprint - identical JSON produces identical hash", async (t) => {
   const body1 = JSON.stringify({ foo: "bar", baz: 123 });
   const body2 = JSON.stringify({ baz: 123, foo: "bar" });
@@ -125,26 +128,27 @@ test("generateFingerprint - pins the released hash for JSON and non-JSON bodies"
 });
 
 test("generateScopedFingerprint - identical scope and body agree", async (t) => {
-  const first = await generateScopedFingerprint("0123456789abcdef", '{"a":1}');
-  const second = await generateScopedFingerprint("0123456789abcdef", '{"a":1}');
+  const first = await generateScopedFingerprint(SCOPE_A, '{"a":1}');
+  const second = await generateScopedFingerprint(SCOPE_A, '{"a":1}');
 
   t.equal(first, second, "same operation and body should match");
-  t.equal(first.length, 16, "fingerprint should be a fixed-width hash");
+  t.match(
+    first,
+    /^[0-9a-f]{64}$/,
+    "a client controls the body, so the hash must be SHA-256 and not xxh64"
+  );
 });
 
 test("generateScopedFingerprint - one body under two scopes differs", async (t) => {
-  const orders = await generateScopedFingerprint("0123456789abcdef", '{"a":1}');
-  const payments = await generateScopedFingerprint(
-    "fedcba9876543210",
-    '{"a":1}'
-  );
+  const orders = await generateScopedFingerprint(SCOPE_A, '{"a":1}');
+  const payments = await generateScopedFingerprint(SCOPE_B, '{"a":1}');
 
   t.not(orders, payments, "a shared payload must not collide across scopes");
 });
 
 test("generateScopedFingerprint - differs from the unscoped fingerprint", async (t) => {
   const unscoped = await generateFingerprint('{"a":1}');
-  const scoped = await generateScopedFingerprint("0123456789abcdef", '{"a":1}');
+  const scoped = await generateScopedFingerprint(SCOPE_A, '{"a":1}');
 
   t.not(scoped, unscoped, "a scoped hash must not equal a legacy hash");
 });
@@ -153,12 +157,8 @@ test("generateScopedFingerprint - still applies root exclusions", async (t) => {
   const body1 = JSON.stringify({ foo: "bar", timestamp: "2024-01-01" });
   const body2 = JSON.stringify({ foo: "bar", timestamp: "2024-01-02" });
 
-  const fp1 = await generateScopedFingerprint("0123456789abcdef", body1, [
-    "timestamp"
-  ]);
-  const fp2 = await generateScopedFingerprint("0123456789abcdef", body2, [
-    "timestamp"
-  ]);
+  const fp1 = await generateScopedFingerprint(SCOPE_A, body1, ["timestamp"]);
+  const fp2 = await generateScopedFingerprint(SCOPE_A, body2, ["timestamp"]);
 
   t.equal(fp1, fp2, "an excluded field must not change the fingerprint");
 });
@@ -173,10 +173,10 @@ test("generateScopedFingerprint - still applies JSONPath exclusions", async (t) 
     metadata: { requestId: "two" }
   });
 
-  const fp1 = await generateScopedFingerprint("0123456789abcdef", body1, [
+  const fp1 = await generateScopedFingerprint(SCOPE_A, body1, [
     "$.metadata.requestId"
   ]);
-  const fp2 = await generateScopedFingerprint("0123456789abcdef", body2, [
+  const fp2 = await generateScopedFingerprint(SCOPE_A, body2, [
     "$.metadata.requestId"
   ]);
 
@@ -184,11 +184,8 @@ test("generateScopedFingerprint - still applies JSONPath exclusions", async (t) 
 });
 
 test("generateScopedFingerprint - a non-JSON body is hashed as sent", async (t) => {
-  const first = await generateScopedFingerprint("0123456789abcdef", "not json");
-  const second = await generateScopedFingerprint(
-    "0123456789abcdef",
-    "not jsoN"
-  );
+  const first = await generateScopedFingerprint(SCOPE_A, "not json");
+  const second = await generateScopedFingerprint(SCOPE_A, "not jsoN");
 
   t.ok(first, "a non-JSON body should still produce a fingerprint");
   t.not(first, second, "a non-JSON body should be compared as sent");
@@ -209,8 +206,23 @@ test("generateScopedFingerprint - rejects a malformed scope token", async (t) =>
 
 test("generateScopedFingerprint - rejects invalid exclusions", async (t) => {
   await t.rejects(
-    generateScopedFingerprint("0123456789abcdef", '{"a":1}', [42]),
+    generateScopedFingerprint(SCOPE_A, '{"a":1}', [42]),
     /excludeFields/,
     "the exclusion list should be validated for the scoped hash too"
+  );
+});
+
+test("generateScopedFingerprint - a legacy body cannot reproduce a scoped fingerprint", async (t) => {
+  const scoped = await generateScopedFingerprint(SCOPE_A, '{"a":1}');
+  const legacy = await generateFingerprint(`fp:v2\n${SCOPE_A}\n{"a":1}`);
+
+  t.not(legacy, scoped, "the exact scoped input must not match as a body");
+  t.not(legacy.length, scoped.length, "the two hashes should differ in width");
+});
+
+test("generateScopedFingerprint - the hash is pinned, because stored records depend on it", async (t) => {
+  t.equal(
+    await generateScopedFingerprint(SCOPE_A, '{"b":2,"a":1}'),
+    "91d911889acc641ce569fe8cec5a50e4c7f7de3812ce4b6d77e849c2ed6b35ee"
   );
 });

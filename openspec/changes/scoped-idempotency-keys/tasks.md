@@ -25,7 +25,7 @@
 
 ## 4. Compatibility with pre-scoping records
 
-- [ ] 4.1 Add the fallback: when the scoped lookup misses, look up the client key with the pre-scoping hash and honour the record. Verify a middleware test in which a record seeded under the old identity still replays. Also make sure a legacy record found through the fingerprint index cannot conflict with a scoped request under a different key: the two hash domains are not provably disjoint, because a client can store a body that hashes to a scoped fingerprint.
+- [ ] 4.1 Add the fallback: when the scoped lookup misses, look up the client key with the pre-scoping hash and honour the record. Verify a middleware test in which a record seeded under the old identity still replays.
 - [ ] 4.2 Verify the fallback respects retention: a seeded pre-scoping record whose expiry has passed must not replay, and the handler must run.
 - [ ] 4.3 Add an upgrade note to `docs/guide/configuration.md` stating that pre-scoping records are honoured only for their remaining TTL and that the upgrade cannot be reversed within that window, and verify `pnpm docs:build` succeeds.
 
@@ -33,7 +33,7 @@
 
 - [ ] 5.1 Widen the `key` column to `VARCHAR(512)` in the MySQL schema of `packages/stores/mysql` and in the MySQL branch of `packages/stores/bun-sql`, and verify `packages/core/tests/store-adapter-suite.js` still passes for both against running containers.
 - [ ] 5.2 Add a test that a composed key built from a 255-character client key inserts, looks up and completes, which fails before the widen. Verify it passes after.
-- [ ] 5.3 Document the one-line `ALTER TABLE` for existing deployments in `docs/stores/mysql.md` and `docs/stores/bun-sql.md`, naming the 239-character threshold, and verify `pnpm docs:build` succeeds.
+- [ ] 5.3 Document the one-line `ALTER TABLE` for existing deployments in `docs/stores/mysql.md` and `docs/stores/bun-sql.md`, naming the 191-character threshold, and verify `pnpm docs:build` succeeds.
 
 ## 6. Spec suite
 

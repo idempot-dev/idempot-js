@@ -1,5 +1,5 @@
 import { JSONPath } from "jsonpath-plus";
-import { hash64 } from "./hash.js";
+import { hash64, sha256 } from "./hash.js";
 import { validateExcludeFields } from "./validation.js";
 
 /**
@@ -9,7 +9,7 @@ import { validateExcludeFields } from "./validation.js";
 const FINGERPRINT_VERSION = "fp:v2";
 
 /** The shape `deriveScopeToken` produces; anything else collapses scopes. */
-const SCOPE_TOKEN = /^[0-9a-f]{16}$/;
+const SCOPE_TOKEN = /^[0-9a-f]{64}$/;
 
 /**
  * @param {string} body
@@ -73,7 +73,8 @@ export async function generateFingerprint(body, excludeFields = []) {
 /**
  * The scoped fingerprint: the operation's scope token and the canonical body, so
  * one payload under two operations cannot collide and a comparison cannot reach
- * another operation's record.
+ * another operation's record. SHA-256, because the client controls the body and
+ * could solve for an xxh64 collision with another scope.
  * @param {string} scopeToken
  * @param {string} body
  * @param {string[]} [excludeFields]
@@ -86,11 +87,11 @@ export async function generateScopedFingerprint(
 ) {
   if (!SCOPE_TOKEN.test(scopeToken)) {
     throw new TypeError(
-      "scopeToken must be the 16 character hex token from deriveScopeToken"
+      "scopeToken must be the 64 character hex token from deriveScopeToken"
     );
   }
   const canonical = canonicalizeBody(body, excludeFields);
-  return hash64(`${FINGERPRINT_VERSION}\n${scopeToken}\n${canonical}`);
+  return sha256(`${FINGERPRINT_VERSION}\n${scopeToken}\n${canonical}`);
 }
 
 /**

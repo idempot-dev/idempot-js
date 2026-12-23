@@ -46,7 +46,7 @@ None. `spec-verification` covers the suite's class discipline, which does not ch
 - The four framework adapters supply the route, and the principal when `scope` is configured.
 - Stores: none change, and the store interface is untouched. Third-party implementations,
   including the store under development outside this repository, keep working unchanged.
-- MySQL-family deployments widen one column: keys of 239 characters or more need a documented
+- MySQL-family deployments widen one column: keys of 191 characters or more need a documented
   `ALTER TABLE` before upgrading, because the scope token is prepended to the client key.
 - New cucumber scenarios in the `@library` fingerprint Rule. The feature file is generated from
   `idempot-dev/website`, so the scenarios are authored there and synced with `pnpm spec:sync`.

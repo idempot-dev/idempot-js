@@ -6,8 +6,7 @@ test("deriveScopeToken - identical requests produce identical tokens", async (t)
   const second = await deriveScopeToken({ method: "POST", url: "/orders" });
 
   t.equal(first, second, "same request should yield the same token");
-  t.equal(first.length, 16, "token should be a fixed-width hash");
-  t.match(first, /^[0-9a-f]{16}$/, "token should be lowercase hex");
+  t.match(first, /^[0-9a-f]{64}$/, "token should be a SHA-256 hex digest");
 });
 
 test("deriveScopeToken - method case does not change the token", async (t) => {
@@ -95,7 +94,7 @@ test("deriveScopeToken - an unparseable absolute target still yields a token", a
     url: "https://exa mple.com/x"
   });
 
-  t.match(first, /^[0-9a-f]{16}$/, "a rejected target should still be hashed");
+  t.match(first, /^[0-9a-f]{64}$/, "a rejected target should still be hashed");
   t.equal(second, first, "the same rejected target should stay one operation");
 });
 
@@ -231,5 +230,20 @@ test("buildRecordKey - one operation under two clients differs", async (t) => {
     buildRecordKey(token, "alice-key-1234567890"),
     buildRecordKey(token, "bob-key-12345678901"),
     "different client keys should not share a record"
+  );
+});
+
+test("deriveScopeToken - tokens are pinned, because stored records depend on them", async (t) => {
+  t.equal(
+    await deriveScopeToken({
+      method: "POST",
+      url: "/orders?a=1",
+      principal: "alice"
+    }),
+    "a5476d076b237132f133a624ece0ed6a310a5e8539740f4f33b81a9f96725b03"
+  );
+  t.equal(
+    await deriveScopeToken({ method: "POST", url: "/orders" }),
+    "91a31f78058754b0a58a813d424de6e524a6b026c7dd421c9a44d92931377841"
   );
 });

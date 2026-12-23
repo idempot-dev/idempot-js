@@ -1,4 +1,4 @@
-import { hash64 } from "./hash.js";
+import { sha256 } from "./hash.js";
 
 /**
  * Bumped if the scope inputs ever change meaning, so a stored token can never be
@@ -40,7 +40,7 @@ function routeOf(url) {
  * Any other non-string principal throws, because joining it would collapse
  * distinct callers into one scope.
  * @param {{method: string, url: string, principal?: string | null}} request
- * @returns {Promise<string>} 64 bit hash as 16 lowercase hex characters
+ * @returns {Promise<string>} 256 bit hash as 64 lowercase hex characters
  */
 export async function deriveScopeToken({ method, url, principal }) {
   if (
@@ -52,7 +52,7 @@ export async function deriveScopeToken({ method, url, principal }) {
     throw new TypeError("principal must be a string, null or undefined");
   }
   // JSON encoding keeps field boundaries unambiguous when a value contains a newline.
-  return hash64(
+  return sha256(
     JSON.stringify([
       SCOPE_VERSION,
       method.toUpperCase(),
