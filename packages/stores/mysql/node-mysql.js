@@ -9,6 +9,9 @@ import { IdempotencyKeyExistsError } from "@idempot/core";
 const require = createRequire(import.meta.url);
 
 const SETUP_TIMEOUT_MS = 5000;
+// A stalled attempt keeps its place in the pool, so it must end before the
+// setup does.
+const CONNECT_TIMEOUT_MS = 4000;
 const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
 const ER_NO_SUCH_TABLE = 1146;
@@ -99,14 +102,23 @@ export class MysqlIdempotencyStore {
       this.multipleStatements = poolSupportsMultipleStatements(pool);
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
-      this.pool = mysql.createPool({
+      const merged = {
         ...connection,
         // An unset top-level option must not hide the value in connection.
         ...Object.fromEntries(
           Object.entries({ uri: connectionString, ...poolOptions }).filter(
             ([, value]) => value !== undefined
           )
-        ),
+        )
+      };
+      // mysql2 prefers an option to the value in the connection string.
+      if (
+        !merged.uri ||
+        !new URL(merged.uri).searchParams.has("connectTimeout")
+      )
+        merged.connectTimeout ??= CONNECT_TIMEOUT_MS;
+      this.pool = mysql.createPool({
+        ...merged,
         // The store owns this pool and all its queries bind values as
         // placeholders, so batching the lookup into one round trip is safe.
         multipleStatements: true
