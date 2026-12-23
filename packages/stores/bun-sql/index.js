@@ -182,49 +182,98 @@ export class BunSqlIdempotencyStore {
       return;
     }
 
+    // The CREATE statements need more privileges, and on PostgreSQL CREATE INDEX
+    // locks the table, also when the index exists.
+    const indexes = await this.existingIndexes();
+    // The primary key is also an index, so no index means no table.
+    if (indexes.length === 0) {
+      await this.createTable();
+    }
+
+    // The table is usable, so other operations do not wait for the indexes, and
+    // only one operation of this instance creates them.
+    if (this.schemaReady) return;
+    this.schemaReady = true;
+
+    // On PostgreSQL, the wait for the table lock blocks the writes of all
+    // instances. Keep it well below the default store timeout of the
+    // middlewares (500 ms). The next instance tries again.
+    const lockLimit = this.isMySQL ? "" : "SET LOCAL lock_timeout = '100ms'; ";
+    for (const column of ["fingerprint", "expires_at"]) {
+      if (indexes.includes(`idx_${column}`)) continue;
+      try {
+        await this.db.unsafe(
+          `${lockLimit}CREATE INDEX idx_${column} ON idempotency_records(${column})`
+        );
+      } catch {
+        // The index exists, or the store works without it, but slower.
+      }
+    }
+  }
+
+  /**
+   * @private
+   * @returns {Promise<string[]>} the names of the indexes of the table in the
+   *   schema where CREATE TABLE puts it
+   */
+  async existingIndexes() {
+    const rows = await this.db.unsafe(
+      this.isMySQL
+        ? `SELECT LOWER(index_name) AS name
+           FROM information_schema.statistics
+           WHERE table_schema = DATABASE()
+             AND table_name = 'idempotency_records'`
+        : `SELECT indexname AS name
+           FROM pg_indexes
+           WHERE schemaname = current_schema()
+             AND tablename = 'idempotency_records'`
+    );
+    return rows.map(({ name }) => name);
+  }
+
+  /**
+   * @private
+   * @returns {Promise<void>}
+   */
+  async createTable() {
     const keyColumn = this.isMySQL ? "`key`" : '"key"';
 
-    if (this.isMySQL) {
-      await this.db.unsafe(`
-          CREATE TABLE IF NOT EXISTS idempotency_records (
-            ${keyColumn} VARCHAR(255) PRIMARY KEY,
-            fingerprint VARCHAR(255) NOT NULL,
-            status VARCHAR(50) NOT NULL,
-            response_status INT,
-            response_headers TEXT,
-            response_body TEXT,
-            expires_at BIGINT NOT NULL
-          )
-        `);
-    } else {
-      await this.db.unsafe(`
-          CREATE TABLE IF NOT EXISTS idempotency_records (
-            ${keyColumn} TEXT PRIMARY KEY,
-            fingerprint TEXT NOT NULL,
-            status TEXT NOT NULL,
-            response_status INT,
-            response_headers TEXT,
-            response_body TEXT,
-            expires_at BIGINT NOT NULL
-          )
-        `);
-    }
-
     try {
-      await this
-        .db`CREATE INDEX idx_fingerprint ON idempotency_records(fingerprint)`;
-    } catch {
-      // Index already exists, ignore
+      if (this.isMySQL) {
+        await this.db.unsafe(`
+            CREATE TABLE IF NOT EXISTS idempotency_records (
+              ${keyColumn} VARCHAR(255) PRIMARY KEY,
+              fingerprint VARCHAR(255) NOT NULL,
+              status VARCHAR(50) NOT NULL,
+              response_status INT,
+              response_headers TEXT,
+              response_body TEXT,
+              expires_at BIGINT NOT NULL
+            )
+          `);
+      } else {
+        await this.db.unsafe(`
+            CREATE TABLE IF NOT EXISTS idempotency_records (
+              ${keyColumn} TEXT PRIMARY KEY,
+              fingerprint TEXT NOT NULL,
+              status TEXT NOT NULL,
+              response_status INT,
+              response_headers TEXT,
+              response_body TEXT,
+              expires_at BIGINT NOT NULL
+            )
+          `);
+      }
+    } catch (error) {
+      // The table can exist here: another instance created it at the same
+      // time, or the user can use the table but not create it.
+      const tables = await this.db.unsafe(
+        `SELECT 1 FROM information_schema.tables
+         WHERE table_schema = ${this.isMySQL ? "DATABASE()" : "current_schema()"}
+           AND table_name = 'idempotency_records'`
+      );
+      if (tables.length === 0) throw error;
     }
-
-    try {
-      await this
-        .db`CREATE INDEX idx_expires_at ON idempotency_records(expires_at)`;
-    } catch {
-      // Index already exists, ignore
-    }
-
-    this.schemaReady = true;
   }
 
   /**

@@ -56,6 +56,32 @@ async function makeRequest(port, options) {
   };
 }
 
+/**
+ * @param {BunSqlIdempotencyStore} store
+ * @returns {string[]} the CREATE statements that the store runs from now on
+ */
+function recordCreates(store) {
+  const creates = [];
+  const { db } = store;
+  const record = (sql) => {
+    if (sql.includes("CREATE")) creates.push(sql);
+  };
+  store.db = Object.assign(
+    (strings, ...values) => {
+      record(strings.join("?"));
+      return db(strings, ...values);
+    },
+    {
+      unsafe(sql, ...args) {
+        record(sql);
+        return db.unsafe(sql, ...args);
+      },
+      close: () => db.close()
+    }
+  );
+  return creates;
+}
+
 function createApp(store) {
   const app = new Hono();
   app.use("*", idempotency({ store }));
@@ -318,30 +344,54 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
     afterEach(() => admin.end());
 
+    async function indexNames() {
+      const { rows } = await admin.query(
+        "SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname LIKE 'idx%' ORDER BY 1",
+        [schema]
+      );
+      return rows.map(({ indexname }) => indexname);
+    }
+
+    async function firstLookup() {
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${schema}`
+      );
+      await instance.lookup("key", "fp");
+      await instance.close();
+    }
+
     /**
-     * Do the first lookup of a new instance while a write transaction is open.
-     * @returns {Promise<string>} "done", or "blocked" after 3 seconds
+     * Do the first lookups of a new instance while a write transaction is open.
+     * @returns {Promise<{creates: string[], outcome: string}>} outcome is
+     *   "blocked" if the lookups, or a write of another instance, take longer
+     *   than the default store timeout of the middlewares
      */
     async function lookupDuringWrite() {
       const instance = new BunSqlIdempotencyStore(
         `${POSTGRES_URL}?search_path=${schema}`
       );
+      const creates = recordCreates(instance);
       await admin.query("BEGIN");
       await admin.query(
         "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('open', 'open', 'processing', 0)"
       );
-      const lookup = instance.lookup("key", "fp").then(() => "done");
+      const operations = Array.from({ length: 5 }, () =>
+        instance.lookup("key", "fp")
+      );
+      await sleep(50);
+      operations.push(store.startProcessing("other", "other", 60000));
+      const done = Promise.all(operations).then(() => "done");
       const outcome = await Promise.race([
-        lookup,
-        sleep(3000).then(() => "blocked")
+        done,
+        sleep(450).then(() => "blocked")
       ]);
       await admin.query("ROLLBACK");
-      await lookup;
+      await done;
       await instance.close();
-      return outcome;
+      return { creates, outcome };
     }
 
-    test("a user with only data privileges cannot use an existing table", async () => {
+    test("a user with only data privileges can use an existing table", async () => {
       const role = generateTestId();
       await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'idempot'`);
       await admin.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`);
@@ -352,10 +402,12 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         `${POSTGRES_URL.replace("idempot:", `${role}:`)}?search_path=${schema}`
       );
 
+      const creates = recordCreates(limited);
       try {
-        await expect(
-          limited.startProcessing("limited", "limited", 60000)
-        ).rejects.toThrow("permission denied for schema");
+        await limited.startProcessing("limited", "limited", 60000);
+        const { byKey } = await limited.lookup("limited", "limited");
+        expect(byKey.status).toBe("processing");
+        expect(creates).toEqual([]);
       } finally {
         await limited.close();
         await admin.query(`DROP OWNED BY ${role}`);
@@ -363,14 +415,103 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       }
     });
 
-    test("an open write transaction blocks a new instance", async () => {
-      expect(await lookupDuringWrite()).toBe("blocked");
+    test("an open write transaction does not block a new instance", async () => {
+      expect(await lookupDuringWrite()).toEqual({
+        creates: [],
+        outcome: "done"
+      });
     });
 
-    test("an open write transaction blocks a new instance when an index is missing", async () => {
+    test("an open write transaction does not block the instances when an index is missing", async () => {
       await admin.query("DROP INDEX idx_fingerprint");
 
-      expect(await lookupDuringWrite()).toBe("blocked");
+      const { creates, outcome } = await lookupDuringWrite();
+      expect(outcome).toBe("done");
+      expect(creates).toEqual([
+        expect.stringContaining("CREATE INDEX idx_fingerprint")
+      ]);
+      expect(await indexNames()).toEqual(["idx_expires_at"]);
+
+      // The next instance creates the index.
+      await firstLookup();
+      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
+    });
+
+    test("an open write transaction does not block the instances when both indexes are missing", async () => {
+      await admin.query("DROP INDEX idx_fingerprint, idx_expires_at");
+
+      expect((await lookupDuringWrite()).outcome).toBe("done");
+    });
+
+    test("a failed index does not prevent the other index", async () => {
+      await admin.query("DROP INDEX idx_fingerprint, idx_expires_at");
+      // Too long for an index entry.
+      const fingerprint = Array.from({ length: 300 }, () => ulid()).join("");
+      await store.startProcessing("long", fingerprint, 60000);
+
+      await firstLookup();
+      expect(await indexNames()).toEqual(["idx_expires_at"]);
+    });
+
+    test("instances that start together on an empty schema do not fail", async () => {
+      await admin.query("DROP TABLE idempotency_records");
+      const instances = Array.from(
+        { length: 6 },
+        () =>
+          new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`)
+      );
+
+      const results = await Promise.allSettled(
+        instances.map((instance) => instance.lookup("key", "fp"))
+      );
+      await Promise.all(instances.map((instance) => instance.close()));
+
+      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
+      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
+    });
+
+    test("does not use the table of a later schema when it cannot create its own", async () => {
+      const first = generateTestId();
+      const role = generateTestId();
+      await admin.query(`CREATE SCHEMA ${first}`);
+      await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'idempot'`);
+      await admin.query(`GRANT USAGE ON SCHEMA ${first}, ${schema} TO ${role}`);
+      await admin.query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${role}`
+      );
+      const limited = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL.replace("idempot:", `${role}:`)}?search_path=${first},${schema}`
+      );
+
+      try {
+        await expect(
+          limited.startProcessing("first", "first", 60000)
+        ).rejects.toThrow("permission denied for schema");
+      } finally {
+        await limited.close();
+        await admin.query(`DROP SCHEMA ${first} CASCADE`);
+        await admin.query(`DROP OWNED BY ${role}`);
+        await admin.query(`DROP ROLE ${role}`);
+      }
+    });
+
+    test("creates its table when a later schema in the search path has one", async () => {
+      const first = generateTestId();
+      await admin.query(`CREATE SCHEMA ${first}`);
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${first},${schema}`
+      );
+
+      try {
+        await instance.startProcessing("first", "first", 60000);
+        const { rows } = await admin.query(
+          `SELECT key FROM ${first}.idempotency_records`
+        );
+        expect(rows).toEqual([{ key: "first" }]);
+      } finally {
+        await instance.close();
+        await admin.query(`DROP SCHEMA ${first} CASCADE`);
+      }
     });
   });
 });
@@ -496,7 +637,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     expect(response2.status).toBe(409);
   });
 
-  test("a user with only data privileges cannot use an existing table", async () => {
+  test("a user with only data privileges can use an existing table", async () => {
     // Create the table and the indexes.
     await store.lookup("key", "fp");
     const user = generateTestId();
@@ -508,6 +649,10 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       allowPublicKeyRetrieval: true,
       database: "test"
     });
+    // MySQL index names are not case-sensitive.
+    await admin.query(
+      "ALTER TABLE idempotency_records RENAME INDEX idx_fingerprint TO IDX_FINGERPRINT"
+    );
     await admin.query(`CREATE USER ${user} IDENTIFIED BY 'idempot'`);
     await admin.query(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${user}`
@@ -517,10 +662,12 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       { allowPublicKeyRetrieval: true }
     );
 
+    const creates = recordCreates(limited);
     try {
-      await expect(
-        limited.startProcessing("limited", "limited", 60000)
-      ).rejects.toThrow("CREATE command denied");
+      await limited.startProcessing("limited", "limited", 60000);
+      const { byKey } = await limited.lookup("limited", "limited");
+      expect(byKey.status).toBe("processing");
+      expect(creates).toEqual([]);
     } finally {
       await limited.close();
       await admin.query(`DROP USER ${user}`);
