@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sleep } from "bun";
 import {
   afterEach,
@@ -74,23 +77,23 @@ describe("BunSqlIdempotencyStore", () => {
       ["mariadb://u:p@h/app", ["MySQL"]],
       ["MYSQL://u:p@h/app", ["MySQL"]],
       [" mysql://u:p@h/app", ["MySQL"]],
-      ["mysql://u:p@h/postgres_app", ["MySQL", "PostgreSQL"]],
-      ["postgres://u:p@h/mysql_import", ["MySQL", "PostgreSQL"]],
+      ["mysql://u:p@h/postgres_app", ["MySQL"]],
+      ["postgres://u:p@h/mysql_import", ["PostgreSQL"]],
       [undefined, ["SQLite"]],
       [":memory:", ["SQLite"]],
       ["sqlite://app.db", ["SQLite"]],
       ["file://data.db", ["SQLite"]],
       ["app.sqlite3", ["SQLite"]],
-      ["./postgres-cache.db", ["PostgreSQL"]],
-      ["sqlite://postgres.db", ["PostgreSQL"]],
-      ["./data/idem", []],
-      ["u:p@h:5432/app", []],
-      ["u:p@postgres:5432/app", ["PostgreSQL"]],
-      ["user:pass@postgres:5432", ["PostgreSQL"]],
-      ["postgres:pass@host/app", ["PostgreSQL"]],
-      ["http://u:p@postgres:5432/app", ["PostgreSQL"]],
-      ["mysql:3306/app", ["MySQL"]],
-      ["mysql:root@db/app", ["MySQL"]]
+      ["./postgres-cache.db", ["SQLite"]],
+      ["sqlite://postgres.db", ["SQLite"]],
+      ["./data/idem", ["SQLite"]],
+      ["u:p@h:5432/app", ["SQLite"]],
+      ["u:p@postgres:5432/app", ["SQLite"]],
+      ["user:pass@postgres:5432", ["SQLite"]],
+      ["postgres:pass@host/app", ["SQLite"]],
+      ["http://u:p@postgres:5432/app", ["SQLite"]],
+      ["mysql:3306/app", ["SQLite"]],
+      ["mysql:root@db/app", ["SQLite"]]
     ])("of %p is %p", (connectionString, types) => {
       const detected = {
         SQLite: store.isSqliteConnection(connectionString),
@@ -125,16 +128,107 @@ describe("BunSqlIdempotencyStore", () => {
       return statements.join("\n");
     }
 
-    test.each(["mysql://u:p@h/postgres_app", "postgres://u:p@h/mysql_import"])(
-      "a lookup with %p mixes the SQL of both servers",
-      async (connectionString) => {
-        const statements = await lookupStatements(connectionString);
+    test("a lookup in a MySQL database sends only MySQL statements", async () => {
+      const statements = await lookupStatements("mysql://u:p@h/postgres_app");
 
-        expect(statements).toContain("SHOW INDEX");
-        expect(statements).toMatch(/DELETE .*\$1/);
-        expect(statements).toContain("`key` = ?");
-      }
-    );
+      expect(statements).toContain("SHOW INDEX");
+      expect(statements).toMatch(/DELETE .* LIMIT 10/);
+      expect(statements).not.toContain("$1");
+    });
+
+    test("a lookup in a PostgreSQL database sends only PostgreSQL statements", async () => {
+      const statements = await lookupStatements(
+        "postgres://u:p@h/mysql_import"
+      );
+
+      expect(statements).toContain("pg_indexes");
+      expect(statements).toMatch(/DELETE .*\$1/);
+      expect(statements).not.toContain("SHOW INDEX");
+      expect(statements).not.toMatch(/DELETE .*\?/);
+      expect(statements).not.toContain("`");
+    });
+
+    describe("SQLite files", () => {
+      const originalDirectory = process.cwd();
+      let directory;
+      let log;
+
+      beforeEach(() => {
+        directory = mkdtempSync(join(tmpdir(), "idempot-"));
+        process.chdir(directory);
+        log = spyOn(console, "error").mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        log.mockRestore();
+        process.chdir(originalDirectory);
+        rmSync(directory, { recursive: true });
+      });
+
+      test.each([
+        ["./postgres-cache.db", "postgres-cache.db"],
+        ["sqlite://mysql-cache.db", "mysql-cache.db"],
+        ["./idempotency-cache", "idempotency-cache"]
+      ])("%p saves its records in the file", async (connectionString, name) => {
+        const first = new BunSqlIdempotencyStore(connectionString);
+        await first.startProcessing("key", "fp", 60000);
+        await first.close();
+        expect(existsSync(name)).toBe(true);
+
+        const second = new BunSqlIdempotencyStore(connectionString);
+        const { byKey } = await second.lookup("key", "fp");
+        await second.close();
+        expect(byKey.status).toBe("processing");
+      });
+
+      test("no connection string selects the default file", async () => {
+        const instance = new BunSqlIdempotencyStore();
+        await instance.close();
+
+        expect(existsSync("idempotency.db")).toBe(true);
+      });
+
+      test("mysql:3306/app does not open a server connection", () => {
+        expect(() => new BunSqlIdempotencyStore("mysql:3306/app")).toThrow(
+          "unable to open database file"
+        );
+      });
+
+      test("warns about a server address without a scheme", async () => {
+        const instance = new BunSqlIdempotencyStore(
+          "user:secret@postgres:5432"
+        );
+        await instance.close();
+
+        expect(instance.isSqlite).toBe(true);
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log.mock.calls[0].join()).toContain("needs a scheme");
+        expect(log.mock.calls[0].join()).not.toContain("secret");
+      });
+
+      test("warns before it fails to open a server address", () => {
+        expect(
+          () => new BunSqlIdempotencyStore("user:secret@postgres:5432/app")
+        ).toThrow("unable to open database file");
+
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log.mock.calls[0].join()).not.toContain("secret");
+      });
+
+      test.each([
+        "./user@example.db",
+        "sqlite://user@example.db",
+        "sqlite:user@example.db",
+        "file:user@example.db",
+        ":memory:",
+        undefined
+      ])("does not warn about %p", async (connectionString) => {
+        const instance = new BunSqlIdempotencyStore(connectionString);
+        await instance.close();
+
+        expect(log).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe("lookup", () => {

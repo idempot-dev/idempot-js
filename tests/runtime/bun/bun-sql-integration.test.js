@@ -1222,3 +1222,58 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     }
   });
 });
+
+describe("BunSqlIdempotencyStore with the name of another database type", () => {
+  /**
+   * @param {BunSqlIdempotencyStore} store
+   */
+  async function expectSavedResponse(store) {
+    const response = { status: 201, headers: { "x-id": "1" }, body: "saved" };
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", response);
+    const { byKey } = await store.lookup("key", "fp");
+    expect(byKey.response).toEqual(response);
+  }
+
+  test("uses a MySQL database with postgres in its name", async () => {
+    const database = `postgres_${generateTestId()}`;
+    const admin = await mysql.createConnection({
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "root",
+      password: "rootpass",
+      allowPublicKeyRetrieval: true
+    });
+    await admin.query(`CREATE DATABASE ${database}`);
+    const store = new BunSqlIdempotencyStore(
+      `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`,
+      { allowPublicKeyRetrieval: true }
+    );
+
+    try {
+      await expectSavedResponse(store);
+    } finally {
+      await store.close();
+      await admin.query(`DROP DATABASE ${database}`);
+      await admin.end();
+    }
+  });
+
+  test("uses a PostgreSQL database with mysql in its name", async () => {
+    const database = `mysql_${generateTestId()}`;
+    const admin = new Pool({ connectionString: POSTGRES_URL });
+    await admin.query(`CREATE DATABASE ${database}`);
+    const store = new BunSqlIdempotencyStore(
+      POSTGRES_URL.replace(/test$/, database)
+    );
+
+    try {
+      await expectSavedResponse(store);
+    } finally {
+      await store.close();
+      // close() does not wait for the connections that create the indexes.
+      await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+});

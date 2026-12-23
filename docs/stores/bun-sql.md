@@ -35,11 +35,15 @@ const mysqlStore = new BunSqlIdempotencyStore(
 
 ## Connection String Formats
 
-| Database   | Examples                                                             |
-| ---------- | -------------------------------------------------------------------- |
-| SQLite     | `:memory:`, `sqlite://:memory:`, `sqlite://app.db`, `file://data.db` |
-| PostgreSQL | `postgres://user:pass@localhost:5432/db`                             |
-| MySQL      | `mysql://user:pass@localhost:3306/db`, `mysql2://...`                |
+| Database   | Examples                                                                           |
+| ---------- | ---------------------------------------------------------------------------------- |
+| PostgreSQL | `postgres://user:pass@localhost:5432/db`, `postgresql://...`                       |
+| MySQL      | `mysql://user:pass@localhost:3306/db`, `mysql2://...`, `mariadb://...`             |
+| SQLite     | `:memory:`, `sqlite://:memory:`, `sqlite://app.db`, `file://data.db`, `./data/app` |
+
+The store selects PostgreSQL or MySQL only if the connection string starts with one of the schemes above, including `://`. It uses each other string as the path of a SQLite file.
+
+The address of a server thus always needs a scheme. For example, the store does not connect to a server with `user:pass@localhost:5432/db` or `mysql:3306/db`. If a path has an `@` before its first `/`, the store logs a warning.
 
 ## Schema setup
 
