@@ -8,6 +8,16 @@ import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
 const SETUP_TIMEOUT_MS = 5000;
+
+// Shorter than the setup, so that attempts without a reply leave the pool first.
+const CONNECT_TIMEOUT_SECONDS = 4;
+const CONNECT_TIMEOUT_OPTIONS = [
+  "connectionTimeout",
+  "connection_timeout",
+  "connectTimeout",
+  "connect_timeout"
+];
+
 const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
 // The wait for the lock of an index blocks the writes of all instances, so keep
@@ -32,6 +42,7 @@ function missingFrom(indexes) {
 /**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
  * @property {boolean} [lazy=false] - Don't create connection until first query
+ * @property {number} [connectionTimeout=4] - Limit in seconds for a connection attempt to PostgreSQL or MySQL
  */
 
 /**
@@ -84,7 +95,11 @@ export class BunSqlIdempotencyStore {
     this.isMySQL = this.isMySqlConnection(connectionString);
     this.isPostgres = this.isPostgresConnection(connectionString);
     this.#connectionString = connectionString;
-    this.#options = options;
+    this.#options = CONNECT_TIMEOUT_OPTIONS.some(
+      (name) => options[name] !== undefined
+    )
+      ? options
+      : { ...options, connectionTimeout: CONNECT_TIMEOUT_SECONDS };
 
     if (this.isSqlite) {
       const sqlitePath = this.normalizeSqlitePath(connectionString);
@@ -92,7 +107,10 @@ export class BunSqlIdempotencyStore {
       this.initSchema();
     } else {
       const { SQL } = require("bun");
-      this.db = new SQL(connectionString || "sqlite://idempotency.db", options);
+      this.db = new SQL(
+        connectionString || "sqlite://idempotency.db",
+        this.#options
+      );
     }
   }
 

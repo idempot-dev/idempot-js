@@ -315,12 +315,25 @@ describe("BunSqlIdempotencyStore", () => {
       return { store, setup: replaceConnections(store, unsafe) };
     }
 
-    test("sets no connect limit", async () => {
-      const store = new BunSqlIdempotencyStore(
-        "postgres://user:pass@localhost:5432/test"
-      );
+    test("limits connection attempts to 4 seconds by default", async () => {
+      const store = new BunSqlIdempotencyStore(POSTGRES_URL);
+      const setup = store.openSetupConnection();
 
-      expect(store.db.options.connectionTimeout).toBeUndefined();
+      expect(store.db.options.connectionTimeout).toBe(4000);
+      expect(setup.options.connectionTimeout).toBe(4000);
+      await setup.close();
+      await store.close();
+    });
+
+    test.each([
+      "connectionTimeout",
+      "connection_timeout",
+      "connectTimeout",
+      "connect_timeout"
+    ])("keeps the connect limit in %s", async (name) => {
+      const store = new BunSqlIdempotencyStore(POSTGRES_URL, { [name]: 9 });
+
+      expect(store.db.options.connectionTimeout).toBe(9000);
       await store.close();
     });
 
