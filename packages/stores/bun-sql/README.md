@@ -38,6 +38,12 @@ const mysqlStore = new BunSqlIdempotencyStore(
 
 > **MySQL on Bun >= 1.4:** Bun's MySQL client refuses the `caching_sha2_password` RSA public-key handshake over insecure connections by default. Either pass `allowPublicKeyRetrieval: true` in the store options, or enable TLS on the connection. Bun <= 1.3 and TLS connections are unaffected.
 
+## Database privileges
+
+On PostgreSQL and MySQL, the store creates the `idempotency_records` table and its indexes, `idx_fingerprint` and `idx_expires_at`, if they do not exist.
+
+If the database user does not have the privileges to create them, run the store one time as a user that has them. Then make sure that both indexes exist: on PostgreSQL, an open write transaction can prevent their creation, and the store works without them, but slower. If an index is missing, start the store again as that user. After that, the store needs only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. On PostgreSQL, it also needs `USAGE` on the schema, and the two users must use the same schema.
+
 ## API
 
 ### `new BunSqlIdempotencyStore(connectionString, options?)`

@@ -41,6 +41,12 @@ const mysqlStore = new BunSqlIdempotencyStore(
 | PostgreSQL | `postgres://user:pass@localhost:5432/db`                             |
 | MySQL      | `mysql://user:pass@localhost:3306/db`, `mysql2://...`                |
 
+## Database privileges
+
+On PostgreSQL and MySQL, the store creates the `idempotency_records` table and its indexes, `idx_fingerprint` and `idx_expires_at`, if they do not exist.
+
+If the database user does not have the privileges to create them, run the store one time as a user that has them. Then make sure that both indexes exist: on PostgreSQL, an open write transaction can prevent their creation, and the store works without them, but slower. If an index is missing, start the store again as that user. After that, the store needs only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. On PostgreSQL, it also needs `USAGE` on the schema, and the two users must use the same schema.
+
 ## API
 
 ### `new BunSqlIdempotencyStore(connectionString, options?)`
