@@ -10,6 +10,22 @@ import { PreparedStatementPool } from "./prepared-statement-pool.js";
 const require = createRequire(import.meta.url);
 
 const SETUP_TIMEOUT_MS = 5000;
+// CREATE INDEX blocks the writes of all instances while it waits for its lock.
+// Keep the wait well below the store timeout of the middlewares (500 ms).
+const INDEX_LOCK_TIMEOUT_MS = 100;
+// pg.Pool closes a client whose query fails, so each new attempt costs a
+// connection.
+const TABLE_LOCK_TIMEOUT_MS = 1000;
+// End before SETUP_TIMEOUT_MS, so that the log names the lock as the cause.
+const CREATE_TABLE_RETRY_MS = 4000;
+const LOCK_NOT_AVAILABLE = "55P03";
+const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
+
+/**
+ * @param {string} value
+ * @returns {string} an SQL string literal
+ */
+const quoteLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 
 /**
  * @typedef {Object} PostgresIdempotencyStoreOwnOptions
@@ -113,6 +129,14 @@ export class PostgresIdempotencyStore {
   #resolveReady;
 
   /**
+   * True after this instance started to create the missing indexes.
+   * @type {boolean}
+   */
+  #indexesStarted = false;
+
+  #closed = false;
+
+  /**
    * @param {PostgresIdempotencyStoreOptions} [options]
    */
   constructor(options = {}) {
@@ -164,6 +188,7 @@ export class PostgresIdempotencyStore {
     }
     // The middlewares answer 503 without a log, so report the cause here.
     this.#ensureSchema().catch((error) => {
+      if (this.#closed) return;
       console.error("Failed to set up the idempotency schema:", error);
     });
   }
@@ -205,28 +230,18 @@ export class PostgresIdempotencyStore {
   }
 
   /**
-   * Initialize the database schema
+   * Initialize the database schema. The store needs only the table, so the
+   * indexes can follow later.
    * @returns {Promise<void>}
    */
   async initSchema() {
-    const createTableSQL = `
-      CREATE TABLE IF NOT EXISTS ${this.quotedSchemaIdentifier}.idempotency_records (
-        key TEXT PRIMARY KEY,
-        fingerprint TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
-        response_status INTEGER,
-        response_headers TEXT,
-        response_body TEXT,
-        expires_at BIGINT NOT NULL
-      )
-    `;
-    const statements = [
-      `CREATE SCHEMA IF NOT EXISTS ${this.quotedSchemaIdentifier}`,
-      createTableSQL,
-      `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`,
-      `CREATE INDEX IF NOT EXISTS idx_expires_at ON ${this.quotedSchemaIdentifier}.idempotency_records(expires_at)`
-    ];
-    await this.#createSchema(statements);
+    const deadline = Date.now() + CREATE_TABLE_RETRY_MS;
+    // The CREATE statements need more privileges, and CREATE INDEX locks the
+    // table, also when the index exists.
+    const existing = await this.#existingObjects();
+    if (!existing.includes("idempotency_records")) {
+      await this.#createTable(deadline);
+    }
     // Report a user that cannot read the table now, not in each operation.
     // A read of the table waits for its lock, but this query does not.
     const { rows } = await this.#setupQuery(
@@ -239,6 +254,12 @@ export class PostgresIdempotencyStore {
         { code: "42501" }
       );
     }
+    // A late setup and its retry can both get here.
+    if (this.#indexesStarted) return;
+    this.#indexesStarted = true;
+    // Operations do not wait for the indexes. An error here means that the
+    // connection is lost or closed. The next instance tries again.
+    this.#createIndexes(existing).catch(() => {});
   }
 
   /**
@@ -259,25 +280,111 @@ export class PostgresIdempotencyStore {
   }
 
   /**
-   * @param {string[]} statements
+   * @returns {Promise<string[]>} the names of the table and its indexes
+   */
+  async #existingObjects() {
+    const { rows } = await this.#setupQuery(
+      `SELECT 'idempotency_records' AS name WHERE to_regclass($1) IS NOT NULL
+       UNION ALL
+       SELECT relname::text FROM pg_index JOIN pg_class ON oid = indexrelid
+       WHERE indrelid = to_regclass($1)`,
+      [`${this.quotedSchemaIdentifier}.idempotency_records`]
+    );
+    return rows.map((row) => row.name);
+  }
+
+  /**
+   * Run CREATE statements with a limit for the wait on a lock. The server does
+   * not see that a client closed while it waits. Without a limit on the server,
+   * each retry leaves a connection there.
+   * @param {string} statements - PL/pgSQL statements
+   * @param {number} lockTimeout - in milliseconds
+   * @returns {Promise<{rows: any[]}>}
+   */
+  #create(statements, lockTimeout) {
+    // One command, because pg-native accepts only one in pipeline mode.
+    // Keep a shorter limit of the application. The value 0 means no limit.
+    const block = `BEGIN
+        PERFORM set_config('lock_timeout', least(nullif(setting::int, 0), ${lockTimeout})::text, true)
+          FROM pg_settings WHERE name = 'lock_timeout';
+        ${statements};
+      END`;
+    return this.#setupQuery(`DO ${quoteLiteral(block)}`);
+  }
+
+  /**
+   * @param {number} deadline - the time of the last attempt
    * @returns {Promise<void>}
    */
-  async #createSchema(statements) {
-    let denied;
-    for (const statement of statements) {
+  async #createTable(deadline) {
+    for (;;) {
       try {
-        await this.#setupQuery(statement);
+        return await this.#tryCreateTable();
       } catch (error) {
-        // PostgreSQL checks the privilege before IF NOT EXISTS, so 42501
-        // (insufficient_privilege) also occurs when the object exists.
-        if (error?.code === "42501") {
-          denied = error;
-          continue;
-        }
-        // 3F000 (no schema) or 42P01 (no table) follows from the denial.
-        if (denied && ["3F000", "42P01"].includes(error?.code)) throw denied;
-        throw error;
+        // Usually another instance creates the table now.
+        const locked = error.code === LOCK_NOT_AVAILABLE;
+        if (!locked || Date.now() >= deadline) throw error;
       }
+    }
+  }
+
+  /**
+   * @returns {Promise<void>}
+   */
+  async #tryCreateTable() {
+    const schema = this.quotedSchemaIdentifier;
+    try {
+      await this.#create(
+        `IF to_regnamespace(${quoteLiteral(schema)}) IS NULL THEN
+          CREATE SCHEMA ${schema};
+        END IF;
+        CREATE TABLE IF NOT EXISTS ${schema}.idempotency_records (
+          key TEXT PRIMARY KEY,
+          fingerprint TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
+          response_status INTEGER,
+          response_headers TEXT,
+          response_body TEXT,
+          expires_at BIGINT NOT NULL
+        )`,
+        TABLE_LOCK_TIMEOUT_MS
+      );
+    } catch (error) {
+      // Another instance can create the table at the same time.
+      const existing = await this.#existingObjects();
+      if (!existing.includes("idempotency_records")) throw error;
+    }
+  }
+
+  /**
+   * @param {string[]} existing - names of the indexes that exist
+   * @returns {Promise<void>}
+   */
+  async #createIndexes(existing) {
+    let failure;
+    // Without IF NOT EXISTS, which hides that another table uses the name.
+    for (const column of INDEXED_COLUMNS) {
+      if (existing.includes(`idx_${column}`)) continue;
+      try {
+        await this.#create(
+          `CREATE INDEX idx_${column} ON ${this.quotedSchemaIdentifier}.idempotency_records(${column})`,
+          INDEX_LOCK_TIMEOUT_MS
+        );
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (!failure) return;
+    // Another instance can create the indexes at the same time.
+    const names = await this.#existingObjects();
+    const missing = INDEXED_COLUMNS.map((column) => `idx_${column}`).filter(
+      (name) => !names.includes(name)
+    );
+    if (missing.length > 0) {
+      console.error(
+        `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
+        failure
+      );
     }
   }
 
@@ -286,6 +393,7 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<void>}
    */
   async close() {
+    this.#closed = true;
     if (this.preparedPool) {
       await this.preparedPool.end();
     }
