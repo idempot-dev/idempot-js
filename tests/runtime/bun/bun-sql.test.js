@@ -208,7 +208,7 @@ describe("BunSqlIdempotencyStore", () => {
       db.unsafe = (sql) => {
         statements.push(sql);
         if (sql.startsWith("UPDATE")) return Promise.resolve({ changes: 1 });
-        return Promise.resolve([[]]);
+        return Promise.resolve([]);
       };
       db.close = () => {};
       store.db = db;
@@ -225,7 +225,7 @@ describe("BunSqlIdempotencyStore", () => {
       store.close();
     });
 
-    test("fails when another instance creates the table at the same time", async () => {
+    test("continues when another instance creates the table at the same time", async () => {
       const store = new BunSqlIdempotencyStore(
         "postgres://user:pass@localhost:5432/test"
       );
@@ -234,11 +234,11 @@ describe("BunSqlIdempotencyStore", () => {
         if (sql.includes("CREATE TABLE")) {
           throw new Error("duplicate key value violates unique constraint");
         }
-        return [];
+        return sql.includes("information_schema.tables") ? [{}] : [];
       };
       store.db = db;
 
-      await expect(store.lookup("key", "fp")).rejects.toThrow("duplicate key");
+      expect((await store.lookup("key", "fp")).byKey).toBeNull();
     });
 
     test("reports the cause when the table cannot be created", async () => {
@@ -248,9 +248,6 @@ describe("BunSqlIdempotencyStore", () => {
       const db = async () => [];
       db.unsafe = async (sql) => {
         if (sql.includes("CREATE TABLE")) throw new Error("permission denied");
-        if (sql.includes("FROM idempotency_records")) {
-          throw new Error("the table does not exist");
-        }
         return [];
       };
       store.db = db;
