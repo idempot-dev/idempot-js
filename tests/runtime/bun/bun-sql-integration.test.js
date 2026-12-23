@@ -1,3 +1,4 @@
+import { sleep } from "bun";
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -304,6 +305,74 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
     expect(response2.status).toBe(409);
   });
+
+  describe("schema setup", () => {
+    let admin;
+
+    beforeEach(async () => {
+      // Create the table and the indexes.
+      await store.lookup("key", "fp");
+      admin = new Pool({ connectionString: POSTGRES_URL, max: 1 });
+      await admin.query(`SET search_path TO ${schema}`);
+    });
+
+    afterEach(() => admin.end());
+
+    /**
+     * Do the first lookup of a new instance while a write transaction is open.
+     * @returns {Promise<string>} "done", or "blocked" after 3 seconds
+     */
+    async function lookupDuringWrite() {
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${schema}`
+      );
+      await admin.query("BEGIN");
+      await admin.query(
+        "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('open', 'open', 'processing', 0)"
+      );
+      const lookup = instance.lookup("key", "fp").then(() => "done");
+      const outcome = await Promise.race([
+        lookup,
+        sleep(3000).then(() => "blocked")
+      ]);
+      await admin.query("ROLLBACK");
+      await lookup;
+      await instance.close();
+      return outcome;
+    }
+
+    test("a user with only data privileges cannot use an existing table", async () => {
+      const role = generateTestId();
+      await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'idempot'`);
+      await admin.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`);
+      await admin.query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${role}`
+      );
+      const limited = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL.replace("idempot:", `${role}:`)}?search_path=${schema}`
+      );
+
+      try {
+        await expect(
+          limited.startProcessing("limited", "limited", 60000)
+        ).rejects.toThrow("permission denied for schema");
+      } finally {
+        await limited.close();
+        await admin.query(`DROP OWNED BY ${role}`);
+        await admin.query(`DROP ROLE ${role}`);
+      }
+    });
+
+    test("an open write transaction blocks a new instance", async () => {
+      expect(await lookupDuringWrite()).toBe("blocked");
+    });
+
+    test("an open write transaction blocks a new instance when an index is missing", async () => {
+      await admin.query("DROP INDEX idx_fingerprint");
+
+      expect(await lookupDuringWrite()).toBe("blocked");
+    });
+  });
 });
 
 describe("BunSqlIdempotencyStore with MySQL", () => {
@@ -425,5 +494,37 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     });
 
     expect(response2.status).toBe(409);
+  });
+
+  test("a user with only data privileges cannot use an existing table", async () => {
+    // Create the table and the indexes.
+    await store.lookup("key", "fp");
+    const user = generateTestId();
+    const admin = await mysql.createConnection({
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "root",
+      password: "rootpass",
+      allowPublicKeyRetrieval: true,
+      database: "test"
+    });
+    await admin.query(`CREATE USER ${user} IDENTIFIED BY 'idempot'`);
+    await admin.query(
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${user}`
+    );
+    const limited = new BunSqlIdempotencyStore(
+      MYSQL_URL.replace("idempot:", `${user}:`),
+      { allowPublicKeyRetrieval: true }
+    );
+
+    try {
+      await expect(
+        limited.startProcessing("limited", "limited", 60000)
+      ).rejects.toThrow("CREATE command denied");
+    } finally {
+      await limited.close();
+      await admin.query(`DROP USER ${user}`);
+      await admin.end();
+    }
   });
 });
