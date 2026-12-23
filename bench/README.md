@@ -215,7 +215,8 @@ machine to extend it.
   `test` and user `idempot`/`idempot` (same prerequisites as the
   integration tests). The module fails fast with a connection error when
   the server is unreachable.
-- `e2e.hono-mysql` — a live mysql on `localhost:3306` with database
+- `e2e.hono-mysql` — a live mysql on `localhost`, on the port in
+  `MYSQL_PORT` (default: 3306; the test container uses 3307), with database
   `test` and user `idempot`/`idempot` (same prerequisites as the
   integration tests). The module fails fast with a connection error when
   the server is unreachable.
