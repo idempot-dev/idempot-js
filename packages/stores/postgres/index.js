@@ -134,6 +134,9 @@ export class PostgresIdempotencyStore {
    */
   #indexesStarted = false;
 
+  /** @type {string | undefined} */
+  #loggedCause;
+
   #closed = false;
 
   /**
@@ -186,11 +189,7 @@ export class PostgresIdempotencyStore {
         size: options.preparedPoolSize ?? 2
       });
     }
-    // The middlewares answer 503 without a log, so report the cause here.
-    this.#ensureSchema().catch((error) => {
-      if (this.#closed) return;
-      console.error("Failed to set up the idempotency schema:", error);
-    });
+    this.#ensureSchema();
   }
 
   /**
@@ -225,8 +224,22 @@ export class PostgresIdempotencyStore {
         }, fail);
       });
       this.#schemaReady = ready;
+      // The middlewares answer 503 without a log, so report the cause here.
+      ready.catch((error) => this.#logFailure(error));
     }
     return this.#schemaReady;
+  }
+
+  /**
+   * Log a failed setup, but not the same cause again and again.
+   * @param {any} error
+   */
+  #logFailure(error) {
+    // Some connection errors have an empty message.
+    const cause = [error.code, error.message].join();
+    if (this.#closed || cause === this.#loggedCause) return;
+    this.#loggedCause = cause;
+    console.error("Failed to set up the idempotency schema:", error);
   }
 
   /**
