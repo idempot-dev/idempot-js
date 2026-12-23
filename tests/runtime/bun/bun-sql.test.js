@@ -11,6 +11,7 @@ import {
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
 
 const POSTGRES_URL = "postgres://user:pass@localhost:5432/test";
+const INDEXES = [{ name: "idx_fingerprint" }, { name: "idx_expires_at" }];
 
 /**
  * Replace the pool and the setup connections of a store.
@@ -324,7 +325,9 @@ describe("BunSqlIdempotencyStore", () => {
     });
 
     test("parallel first operations share one setup", async () => {
-      const { store, setup } = createStoreWithDb(async () => []);
+      const { store, setup } = createStoreWithDb(async (sql) =>
+        sql.includes("pg_indexes") ? INDEXES : []
+      );
 
       await Promise.all([
         store.lookup("a", "a"),
@@ -341,10 +344,9 @@ describe("BunSqlIdempotencyStore", () => {
       const denied = Object.assign(new Error("denied"), { code: "B" });
       const failures = [refused, refused, denied];
       const { store, setup } = createStoreWithDb(async (sql) => {
-        if (sql.includes("pg_indexes") && failures.length > 0) {
-          throw failures.shift();
-        }
-        return [];
+        if (!sql.includes("pg_indexes")) return [];
+        if (failures.length > 0) throw failures.shift();
+        return INDEXES;
       });
 
       for (const { message } of [...failures]) {
@@ -498,25 +500,125 @@ describe("BunSqlIdempotencyStore", () => {
       expect(log).not.toHaveBeenCalled();
     });
 
-    test("the first operation waits for the indexes", async () => {
-      const started = Promise.withResolvers();
-      const index = Promise.withResolvers();
-      const { store } = createStoreWithDb(async (sql) => {
-        if (sql.includes("CREATE INDEX")) {
+    describe("PostgreSQL indexes", () => {
+      /**
+       * @param {(sql: string) => Promise<any>} createIndex
+       * @param {() => Promise<any>} [lookAgain] - the second look for indexes
+       */
+      function createStoreWithIndexes(createIndex, lookAgain) {
+        let looks = 0;
+        return createStoreWithDb(async (sql) => {
+          if (sql.includes("CREATE INDEX")) return createIndex(sql);
+          if (sql.includes("pg_indexes") && ++looks > 1) return lookAgain();
+          return [];
+        });
+      }
+
+      async function waitForLog() {
+        while (log.mock.calls.length === 0) await sleep(1);
+      }
+
+      test("operations do not wait for an index, and close ends its creation", async () => {
+        const started = Promise.withResolvers();
+        const { store, setup } = createStoreWithIndexes(() => {
           started.resolve();
-          await index.promise;
-        }
-        return [];
+          return new Promise(() => {});
+        });
+
+        await store.lookup("key", "fp");
+        await started.promise;
+        await store.lookup("key", "fp");
+        expect(setup).toEqual({ opened: 2, closed: 1 });
+
+        await store.close();
+        await sleep(20);
+        expect(setup).toEqual({ opened: 2, closed: 2 });
+        expect(log).not.toHaveBeenCalled();
       });
 
-      let done = false;
-      const lookup = store.lookup("key", "fp").then(() => (done = true));
-      await started.promise;
-      await sleep(20);
-      expect(done).toBe(false);
+      test("each index has its own limit", async () => {
+        jest.useFakeTimers();
+        const started = [Promise.withResolvers(), Promise.withResolvers()];
+        const logged = Promise.withResolvers();
+        log.mockImplementation(() => logged.resolve());
+        let creates = 0;
+        const { store, setup } = createStoreWithIndexes(
+          () => {
+            started[creates++].resolve();
+            return new Promise(() => {});
+          },
+          async () => []
+        );
 
-      index.resolve();
-      await lookup;
+        await store.lookup("key", "fp");
+        await started[0].promise;
+        jest.advanceTimersByTime(5000);
+        await started[1].promise;
+        jest.advanceTimersByTime(4999);
+        expect(setup.closed).toBe(2);
+        jest.advanceTimersByTime(1);
+        await logged.promise;
+
+        const [message, cause] = log.mock.calls[0];
+        expect(message).toEndWith("missing: idx_fingerprint, idx_expires_at");
+        expect(cause.message).toContain("did not finish in 5000 ms");
+        expect(setup).toEqual({ opened: 4, closed: 4 });
+      });
+
+      test("logs the name of a missing index with the cause", async () => {
+        const cause = new Error("out of disk space");
+        const { store } = createStoreWithIndexes(
+          async (sql) => {
+            if (sql.includes("idx_fingerprint")) throw cause;
+          },
+          async () => [{ name: "idx_expires_at" }]
+        );
+
+        await store.lookup("key", "fp");
+        await waitForLog();
+
+        expect(log.mock.calls).toEqual([
+          [expect.stringMatching(/missing: idx_fingerprint$/), cause]
+        ]);
+      });
+
+      test("logs nothing if another instance created the indexes", async () => {
+        const looked = Promise.withResolvers();
+        const { store } = createStoreWithIndexes(
+          async () => {
+            throw new Error("already exists");
+          },
+          async () => {
+            looked.resolve();
+            return INDEXES;
+          }
+        );
+
+        await store.lookup("key", "fp");
+        await looked.promise;
+        await sleep(20);
+
+        expect(log).not.toHaveBeenCalled();
+      });
+
+      test("logs the cause if it cannot look for the indexes again", async () => {
+        const cause = new Error("connection lost");
+        const { store } = createStoreWithIndexes(
+          async () => {
+            throw new Error("timeout");
+          },
+          async () => {
+            throw cause;
+          }
+        );
+
+        await store.lookup("key", "fp");
+        await waitForLog();
+
+        expect(log.mock.calls).toEqual([
+          [expect.stringContaining("Failed to look for the indexes"), cause]
+        ]);
+      });
     });
   });
 

@@ -20,6 +20,16 @@ const ER_NO_SUCH_TABLE = 1146;
 const LOCK_ERRORS = [1205, "55P03"];
 
 /**
+ * @param {string[]} indexes - names of the PostgreSQL indexes that exist
+ * @returns {string[]} the names of the missing indexes
+ */
+function missingFrom(indexes) {
+  return INDEXED_COLUMNS.map((column) => `idx_${column}`).filter(
+    (name) => !indexes.includes(name)
+  );
+}
+
+/**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
  * @property {boolean} [lazy=false] - Don't create connection until first query
  */
@@ -213,15 +223,23 @@ export class BunSqlIdempotencyStore {
    */
   #ready() {
     if (this.isSqlite) return;
-    this.#setup ??= this.#onSetupConnection((connection) =>
-      this.isMySQL
-        ? this.#prepareMysqlTable(connection)
-        : this.#preparePostgresTable(connection)
-    ).catch((error) => {
-      this.#setup = undefined;
-      this.#logFailure(error);
-      throw error;
-    });
+    this.#setup ??= this.#onSetupConnection(
+      (connection) =>
+        this.isMySQL
+          ? this.#prepareMysqlTable(connection)
+          : this.#preparePostgresTable(connection),
+      { retryLocked: true }
+    ).then(
+      (missingIndexes) => {
+        // Operations do not wait for the indexes.
+        if (missingIndexes) this.#createPostgresIndexes(missingIndexes);
+      },
+      (error) => {
+        this.#setup = undefined;
+        this.#logFailure(error);
+        throw error;
+      }
+    );
     return this.#setup;
   }
 
@@ -230,9 +248,11 @@ export class BunSqlIdempotencyStore {
    * the connection.
    * @template T
    * @param {(connection: import("bun").ReservedSQL) => Promise<T>} work
+   * @param {{retryLocked?: boolean}} [options] - retryLocked: do the work again
+   *   after it waited too long for a lock
    * @returns {Promise<T>}
    */
-  #onSetupConnection(work) {
+  #onSetupConnection(work, { retryLocked = false } = {}) {
     return new Promise((resolve, reject) => {
       if (this.#closed) throw new Error("The idempotency store is closed");
       const db = this.openSetupConnection();
@@ -272,7 +292,8 @@ export class BunSqlIdempotencyStore {
             end(() => resolve(result));
           } catch (error) {
             // Usually another instance creates the table now.
-            if (!LOCK_ERRORS.includes(error?.errno)) throw error;
+            if (!retryLocked || !LOCK_ERRORS.includes(error?.errno))
+              throw error;
             lockError = error;
           }
         }
@@ -337,7 +358,7 @@ export class BunSqlIdempotencyStore {
 
   /**
    * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<void>}
+   * @returns {Promise<string[]>} the names of the missing indexes
    */
   async #preparePostgresTable(connection) {
     // The CREATE statements need more privileges, and CREATE INDEX locks the
@@ -348,15 +369,48 @@ export class BunSqlIdempotencyStore {
       await this.#createPostgresTable(connection);
     }
 
-    for (const column of INDEXED_COLUMNS) {
-      if (indexes.includes(`idx_${column}`)) continue;
+    return missingFrom(indexes);
+  }
+
+  /**
+   * Create indexes, each on its own connection with its own limit.
+   * @param {string[]} names
+   * @returns {Promise<void>} never rejects
+   */
+  async #createPostgresIndexes(names) {
+    let failure;
+    for (const name of names) {
       try {
-        await connection.unsafe(
-          `${POSTGRES_LOCK_LIMIT}CREATE INDEX idx_${column} ON idempotency_records(${column})`
+        await this.#onSetupConnection((connection) =>
+          connection.unsafe(
+            `${POSTGRES_LOCK_LIMIT}CREATE INDEX ${name} ON idempotency_records(${name.replace("idx_", "")})`
+          )
         );
-      } catch {
-        // The index exists, or the store works without it, but slower.
+      } catch (error) {
+        failure = error;
       }
+    }
+    if (!failure) return;
+
+    try {
+      // Another instance can create the indexes at the same time.
+      const missing = missingFrom(
+        await this.#onSetupConnection((connection) =>
+          this.#postgresIndexes(connection)
+        )
+      );
+      if (missing.length > 0 && !this.#closed) {
+        console.error(
+          `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
+          failure
+        );
+      }
+    } catch (error) {
+      if (this.#closed) return;
+      console.error(
+        "Failed to look for the indexes of the idempotency table:",
+        error
+      );
     }
   }
 
