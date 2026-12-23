@@ -65,6 +65,78 @@ describe("BunSqlIdempotencyStore", () => {
     });
   });
 
+  describe("database type", () => {
+    test.each([
+      ["postgres://u:p@h/app", ["PostgreSQL"]],
+      ["postgresql://u:p@h/app", ["PostgreSQL"]],
+      ["mysql://u:p@h/app", ["MySQL"]],
+      ["mysql2://u:p@h/app", ["MySQL"]],
+      ["mariadb://u:p@h/app", ["MySQL"]],
+      ["MYSQL://u:p@h/app", ["MySQL"]],
+      [" mysql://u:p@h/app", ["MySQL"]],
+      ["mysql://u:p@h/postgres_app", ["MySQL", "PostgreSQL"]],
+      ["postgres://u:p@h/mysql_import", ["MySQL", "PostgreSQL"]],
+      [undefined, ["SQLite"]],
+      [":memory:", ["SQLite"]],
+      ["sqlite://app.db", ["SQLite"]],
+      ["file://data.db", ["SQLite"]],
+      ["app.sqlite3", ["SQLite"]],
+      ["./postgres-cache.db", ["PostgreSQL"]],
+      ["sqlite://postgres.db", ["PostgreSQL"]],
+      ["./data/idem", []],
+      ["u:p@h:5432/app", []],
+      ["u:p@postgres:5432/app", ["PostgreSQL"]],
+      ["user:pass@postgres:5432", ["PostgreSQL"]],
+      ["postgres:pass@host/app", ["PostgreSQL"]],
+      ["http://u:p@postgres:5432/app", ["PostgreSQL"]],
+      ["mysql:3306/app", ["MySQL"]],
+      ["mysql:root@db/app", ["MySQL"]]
+    ])("of %p is %p", (connectionString, types) => {
+      const detected = {
+        SQLite: store.isSqliteConnection(connectionString),
+        MySQL: store.isMySqlConnection(connectionString),
+        PostgreSQL: store.isPostgresConnection(connectionString)
+      };
+
+      expect(Object.keys(detected).filter((type) => detected[type])).toEqual(
+        types
+      );
+    });
+
+    /**
+     * @param {string} connectionString
+     * @returns {Promise<string>} the statements of the first lookup
+     */
+    async function lookupStatements(connectionString) {
+      const instance = new BunSqlIdempotencyStore(connectionString);
+      const statements = [];
+      replaceConnections(instance, async (sql) => {
+        statements.push(sql);
+        if (sql.startsWith("SHOW INDEX")) {
+          return [
+            { Column_name: "fingerprint", Seq_in_index: 1 },
+            { Column_name: "expires_at", Seq_in_index: 1 }
+          ];
+        }
+        return sql.includes("pg_indexes") ? INDEXES : [];
+      });
+      await instance.lookup("key", "fp");
+      await instance.close();
+      return statements.join("\n");
+    }
+
+    test.each(["mysql://u:p@h/postgres_app", "postgres://u:p@h/mysql_import"])(
+      "a lookup with %p mixes the SQL of both servers",
+      async (connectionString) => {
+        const statements = await lookupStatements(connectionString);
+
+        expect(statements).toContain("SHOW INDEX");
+        expect(statements).toMatch(/DELETE .*\$1/);
+        expect(statements).toContain("`key` = ?");
+      }
+    );
+  });
+
   describe("lookup", () => {
     test("returns null for non-existent key", async () => {
       const result = await store.lookup("non-existent", "fingerprint123");
