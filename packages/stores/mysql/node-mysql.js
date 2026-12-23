@@ -15,7 +15,8 @@ const CONNECT_TIMEOUT_MS = 4000;
 const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
 const ER_NO_SUCH_TABLE = 1146;
-const ER_LOCK_WAIT_TIMEOUT = 1205;
+// ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK
+const LOCK_ERRORS = [1205, 1213];
 
 /**
  * Probe whether a user-supplied mysql2 pool was created with
@@ -201,7 +202,7 @@ export class MysqlIdempotencyStore {
             return;
           } catch (error) {
             // Usually another instance creates the table now.
-            if (error?.errno !== ER_LOCK_WAIT_TIMEOUT) throw error;
+            if (!LOCK_ERRORS.includes(error?.errno)) throw error;
             lockError = error;
           }
         }

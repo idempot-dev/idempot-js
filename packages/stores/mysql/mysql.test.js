@@ -436,6 +436,22 @@ test("MysqlIdempotencyStore - names the lock as the cause when the setup stays b
   t.equal(pool.__connection.query.callCount, 6, "stops at the limit");
 });
 
+test("MysqlIdempotencyStore - runs the setup again after a deadlock", async (t) => {
+  const { pool, store, log } = setupFixture(t);
+  const { query } = pool.__connection;
+  let deadlocks = 1;
+  pool.__connection.query = async (sql) => {
+    if (sql.startsWith("SHOW INDEX") && deadlocks-- > 0) {
+      throw Object.assign(new Error("Deadlock found"), { errno: 1213 });
+    }
+    return query(sql);
+  };
+
+  t.equal((await store.lookup("key", "fp")).byKey, null);
+  t.equal(deadlocks, -1);
+  t.equal(log.callCount, 0);
+});
+
 test("MysqlIdempotencyStore - close ends a setup before it ends the pool", async (t) => {
   const { pool, store, log } = setupFixture(t);
   pool.__connection.query = sinon.fake(() => new Promise(() => {}));
