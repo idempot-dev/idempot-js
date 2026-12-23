@@ -335,7 +335,7 @@ t.test("saves all Unicode text in a latin1 database", async (t) => {
   await store.close();
 });
 
-t.test("lookup fails on a JSON column for the headers", async (t) => {
+t.test("reads the headers from a JSON column", async (t) => {
   const { admin, store, tableName } = t.context;
   await initMysqlSchema(tableName);
   await admin.query(
@@ -345,7 +345,7 @@ t.test("lookup fails on a JSON column for the headers", async (t) => {
   await store.startProcessing("key", "fp", 60000);
   await store.complete("key", response);
 
-  await t.rejects(store.lookup("key", "fp"), SyntaxError);
+  t.same((await store.lookup("key", "fp")).byKey.response, response);
 });
 
 t.test("saves a response larger than 64 KB", async (t) => {
