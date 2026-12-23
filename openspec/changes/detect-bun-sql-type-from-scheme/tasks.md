@@ -23,7 +23,7 @@ These tasks are one commit: `fix(bun-sql-store): detect the database type only f
 
 ## 3. Correct the example application
 
-- [ ] 3.1 In `examples/bun-sql-app.js`, get the type for the log message from the fields of the store (decision 4). Verify that `bun test tests/runtime/bun/examples.test.js` passes. Start the example with `DATABASE_URL=./postgres-cache.db` in a temporary directory, and verify that it prints `Using SQLite storage`. Commit: `fix(examples): show the database type that the store uses`.
+- [x] 3.1 In `examples/bun-sql-app.js`, get the type for the log message from the fields of the store (decision 4). Verify that `bun test tests/runtime/bun/examples.test.js` passes. Start the example with `DATABASE_URL=./postgres-cache.db` in a temporary directory, and verify that it prints `Using SQLite storage`. Commit: `fix(examples): show the database type that the store uses`.
 
 ## 4. Check the complete change
 

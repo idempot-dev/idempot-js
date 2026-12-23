@@ -8,9 +8,9 @@ const DATABASE_URL = process.env.DATABASE_URL || "sqlite://:memory:";
 const app = new Hono();
 const store = new BunSqlIdempotencyStore(DATABASE_URL);
 
-const dbType = DATABASE_URL.includes("postgres")
+const dbType = store.isPostgres
   ? "PostgreSQL"
-  : DATABASE_URL.includes("mysql")
+  : store.isMySQL
     ? "MySQL"
     : "SQLite";
 
