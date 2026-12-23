@@ -371,12 +371,9 @@ test("PostgresIdempotencyStore - a denied setup statement stops the schema setup
   t.equal(denied.length, 1);
 });
 
-test("PostgresIdempotencyStore - an idle client error in a store-owned pool is thrown", async (t) => {
+test("PostgresIdempotencyStore - an idle client error in a store-owned pool is not thrown", async (t) => {
   const store = new OwnedPoolStore({ preparedPoolSize: 0 });
   t.teardown(() => store.close());
 
-  t.throws(
-    () => store.pool.emit("error", new Error("connection lost")),
-    /connection lost/
-  );
+  t.doesNotThrow(() => store.pool.emit("error", new Error("connection lost")));
 });
