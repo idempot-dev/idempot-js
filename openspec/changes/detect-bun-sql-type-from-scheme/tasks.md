@@ -8,8 +8,8 @@ The integration tests need a MySQL and a PostgreSQL server with the users of `sc
 
 No existing test asserts the detected type. Put these tests in one commit before the change. They assert what the store does now, also where it is wrong. Commit: `test(bun-sql-store): pin the detection of the database type`.
 
-- [ ] 1.1 In `tests/runtime/bun/bun-sql.test.js`, add a table test that asserts the results of `isSqliteConnection()`, `isMySqlConnection()` and `isPostgresConnection()` for each string. Include the strings in the table of the design, each scheme in the spec, `MYSQL://`, a space before `mysql://`, `:memory:`, `sqlite://app.db`, `file://data.db`, `app.sqlite3`, `mysql:3306/app`, `mysql:root@db/app`, `postgres:pass@host/app`, `http://u:p@postgres:5432/app`, `user:pass@postgres:5432` and no string. Verify that `bun test tests/runtime/bun/bun-sql.test.js` passes on the unchanged store.
-- [ ] 1.2 In the same file, use `replaceConnections()` to record the statements of one `lookup()` for `mysql://u:p@h/postgres_app` and for `postgres://u:p@h/mysql_import`. Assert the mixed SQL that the design describes. Verify with the same command.
+- [x] 1.1 In `tests/runtime/bun/bun-sql.test.js`, add a table test that asserts the results of `isSqliteConnection()`, `isMySqlConnection()` and `isPostgresConnection()` for each string. Include the strings in the table of the design, each scheme in the spec, `MYSQL://`, a space before `mysql://`, `:memory:`, `sqlite://app.db`, `file://data.db`, `app.sqlite3`, `mysql:3306/app`, `mysql:root@db/app`, `postgres:pass@host/app`, `http://u:p@postgres:5432/app`, `user:pass@postgres:5432` and no string. Verify that `bun test tests/runtime/bun/bun-sql.test.js` passes on the unchanged store.
+- [x] 1.2 In the same file, use `replaceConnections()` to record the statements of one `lookup()` for `mysql://u:p@h/postgres_app` and for `postgres://u:p@h/mysql_import`. Assert the mixed SQL that the design describes. Verify with the same command.
 
 ## 2. Detect the type from the scheme
 
