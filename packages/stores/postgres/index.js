@@ -134,6 +134,9 @@ export class PostgresIdempotencyStore {
         )
       };
       this.pool = new Pool(poolOptions);
+      // Without a listener, an idle client that loses its connection ends the
+      // process. The pool already removed that client.
+      this.pool.on("error", () => {});
       // Named prepared statements are per server session, so the store's
       // statements run on dedicated clients instead of the rotating pool.
       // A preparedPoolSize of 0 creates an empty pool: every statement
