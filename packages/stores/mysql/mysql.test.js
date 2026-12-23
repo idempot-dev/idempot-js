@@ -2,6 +2,9 @@
 // This file runs the shared store adapter test suite via runStoreTests()
 // then adds MySQL-specific edge cases not covered by the shared tests.
 // See packages/core/tests/store-adapter-suite.js for the shared tests.
+import { once } from "node:events";
+import net from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "tap";
 import { MysqlIdempotencyStore } from "@idempot/mysql-store";
 import { createFakeMysqlPool } from "./tests/mysql-test-helpers.js";
@@ -280,6 +283,37 @@ test("MysqlIdempotencyStore - startProcessing reclaims an expired row for the sa
 
   await store.close();
   t.end();
+});
+
+test("MysqlIdempotencyStore - the constructor opens no connection", async (t) => {
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const store = new MysqlIdempotencyStore({
+    host: "127.0.0.1",
+    port: server.address().port
+  });
+  t.teardown(async () => {
+    await store.close();
+    server.close();
+  });
+
+  await sleep(100);
+  t.equal(connections, 0);
+
+  await t.rejects(store.lookup("key", "fp"));
+  t.equal(connections, 1, "the first operation connects");
+});
+
+test("MysqlIdempotencyStore - uses the connect limit of mysql2", async (t) => {
+  const store = new MysqlIdempotencyStore({ host: "db.example.invalid" });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.pool.config.connectionConfig.connectTimeout, 10000);
 });
 
 test("MysqlIdempotencyStore - passes connectionString to mysql2", async (t) => {
