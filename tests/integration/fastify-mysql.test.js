@@ -2,7 +2,7 @@ import t from "tap";
 import Fastify from "fastify";
 import { idempotency } from "../../packages/frameworks/fastify/index.js";
 import { generateIdempotencyKey } from "./shared/shared-helpers.js";
-import { initMysqlSchema, generateTableName } from "./shared/mysql-helpers.js";
+import { generateTableName } from "./shared/mysql-helpers.js";
 import { makeRequest } from "./shared/request.js";
 import {
   createNodeMysqlStore,
@@ -28,8 +28,9 @@ function createFastifyMysqlApp(store) {
 
 t.beforeEach(async (t) => {
   const tableName = generateTableName();
-  await initMysqlSchema(tableName);
   const store = createNodeMysqlStore(tableName);
+  // The setup must not use the store timeout of the first request.
+  await store.lookup("startup", "startup");
 
   const app = createFastifyMysqlApp(store);
   await app.listen({ port: 0 });
