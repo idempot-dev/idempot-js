@@ -26,8 +26,9 @@ const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
 
 const ER_NO_SUCH_TABLE = 1146;
-// ER_LOCK_WAIT_TIMEOUT of MySQL and lock_not_available of PostgreSQL
-const LOCK_ERRORS = [1205, "55P03"];
+// ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK of MySQL, and lock_not_available of
+// PostgreSQL
+const LOCK_ERRORS = [1205, 1213, "55P03"];
 
 /**
  * @param {string[]} indexes - names of the PostgreSQL indexes that exist

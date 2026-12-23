@@ -374,6 +374,26 @@ describe("BunSqlIdempotencyStore", () => {
       expect(setup).toEqual({ opened: 4, closed: 4 });
     });
 
+    test("runs the MySQL setup again after a deadlock", async () => {
+      const instance = new BunSqlIdempotencyStore(
+        "mysql://user:pass@localhost:3306/test"
+      );
+      let creations = 0;
+      replaceConnections(instance, async (sql) => {
+        if (sql.startsWith("SHOW INDEX")) {
+          throw Object.assign(new Error("no such table"), { errno: 1146 });
+        }
+        if (sql.includes("CREATE TABLE") && ++creations === 1) {
+          throw Object.assign(new Error("Deadlock found"), { errno: 1213 });
+        }
+        return [];
+      });
+
+      expect((await instance.lookup("key", "fp")).byKey).toBeNull();
+      expect(creations).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+    });
+
     test("a stalled setup fails after 5 seconds and closes its connection", async () => {
       jest.useFakeTimers();
       const asked = Promise.withResolvers();
