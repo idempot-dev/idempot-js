@@ -7,6 +7,11 @@
 import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
+// Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
+const POSTGRES_SCHEME = /^\s*postgres(ql)?:\/\//i;
+const MYSQL_SCHEME = /^\s*(mysql2?|mariadb):\/\//i;
+const SERVER_ADDRESS = /^(?!\s*(sqlite|file):)[^/]*@/i;
+
 const SETUP_TIMEOUT_MS = 5000;
 
 // Shorter than the setup, so that attempts without a reply leave the pool first.
@@ -103,6 +108,12 @@ export class BunSqlIdempotencyStore {
       : { ...options, connectionTimeout: CONNECT_TIMEOUT_SECONDS };
 
     if (this.isSqlite) {
+      if (SERVER_ADDRESS.test(connectionString)) {
+        // Do not log the string, because it can contain a password.
+        console.error(
+          "The idempotency store uses a SQLite file, but the connection string looks like a server address. A server address needs a scheme, for example postgres:// or mysql://"
+        );
+      }
       const sqlitePath = this.normalizeSqlitePath(connectionString);
       this.db = new Database(sqlitePath);
       this.initSchema();
@@ -156,21 +167,9 @@ export class BunSqlIdempotencyStore {
    * @returns {boolean}
    */
   isSqliteConnection(connectionString) {
-    if (!connectionString) return true;
-
-    const lower = connectionString.toLowerCase();
-
-    if (lower === ":memory:" || lower === "sqlite://:memory:") return true;
-    if (lower.includes("postgres") || lower.includes("postgresql"))
-      return false;
-    if (lower.includes("mysql") || lower.includes("mariadb")) return false;
-
     return (
-      lower.startsWith("sqlite://") ||
-      lower.startsWith("sqlite:") ||
-      /\.db$/.test(connectionString) ||
-      /\.sqlite$/.test(connectionString) ||
-      /\.sqlite3$/.test(connectionString)
+      !this.isMySqlConnection(connectionString) &&
+      !this.isPostgresConnection(connectionString)
     );
   }
 
@@ -180,9 +179,7 @@ export class BunSqlIdempotencyStore {
    * @returns {boolean}
    */
   isMySqlConnection(connectionString) {
-    if (!connectionString) return false;
-    const lower = connectionString.toLowerCase();
-    return lower.includes("mysql") || lower.includes("mariadb");
+    return MYSQL_SCHEME.test(connectionString);
   }
 
   /**
@@ -191,9 +188,7 @@ export class BunSqlIdempotencyStore {
    * @returns {boolean}
    */
   isPostgresConnection(connectionString) {
-    if (!connectionString) return false;
-    const lower = connectionString.toLowerCase();
-    return lower.includes("postgres") || lower.includes("postgresql");
+    return POSTGRES_SCHEME.test(connectionString);
   }
 
   /**
