@@ -60,8 +60,28 @@ function parseSql(sql) {
 export function createFakeMysqlPool() {
   const store = createInMemoryStore();
 
+  // The connection of the setup. By default, the table exists.
+  const connection = {
+    query: sinon.fake(async (sql) =>
+      sql.startsWith("SHOW INDEX")
+        ? [
+            [
+              { Column_name: "key", Seq_in_index: 1 },
+              { Column_name: "fingerprint", Seq_in_index: 1 },
+              { Column_name: "expires_at", Seq_in_index: 1 }
+            ],
+            []
+          ]
+        : [{}, undefined]
+    ),
+    release: sinon.fake(),
+    destroy: sinon.fake()
+  };
+
   const pool = {
     __store: store,
+    __connection: connection,
+    getConnection: sinon.fake(async () => connection),
     /**
      * Optional injected error thrown by INSERT operations.
      * @type {Error | null}
