@@ -27,7 +27,7 @@ These tasks are one commit: `fix(bun-sql-store): detect the database type only f
 
 ## 4. Check the complete change
 
-- [ ] 4.1 With the test services active, run `<ports> pnpm run verify`. Verify that it passes and that the coverage gate reports 100%. The gate does not include the Bun SQL store, so also run `<ports> pnpm test:bun:coverage`, and verify that each line of the detection has a test.
+- [x] 4.1 With the test services active, run `<ports> pnpm run verify`. Verify that it passes and that the coverage gate reports 100%. The gate does not include the Bun SQL store, so also run `<ports> pnpm test:bun:coverage`, and verify that each line of the detection has a test.
 
 ## Workflow follow-up
 
