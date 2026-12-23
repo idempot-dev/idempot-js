@@ -2,7 +2,7 @@ import t from "tap";
 import express from "express";
 import { idempotency } from "../../packages/frameworks/express/index.js";
 import { generateIdempotencyKey } from "./shared/shared-helpers.js";
-import { initMysqlSchema, generateTableName } from "./shared/mysql-helpers.js";
+import { generateTableName } from "./shared/mysql-helpers.js";
 import { makeRequest, makeRequestWithoutKey } from "./shared/request.js";
 import {
   createNodeMysqlStore,
@@ -21,8 +21,9 @@ function createExpressMysqlApp(store) {
 
 t.beforeEach(async (t) => {
   const tableName = generateTableName();
-  await initMysqlSchema(tableName);
   const store = createNodeMysqlStore(tableName);
+  // The setup must not use the store timeout of the first request.
+  await store.lookup("startup", "startup");
 
   const app = createExpressMysqlApp(store);
   const server = app.listen(0);

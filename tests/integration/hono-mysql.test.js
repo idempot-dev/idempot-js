@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { idempotency } from "../../packages/frameworks/hono/index.js";
 import { generateIdempotencyKey } from "./shared/shared-helpers.js";
-import { initMysqlSchema, generateTableName } from "./shared/mysql-helpers.js";
+import { generateTableName } from "./shared/mysql-helpers.js";
 import { makeRequest } from "./shared/request.js";
 import {
   createNodeMysqlStore,
@@ -24,8 +24,9 @@ function createHonoMysqlApp(store) {
 
 t.beforeEach(async (t) => {
   const tableName = generateTableName();
-  await initMysqlSchema(tableName);
   const store = createNodeMysqlStore(tableName);
+  // The setup must not use the store timeout of the first request.
+  await store.lookup("startup", "startup");
 
   const app = createHonoMysqlApp(store);
 
