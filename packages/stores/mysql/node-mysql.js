@@ -8,6 +8,12 @@ import { IdempotencyKeyExistsError } from "@idempot/core";
 
 const require = createRequire(import.meta.url);
 
+const SETUP_TIMEOUT_MS = 5000;
+const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
+
+const ER_NO_SUCH_TABLE = 1146;
+const ER_LOCK_WAIT_TIMEOUT = 1205;
+
 /**
  * Probe whether a user-supplied mysql2 pool was created with
  * multipleStatements enabled. mysql2 exposes its connection options at
@@ -36,7 +42,8 @@ function poolSupportsMultipleStatements(pool) {
  * @property {string} [tableName] - MySQL table name (default: "idempotency_records")
  * @property {import("mysql2/promise").PoolOptions} [connection] - Additional pool options.
  *   Top-level options take precedence.
- * @property {import("mysql2/promise").Pool} [pool] - Optional pre-configured pool (for testing)
+ * @property {import("mysql2/promise").Pool} [pool] - A mysql2 pool to use instead of an own pool.
+ *   It must have getConnection(), so a single connection does not work.
  */
 
 /**
@@ -63,6 +70,17 @@ export class MysqlIdempotencyStore {
    * @type {boolean}
    */
   multipleStatements;
+
+  /** @type {Promise<void> | undefined} */
+  #setup;
+
+  /** @type {((error: Error) => void) | undefined} */
+  #endSetup;
+
+  /** @type {string | undefined} */
+  #loggedCause;
+
+  #closed = false;
 
   /**
    * @param {MysqlIdempotencyStoreOptions} [options]
@@ -103,7 +121,136 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   async close() {
+    this.#closed = true;
+    // pool.end() never resolves if it runs before the stalled connection of a
+    // setup is destroyed.
+    this.#endSetup?.(new Error("The idempotency store is closed"));
     await this.pool.end();
+  }
+
+  /**
+   * Wait until the table exists. All operations share one setup. After a
+   * failure, the next operation starts a new one.
+   * @returns {Promise<void>}
+   */
+  #ready() {
+    this.#setup ??= this.#runSetup().catch((error) => {
+      this.#setup = undefined;
+      this.#logFailure(error);
+      throw error;
+    });
+    return this.#setup;
+  }
+
+  /**
+   * Run the setup on its own connection and always destroy that connection: a
+   * stalled query keeps it busy, and the setup changes a session setting.
+   * @returns {Promise<void>}
+   */
+  #runSetup() {
+    return new Promise((resolve, reject) => {
+      /** @type {import("mysql2/promise").PoolConnection | undefined} */
+      let connection;
+      /** @type {Error | undefined} */
+      let lockError;
+      let ended = false;
+
+      /** @param {Error} [error] */
+      const end = (error) => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        connection?.destroy();
+        // destroy() waits for the server to close its side, and a frozen
+        // server never does.
+        /** @type {any} */ (connection)?.connection?.stream?.destroy();
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => {
+        const message = `The setup of the idempotency store did not finish in ${SETUP_TIMEOUT_MS} ms`;
+        end(new Error(message, { cause: lockError }));
+      }, SETUP_TIMEOUT_MS);
+      this.#endSetup = end;
+
+      const run = async () => {
+        const acquired = await this.pool.getConnection();
+        if (ended) {
+          acquired.release();
+          return;
+        }
+        connection = acquired;
+        // Without this limit, a blocked statement stays on the server after
+        // the connection closes.
+        await connection.query("SET SESSION lock_wait_timeout = 1");
+        while (!ended) {
+          try {
+            await this.#prepareTable(connection);
+            return;
+          } catch (error) {
+            // Usually another instance creates the table now.
+            if (error?.errno !== ER_LOCK_WAIT_TIMEOUT) throw error;
+            lockError = error;
+          }
+        }
+      };
+      run().then(() => end(), end);
+    });
+  }
+
+  /**
+   * @param {import("mysql2/promise").PoolConnection} connection
+   * @returns {Promise<void>}
+   */
+  async #prepareTable(connection) {
+    /** @type {any[]} */
+    let rows;
+    try {
+      [rows] = /** @type {any} */ (
+        await connection.query(`SHOW INDEX FROM \`${this.tableName}\``)
+      );
+    } catch (error) {
+      if (error?.errno !== ER_NO_SUCH_TABLE) throw error;
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS \`${this.tableName}\` (
+          \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
+          fingerprint VARCHAR(255) NOT NULL,
+          status VARCHAR(50) NOT NULL,
+          response_status INT,
+          response_headers TEXT,
+          response_body MEDIUMTEXT,
+          expires_at BIGINT NOT NULL,
+          INDEX idx_fingerprint (fingerprint),
+          INDEX idx_expires_at (expires_at)
+        ) DEFAULT CHARSET = utf8mb4`);
+      return;
+    }
+
+    const missing = INDEXED_COLUMNS.filter(
+      (column) =>
+        !rows.some(
+          (row) => row.Column_name === column && row.Seq_in_index === 1
+        )
+    );
+    // CREATE INDEX can block the table for all instances, so an administrator
+    // must choose the time.
+    if (missing.length > 0 && !this.#closed) {
+      console.error(
+        `The idempotency store is slower, because the table ${this.tableName} has no index on: ${missing.join(", ")}`
+      );
+    }
+  }
+
+  /**
+   * Log a failed setup, but not the same cause again and again.
+   * @param {any} error
+   */
+  #logFailure(error) {
+    // Some connection errors have an empty message.
+    const cause = [error.code, error.message, error.cause?.code].join();
+    if (this.#closed || cause === this.#loggedCause) return;
+    this.#loggedCause = cause;
+    console.error("Failed to set up the idempotency table:", error);
   }
 
   /**
@@ -137,6 +284,7 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
    */
   async lookup(key, fingerprint) {
+    await this.#ready();
     const now = Date.now();
     /** @type {any[]} */
     let rows;
@@ -195,6 +343,7 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   async startProcessing(key, fingerprint, ttlMs) {
+    await this.#ready();
     const now = Date.now();
 
     // Reclaim an expired row unconditionally, so a same-key retry after
@@ -237,6 +386,7 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   async complete(key, response) {
+    await this.#ready();
     /** @type {any} */
     const result = await this.pool.query(
       `UPDATE \`${this.tableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ? WHERE \`key\` = ?`,

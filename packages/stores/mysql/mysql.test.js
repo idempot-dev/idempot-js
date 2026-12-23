@@ -5,6 +5,7 @@
 import { once } from "node:events";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import sinon from "sinon";
 import { test } from "tap";
 import { MysqlIdempotencyStore } from "@idempot/mysql-store";
 import { createFakeMysqlPool } from "./tests/mysql-test-helpers.js";
@@ -283,6 +284,187 @@ test("MysqlIdempotencyStore - startProcessing reclaims an expired row for the sa
 
   await store.close();
   t.end();
+});
+
+const RESPONSE = { status: 200, headers: {}, body: "" };
+
+/**
+ * A store with a fake pool, a recorded console.error and fake timers.
+ * @param {object} t
+ * @returns {{pool: object, store: MysqlIdempotencyStore, log: object, clock: object}}
+ */
+function setupFixture(t) {
+  const clock = sinon.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "Date"]
+  });
+  const log = sinon.stub(console, "error");
+  t.teardown(() => {
+    clock.restore();
+    log.restore();
+  });
+  const pool = createFakeMysqlPool();
+  return { pool, store: new MysqlIdempotencyStore({ pool }), log, clock };
+}
+
+test("MysqlIdempotencyStore - operations share one setup and destroy its connection", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+
+  await Promise.all([store.lookup("a", "a"), store.lookup("b", "b")]);
+  await store.startProcessing("a", "a", 60000);
+  await store.complete("a", RESPONSE);
+
+  t.equal(pool.getConnection.callCount, 1);
+  t.equal(pool.__connection.destroy.callCount, 1);
+  t.equal(clock.countTimers(), 0, "no timer keeps the process alive");
+  t.equal(log.callCount, 0);
+});
+
+test("MysqlIdempotencyStore - each operation can start the setup", async (t) => {
+  for (const operation of [
+    (store) => store.lookup("key", "fp"),
+    (store) => store.startProcessing("key", "fp", 60000),
+    (store) => store.complete("key", RESPONSE)
+  ]) {
+    const pool = createFakeMysqlPool();
+    await operation(new MysqlIdempotencyStore({ pool })).catch(() => {});
+    t.equal(pool.getConnection.callCount, 1);
+  }
+});
+
+test("MysqlIdempotencyStore - runs the setup again after a failure and logs each cause once", async (t) => {
+  const { pool, store, log } = setupFixture(t);
+  const refused = Object.assign(new Error(""), { code: "ECONNREFUSED" });
+  const denied = Object.assign(new Error("CREATE command denied"), {
+    code: "ER_TABLEACCESS_DENIED_ERROR"
+  });
+  const { getConnection } = pool;
+
+  for (const error of [refused, refused, denied]) {
+    pool.getConnection = async () => {
+      throw error;
+    };
+    await t.rejects(store.lookup("key", "fp"), error);
+  }
+  t.same(
+    log.args.map(([, error]) => error),
+    [refused, denied]
+  );
+
+  pool.getConnection = getConnection;
+  await store.lookup("key", "fp");
+  t.equal(log.callCount, 2);
+});
+
+test("MysqlIdempotencyStore - a stalled setup fails after 5 seconds and loses its connection", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+  pool.__connection.query = () => new Promise(() => {});
+
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await clock.tickAsync(4999);
+  t.equal(pool.__connection.destroy.callCount, 0);
+  await clock.tickAsync(1);
+
+  await t.rejects(lookup, /setup of the idempotency store did not finish/);
+  t.equal(pool.__connection.destroy.callCount, 1);
+  t.equal(log.callCount, 1);
+});
+
+test("MysqlIdempotencyStore - returns a connection that arrives after the limit to the pool", async (t) => {
+  const { pool, store, clock } = setupFixture(t);
+  const arrival = Promise.withResolvers();
+  pool.getConnection = () => arrival.promise;
+
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await clock.tickAsync(5000);
+  await t.rejects(lookup, /did not finish/);
+
+  arrival.resolve(pool.__connection);
+  await clock.tickAsync(0);
+  t.equal(pool.__connection.release.callCount, 1);
+  t.equal(pool.__connection.query.callCount, 0);
+});
+
+test("MysqlIdempotencyStore - ignores a connection attempt that fails after the limit", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+  const arrival = Promise.withResolvers();
+  pool.getConnection = () => arrival.promise;
+
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await clock.tickAsync(5000);
+  await t.rejects(lookup, /did not finish/);
+
+  // An unhandled rejection makes tap fail this test.
+  arrival.reject(new Error("connect ETIMEDOUT"));
+  await clock.tickAsync(0);
+  t.equal(log.callCount, 1);
+});
+
+test("MysqlIdempotencyStore - the TTL of a claim starts after the setup", async (t) => {
+  const { pool, store, clock } = setupFixture(t);
+  const arrival = Promise.withResolvers();
+  pool.getConnection = () => arrival.promise;
+
+  const claim = store.startProcessing("key", "fp", 60000);
+  await clock.tickAsync(3000);
+  arrival.resolve(pool.__connection);
+  await claim;
+
+  t.equal(pool.__store.get("key").expires_at, 3000 + 60000);
+});
+
+test("MysqlIdempotencyStore - names the lock as the cause when the setup stays blocked", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+  const blocked = Object.assign(new Error("Lock wait timeout exceeded"), {
+    code: "ER_LOCK_WAIT_TIMEOUT",
+    errno: 1205
+  });
+  pool.__connection.query = sinon.fake(async (sql) => {
+    if (sql.startsWith("SET")) return [{}, undefined];
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    throw blocked;
+  });
+
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await clock.tickAsync(10000);
+
+  await t.rejects(lookup, { message: /did not finish/, cause: blocked });
+  t.equal(log.args[0][1].cause, blocked);
+  t.equal(pool.__connection.query.callCount, 6, "stops at the limit");
+});
+
+test("MysqlIdempotencyStore - close ends a setup before it ends the pool", async (t) => {
+  const { pool, store, log } = setupFixture(t);
+  pool.__connection.query = sinon.fake(() => new Promise(() => {}));
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await pool.getConnection.lastCall.returnValue;
+
+  await store.close();
+
+  await t.rejects(lookup, /store is closed/);
+  t.ok(pool.__connection.destroy.calledBefore(pool.end));
+  t.equal(log.callCount, 0);
+});
+
+test("MysqlIdempotencyStore - does not report indexes after close", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+  const indexes = Promise.withResolvers();
+  pool.__connection.query = async (sql) =>
+    sql.startsWith("SHOW INDEX") ? indexes.promise : [{}, undefined];
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  await clock.tickAsync(0);
+
+  await store.close();
+  indexes.resolve([[], []]);
+  await clock.tickAsync(0);
+
+  await t.rejects(lookup, /store is closed/);
+  t.equal(log.callCount, 0);
 });
 
 test("MysqlIdempotencyStore - the constructor opens no connection", async (t) => {
