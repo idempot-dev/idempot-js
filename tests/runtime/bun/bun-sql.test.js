@@ -1,4 +1,5 @@
-import { describe, test, expect, beforeEach } from "bun:test";
+import { sleep } from "bun";
+import { describe, test, expect, beforeEach, spyOn } from "bun:test";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
 
 describe("BunSqlIdempotencyStore", () => {
@@ -255,6 +256,84 @@ describe("BunSqlIdempotencyStore", () => {
       await expect(store.lookup("key", "fp")).rejects.toThrow(
         "permission denied"
       );
+    });
+  });
+
+  describe("first operations on a database server", () => {
+    /**
+     * @param {(sql: string) => Promise<any>} unsafe
+     * @returns {BunSqlIdempotencyStore}
+     */
+    function createStoreWithDb(unsafe) {
+      const store = new BunSqlIdempotencyStore(
+        "postgres://user:pass@localhost:5432/test"
+      );
+      store.db = Object.assign(async () => [], { unsafe });
+      return store;
+    }
+
+    test("sets no connect limit", async () => {
+      const store = new BunSqlIdempotencyStore(
+        "postgres://user:pass@localhost:5432/test"
+      );
+
+      expect(store.db.options.connectionTimeout).toBeUndefined();
+      await store.close();
+    });
+
+    test("parallel first operations each look for the table", async () => {
+      let looks = 0;
+      const store = createStoreWithDb(async (sql) => {
+        if (sql.includes("pg_indexes")) looks++;
+        return [];
+      });
+
+      await Promise.all([
+        store.lookup("a", "a"),
+        store.lookup("b", "b"),
+        store.lookup("c", "c")
+      ]);
+
+      expect(looks).toBe(3);
+    });
+
+    test("a failed setup writes no log", async () => {
+      const methods = ["error", "warn", "log"].map((name) =>
+        spyOn(console, name).mockImplementation(() => {})
+      );
+      const store = createStoreWithDb(async () => {
+        throw new Error("connection refused");
+      });
+
+      try {
+        await expect(store.lookup("key", "fp")).rejects.toThrow(
+          "connection refused"
+        );
+        for (const method of methods) expect(method).not.toHaveBeenCalled();
+      } finally {
+        for (const method of methods) method.mockRestore();
+      }
+    });
+
+    test("the first operation waits for the indexes", async () => {
+      const started = Promise.withResolvers();
+      const index = Promise.withResolvers();
+      const store = createStoreWithDb(async (sql) => {
+        if (sql.includes("CREATE INDEX")) {
+          started.resolve();
+          await index.promise;
+        }
+        return [];
+      });
+
+      let done = false;
+      const lookup = store.lookup("key", "fp").then(() => (done = true));
+      await started.promise;
+      await sleep(20);
+      expect(done).toBe(false);
+
+      index.resolve();
+      await lookup;
     });
   });
 

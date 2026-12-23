@@ -637,6 +637,82 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     expect(response2.status).toBe(409);
   });
 
+  test("adds a missing index to an existing table", async () => {
+    await store.lookup("key", "fp");
+    await mysqlConnection.query(
+      "DROP INDEX idx_fingerprint ON idempotency_records"
+    );
+    const instance = new BunSqlIdempotencyStore(MYSQL_URL, {
+      allowPublicKeyRetrieval: true
+    });
+
+    await instance.lookup("key", "fp");
+    await instance.close();
+
+    const [rows] = await mysqlConnection.query(
+      "SHOW INDEX FROM idempotency_records WHERE Column_name = 'fingerprint'"
+    );
+    expect(rows.length).toBe(1);
+  });
+
+  test("adds a second index when the index has another name", async () => {
+    await store.lookup("key", "fp");
+    await mysqlConnection.query(
+      "ALTER TABLE idempotency_records RENAME INDEX idx_fingerprint TO other_name"
+    );
+    const instance = new BunSqlIdempotencyStore(MYSQL_URL, {
+      allowPublicKeyRetrieval: true
+    });
+
+    await instance.lookup("key", "fp");
+    await instance.close();
+
+    const [rows] = await mysqlConnection.query(
+      "SHOW INDEX FROM idempotency_records WHERE Column_name = 'fingerprint'"
+    );
+    expect(rows.map(({ Key_name }) => Key_name).sort()).toEqual([
+      "idx_fingerprint",
+      "other_name"
+    ]);
+  });
+
+  test("a response larger than 64 KB cannot be saved", async () => {
+    await store.startProcessing("key", "fp", 60000);
+
+    await expect(
+      store.complete("key", {
+        status: 200,
+        headers: {},
+        body: "x".repeat(70000)
+      })
+    ).rejects.toThrow("Data too long");
+  });
+
+  test("keys that differ only in case are the same key", async () => {
+    await store.startProcessing("CaseKey-1", "fp-1", 60000);
+
+    const { byKey } = await store.lookup("casekey-1", "fp-2");
+    expect(byKey.key).toBe("CaseKey-1");
+    await expect(
+      store.startProcessing("casekey-1", "fp-2", 60000)
+    ).rejects.toThrow("Idempotency key already exists");
+  });
+
+  test("lookup fails on a JSON column for the headers", async () => {
+    await store.lookup("key", "fp");
+    await mysqlConnection.query(
+      "ALTER TABLE idempotency_records MODIFY response_headers JSON"
+    );
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+      body: "ok"
+    });
+
+    await expect(store.lookup("key", "fp")).rejects.toThrow(SyntaxError);
+  });
+
   test("a user with only data privileges can use an existing table", async () => {
     // Create the table and the indexes.
     await store.lookup("key", "fp");
