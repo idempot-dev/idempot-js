@@ -10,38 +10,23 @@ let tableCounter = 0;
 
 /**
  * Create a store backed by a fresh, uniquely named table so each phase
- * (warmup and timed) starts with an empty table. Unlike the postgres
- * store, the mysql store does not create its table, so the DDL runs here
- * (same shape as tests/integration/shared/mysql-helpers.js initMysqlSchema).
+ * (warmup and timed) starts with an empty table. The request that
+ * createE2EBenchmarkModule sends before each phase creates the table.
  */
 async function createStore() {
   tableCounter += 1;
   // The pid namespaces the table so concurrent suite runs on one
   // machine cannot drop each other's tables mid-phase.
   const tableName = `bench_mysql_${process.pid}_${tableCounter}`;
-  const store = new MysqlIdempotencyStore({
+  return new MysqlIdempotencyStore({
     host: "localhost",
-    port: 3306,
+    port: Number(process.env.MYSQL_PORT ?? 3306),
     database: "test",
     user: "idempot",
     password: "idempot",
     allowPublicKeyRetrieval: true,
     tableName
   });
-  await store.pool.query(`
-    CREATE TABLE IF NOT EXISTS \`${tableName}\` (
-      \`key\` VARCHAR(255) PRIMARY KEY,
-      fingerprint VARCHAR(255) NOT NULL,
-      status VARCHAR(50) NOT NULL,
-      response_status INT,
-      response_headers TEXT,
-      response_body TEXT,
-      expires_at BIGINT NOT NULL,
-      INDEX idx_fingerprint (fingerprint),
-      INDEX idx_expires_at (expires_at)
-    )
-  `);
-  return store;
 }
 
 async function teardownStore(store) {

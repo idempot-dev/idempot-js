@@ -3,7 +3,8 @@ import { BunSqlIdempotencyStore } from "../packages/stores/bun-sql/index.js";
 import { createHandler, send } from "./lib/bun-harness.js";
 import { createE2EBenchmarkModule } from "./lib/e2e-module.js";
 
-const MYSQL_URL = "mysql://idempot:idempot@localhost:3306/test";
+const MYSQL_PORT = Number(process.env.MYSQL_PORT ?? 3306);
+const MYSQL_URL = `mysql://idempot:idempot@localhost:${MYSQL_PORT}/test`;
 
 /**
  * Create a store against a fresh table so each phase (warmup and timed)
@@ -15,7 +16,7 @@ const MYSQL_URL = "mysql://idempot:idempot@localhost:3306/test";
 async function createStore() {
   const connection = await mysql.createConnection({
     host: "localhost",
-    port: 3306,
+    port: MYSQL_PORT,
     user: "idempot",
     password: "idempot",
     allowPublicKeyRetrieval: true,
@@ -40,7 +41,7 @@ async function teardownStore(state) {
       // on one machine share it (residual limitation, not fixable here).
       const connection = await mysql.createConnection({
         host: "localhost",
-        port: 3306,
+        port: MYSQL_PORT,
         user: "idempot",
         password: "idempot",
         allowPublicKeyRetrieval: true,
