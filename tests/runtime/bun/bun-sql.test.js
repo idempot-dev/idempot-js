@@ -224,6 +224,41 @@ describe("BunSqlIdempotencyStore", () => {
       expect(ddlCount).toBe(3); // table + 2 indexes, once
       store.close();
     });
+
+    test("fails when another instance creates the table at the same time", async () => {
+      const store = new BunSqlIdempotencyStore(
+        "postgres://user:pass@localhost:5432/test"
+      );
+      const db = async () => [];
+      db.unsafe = async (sql) => {
+        if (sql.includes("CREATE TABLE")) {
+          throw new Error("duplicate key value violates unique constraint");
+        }
+        return [];
+      };
+      store.db = db;
+
+      await expect(store.lookup("key", "fp")).rejects.toThrow("duplicate key");
+    });
+
+    test("reports the cause when the table cannot be created", async () => {
+      const store = new BunSqlIdempotencyStore(
+        "postgres://user:pass@localhost:5432/test"
+      );
+      const db = async () => [];
+      db.unsafe = async (sql) => {
+        if (sql.includes("CREATE TABLE")) throw new Error("permission denied");
+        if (sql.includes("FROM idempotency_records")) {
+          throw new Error("the table does not exist");
+        }
+        return [];
+      };
+      store.db = db;
+
+      await expect(store.lookup("key", "fp")).rejects.toThrow(
+        "permission denied"
+      );
+    });
   });
 
   describe("close", () => {
