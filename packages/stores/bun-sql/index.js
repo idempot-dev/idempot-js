@@ -428,6 +428,8 @@ export class BunSqlIdempotencyStore {
   parseRecord(row) {
     if (!row) return null;
 
+    // Bun returns a JSON column as an object.
+    const headers = row.response_headers || "{}";
     return {
       key: row.key,
       fingerprint: row.fingerprint,
@@ -435,7 +437,8 @@ export class BunSqlIdempotencyStore {
       response: row.response_status
         ? {
             status: row.response_status,
-            headers: JSON.parse(row.response_headers || "{}"),
+            headers:
+              typeof headers === "string" ? JSON.parse(headers) : headers,
             body: row.response_body
           }
         : undefined,
