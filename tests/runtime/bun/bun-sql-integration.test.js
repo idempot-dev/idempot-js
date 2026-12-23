@@ -116,14 +116,15 @@ async function waitUntil(condition, limit = 4000) {
 
 /**
  * Start a proxy to a database server. It stops the traffic of a connection for
- * ever when the client sends a statement that contains `freezeOn`.
+ * ever when the client sends a statement that contains `freezeOn`. If it is
+ * `silent`, a new connection gets no reply.
  * @param {string} port
- * @returns {Promise<{port: number, freezeOn: string | null, frozen: number, disconnect: () => void, close: () => void}>}
+ * @returns {Promise<{port: number, silent: boolean, freezeOn: string | null, frozen: number, disconnect: () => void, close: () => void}>}
  */
 async function startProxy(port) {
   const sockets = [];
   const server = net.createServer((client) => {
-    let frozen = false;
+    let frozen = proxy.silent;
     const upstream = net.connect(Number(port), "localhost");
     sockets.push(client, upstream);
     client.on("error", () => {});
@@ -140,6 +141,7 @@ async function startProxy(port) {
     });
   });
   const proxy = {
+    silent: false,
     freezeOn: null,
     frozen: 0,
     disconnect() {
@@ -551,6 +553,28 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         "pg_indexes"
       );
     }, 15000);
+
+    test("recovers from connection attempts without a reply", async () => {
+      const proxy = await startProxy(POSTGRES_PORT);
+      proxy.silent = true;
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL.replace(POSTGRES_PORT, proxy.port)}?search_path=${schema}`,
+        { max: 1 }
+      );
+
+      try {
+        const start = Date.now();
+        await expect(instance.lookup("key", "fp")).rejects.toThrow(/timeout/i);
+        expect(Date.now() - start).toBeLessThan(5000);
+        expect(log).toHaveBeenCalledTimes(1);
+
+        proxy.silent = false;
+        expect((await instance.lookup("key", "fp")).byKey).toBeNull();
+      } finally {
+        await instance.close();
+        proxy.close();
+      }
+    }, 10000);
 
     test("waits while another connection creates the table", async () => {
       await admin.query("DROP TABLE idempotency_records");
