@@ -50,7 +50,27 @@ The store creates a table named `idempotency_records` with:
 - `response_body` (TEXT)
 - `expires_at` (BIGINT, Unix time in milliseconds, indexed)
 
-If the database user does not have the privileges to create the schema, the table or the indexes, create them before you start the application. The store then uses them. All operations fail until the schema and the table exist.
+The store creates the schema, the table and the indexes if they do not exist. Operations wait until the table exists, for at most 5 seconds, and then fail. If the wait is longer than the store timeout of the middleware (500 ms by default), the middleware responds with 503. After a failure, the next operation starts the setup again. The store works without the indexes, and it logs the names of the missing indexes at startup. Without them, each lookup reads the full table. On a large table, a lookup can then also take longer than the store timeout.
+
+If the database user does not have the privileges to create them, create them before you start the application. Use these names, because the store looks for them. If you set the `schema` option, replace `public` with that schema:
+
+```sql
+CREATE TABLE public.idempotency_records (
+  key TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
+  response_status INTEGER,
+  response_headers TEXT,
+  response_body TEXT,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX idx_fingerprint ON public.idempotency_records (fingerprint);
+CREATE INDEX idx_expires_at ON public.idempotency_records (expires_at);
+```
+
+The user then needs `USAGE` on the schema, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table.
+
+While PostgreSQL creates an index, it blocks writes to the table, and each lookup is also a write. If an index is missing on a large table, create it with `CREATE INDEX CONCURRENTLY` before you start the application. If that command fails, it can leave an invalid index, which the store does not repair. Remove it with `DROP INDEX CONCURRENTLY`, then run the command again.
 
 ## API
 
