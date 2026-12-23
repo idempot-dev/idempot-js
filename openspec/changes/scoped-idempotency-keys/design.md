@@ -65,13 +65,16 @@ byte-identical:
 
 ```text
   scopeToken  = sha256(JSON.stringify(["scope:v1", METHOD, path?query, principal or null]))
-  recordKey   = scopeToken + ":" + clientKey
+  recordKey   = scopeToken + "," + clientKey
   fingerprint = sha256("fp:v2\n" + scopeToken + "\n" + canonicalBody)
 ```
 
 SHA-256, not `h64`: the client controls the URL and the body, and xxh64 has no secret and can be
 solved for a collision, so a caller could forge another scope's fingerprint. The 64-character
 digest also cannot equal a 16-character pre-scoping hash.
+
+The separator is a comma because `validateIdempotencyKey` rejects commas. With a separator that a
+client can send, a client key could name another scope's record in the legacy lookup of decision 5.
 
 Why K:
 

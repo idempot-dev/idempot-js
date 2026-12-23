@@ -25,7 +25,7 @@
 
 ## 4. Compatibility with pre-scoping records
 
-- [ ] 4.1 Add the fallback: when the scoped lookup misses, look up the client key with the pre-scoping hash and honour the record. Verify a middleware test in which a record seeded under the old identity still replays.
+- [ ] 4.1 Add the fallback: when the scoped lookup misses, look up the client key with the pre-scoping hash and honour the record. Verify a middleware test in which a record seeded under the old identity still replays. Also verify that another principal who sends a scoped record key as the client key does not receive that record.
 - [ ] 4.2 Verify the fallback respects retention: a seeded pre-scoping record whose expiry has passed must not replay, and the handler must run.
 - [ ] 4.3 Add an upgrade note to `docs/guide/configuration.md` stating that pre-scoping records are honoured only for their remaining TTL and that the upgrade cannot be reversed within that window, and verify `pnpm docs:build` succeeds.
 

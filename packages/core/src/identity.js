@@ -64,12 +64,12 @@ export async function deriveScopeToken({ method, url, principal }) {
 
 /**
  * Combine the scope with the client's key, which is what the store holds as the
- * record key. The scope is fixed width, so the prefix can be split off without
- * ambiguity even when the client key contains colons.
+ * record key. The separator is a comma because `validateIdempotencyKey` rejects
+ * it, so a client cannot send another scope's record key as its own key.
  * @param {string} scopeToken
  * @param {string} clientKey
  * @returns {string}
  */
 export function buildRecordKey(scopeToken, clientKey) {
-  return `${scopeToken}:${clientKey}`;
+  return `${scopeToken},${clientKey}`;
 }

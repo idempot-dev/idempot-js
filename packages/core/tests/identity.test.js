@@ -1,5 +1,9 @@
 import { test } from "tap";
-import { deriveScopeToken, buildRecordKey } from "@idempot/core";
+import {
+  deriveScopeToken,
+  buildRecordKey,
+  validateIdempotencyKey
+} from "@idempot/core";
 
 test("deriveScopeToken - identical requests produce identical tokens", async (t) => {
   const first = await deriveScopeToken({ method: "POST", url: "/orders" });
@@ -205,7 +209,7 @@ test("buildRecordKey - combines the token and the client key", async (t) => {
 
   t.equal(
     recordKey,
-    `${token}:abc123456789012345678`,
+    `${token},abc123456789012345678`,
     "the token should prefix the client key"
   );
 });
@@ -230,6 +234,17 @@ test("buildRecordKey - one operation under two clients differs", async (t) => {
     buildRecordKey(token, "alice-key-1234567890"),
     buildRecordKey(token, "bob-key-12345678901"),
     "different client keys should not share a record"
+  );
+});
+
+test("buildRecordKey - a record key is never a valid client key", async (t) => {
+  const token = await deriveScopeToken({ method: "POST", url: "/orders" });
+  const recordKey = buildRecordKey(token, "abc123456789012345678");
+
+  t.equal(
+    validateIdempotencyKey(recordKey).valid,
+    false,
+    "a client must not be able to name another scope's record"
   );
 });
 
