@@ -118,7 +118,7 @@ async function waitUntil(condition, limit = 4000) {
  * Start a proxy to a database server. It stops the traffic of a connection for
  * ever when the client sends a statement that contains `freezeOn`.
  * @param {string} port
- * @returns {Promise<{port: number, freezeOn: string | null, frozen: number, close: () => void}>}
+ * @returns {Promise<{port: number, freezeOn: string | null, frozen: number, disconnect: () => void, close: () => void}>}
  */
 async function startProxy(port) {
   const sockets = [];
@@ -142,8 +142,11 @@ async function startProxy(port) {
   const proxy = {
     freezeOn: null,
     frozen: 0,
-    close() {
+    disconnect() {
       for (const socket of sockets) socket.destroy();
+    },
+    close() {
+      proxy.disconnect();
       server.close();
     }
   };
@@ -441,15 +444,29 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
   describe("schema setup", () => {
     let admin;
+    let log;
 
     beforeEach(async () => {
-      // Create the table and the indexes.
-      await store.lookup("key", "fp");
+      log = spyOn(console, "error").mockImplementation(() => {});
       admin = new Pool({ connectionString: POSTGRES_URL, max: 1 });
       await admin.query(`SET search_path TO ${schema}`);
+      // Create the table and the indexes.
+      await store.lookup("key", "fp");
+      await waitForIndexes();
     });
 
-    afterEach(() => admin.end());
+    afterEach(async () => {
+      log.mockRestore();
+      await admin.end();
+    });
+
+    async function waitForIndexes() {
+      await waitUntil(async () => (await indexNames()).length === 2);
+    }
+
+    async function waitForLog() {
+      await waitUntil(() => log.mock.calls.length > 0);
+    }
 
     async function indexNames() {
       const { rows } = await admin.query(
@@ -459,21 +476,26 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       return rows.map(({ indexname }) => indexname);
     }
 
-    async function firstLookup() {
+    /**
+     * @param {() => Promise<void>} indexesDone - waits for the background task
+     */
+    async function firstLookup(indexesDone) {
       const instance = new BunSqlIdempotencyStore(
         `${POSTGRES_URL}?search_path=${schema}`
       );
       await instance.lookup("key", "fp");
+      await indexesDone();
       await instance.close();
     }
 
     /**
      * Do the first lookups of a new instance while a write transaction is open.
+     * @param {() => Promise<void>} [indexesDone] - waits for the background task
      * @returns {Promise<{creates: string[], outcome: string}>} outcome is
      *   "blocked" if the lookups, or a write of another instance, take longer
      *   than the default store timeout of the middlewares
      */
-    async function lookupDuringWrite() {
+    async function lookupDuringWrite(indexesDone) {
       const instance = new BunSqlIdempotencyStore(
         `${POSTGRES_URL}?search_path=${schema}`
       );
@@ -492,6 +514,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         done,
         sleep(450).then(() => "blocked")
       ]);
+      await indexesDone?.();
       await admin.query("ROLLBACK");
       await done;
       await instance.close();
@@ -506,10 +529,15 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       const creates = recordCreates(instance);
 
       await instance.lookup("key", "fp");
+      await waitForIndexes();
       await instance.close();
 
-      expect(creates[0]).toContain("CREATE TABLE");
-      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
+      expect(creates).toEqual([
+        expect.stringContaining("CREATE TABLE"),
+        expect.stringContaining("CREATE INDEX idx_fingerprint"),
+        expect.stringContaining("CREATE INDEX idx_expires_at")
+      ]);
+      expect(log).not.toHaveBeenCalled();
     });
 
     test("recovers from a stalled setup", async () => {
@@ -525,7 +553,6 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     }, 15000);
 
     test("waits while another connection creates the table", async () => {
-      const log = spyOn(console, "error").mockImplementation(() => {});
       await admin.query("DROP TABLE idempotency_records");
       await admin.query("BEGIN");
       await admin.query(
@@ -542,13 +569,12 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       await admin.query("COMMIT");
 
       expect((await lookup).byKey).toBeNull();
+      await waitForIndexes();
       await instance.close();
       expect(log).not.toHaveBeenCalled();
-      log.mockRestore();
     });
 
     test("a blocked setup leaves no statement on the server", async () => {
-      const log = spyOn(console, "error").mockImplementation(() => {});
       const observer = new Pool({ connectionString: POSTGRES_URL, max: 1 });
       await admin.query("DROP TABLE idempotency_records");
       await admin.query("BEGIN");
@@ -578,7 +604,6 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         await admin.query("ROLLBACK");
         await Promise.all(instances.map((instance) => instance.close()));
         await observer.end();
-        log.mockRestore();
       }
     }, 15000);
 
@@ -616,22 +641,27 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     test("an open write transaction does not block the instances when an index is missing", async () => {
       await admin.query("DROP INDEX idx_fingerprint");
 
-      const { creates, outcome } = await lookupDuringWrite();
+      const { creates, outcome } = await lookupDuringWrite(waitForLog);
       expect(outcome).toBe("done");
+      expect(log.mock.calls).toEqual([
+        [
+          expect.stringMatching(/missing: idx_fingerprint$/),
+          expect.objectContaining({ errno: "55P03" })
+        ]
+      ]);
       expect(creates).toEqual([
         expect.stringContaining("CREATE INDEX idx_fingerprint")
       ]);
       expect(await indexNames()).toEqual(["idx_expires_at"]);
 
       // The next instance creates the index.
-      await firstLookup();
-      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
+      await firstLookup(waitForIndexes);
     });
 
     test("an open write transaction does not block the instances when both indexes are missing", async () => {
       await admin.query("DROP INDEX idx_fingerprint, idx_expires_at");
 
-      expect((await lookupDuringWrite()).outcome).toBe("done");
+      expect((await lookupDuringWrite(waitForLog)).outcome).toBe("done");
     });
 
     test("a failed index does not prevent the other index", async () => {
@@ -640,8 +670,41 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       const fingerprint = Array.from({ length: 300 }, () => ulid()).join("");
       await store.startProcessing("long", fingerprint, 60000);
 
-      await firstLookup();
+      await firstLookup(waitForLog);
       expect(await indexNames()).toEqual(["idx_expires_at"]);
+    });
+
+    test("continues after it loses the connection that creates an index", async () => {
+      await admin.query("DROP INDEX idx_fingerprint");
+      const proxy = await startProxy(POSTGRES_PORT);
+      proxy.freezeOn = "CREATE INDEX";
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL.replace(POSTGRES_PORT, proxy.port)}?search_path=${schema}`
+      );
+
+      try {
+        await instance.lookup("key", "fp");
+        await waitUntil(() => proxy.frozen === 1);
+        // An unhandled rejection makes bun fail this test.
+        proxy.disconnect();
+        await waitForLog();
+
+        expect(log.mock.calls).toEqual([
+          [
+            expect.stringMatching(/missing: idx_fingerprint$/),
+            expect.any(Error)
+          ]
+        ]);
+        await waitUntil(() =>
+          instance.lookup("key", "fp").then(
+            () => true,
+            () => false
+          )
+        );
+      } finally {
+        await instance.close();
+        proxy.close();
+      }
     });
 
     test("instances that start together on an empty schema do not fail", async () => {
@@ -655,10 +718,10 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       const results = await Promise.allSettled(
         instances.map((instance) => instance.lookup("key", "fp"))
       );
+      await waitForIndexes();
       await Promise.all(instances.map((instance) => instance.close()));
 
       expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
-      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
     });
 
     test("does not use the table of a later schema when it cannot create its own", async () => {
