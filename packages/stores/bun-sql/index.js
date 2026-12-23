@@ -7,6 +7,11 @@
 import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
+const SETUP_TIMEOUT_MS = 5000;
+
+// lock_not_available of PostgreSQL
+const LOCK_ERRORS = ["55P03"];
+
 /**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
  * @property {boolean} [lazy=false] - Don't create connection until first query
@@ -36,13 +41,22 @@ export class BunSqlIdempotencyStore {
    */
   isPostgres;
 
-  /**
-   * Set after the first successful ensureSchema() so DDL runs once per store
-   * instead of on every operation.
-   *
-   * @type {boolean}
-   */
-  schemaReady;
+  /** @type {string} */
+  #connectionString;
+
+  /** @type {BunSqlIdempotencyStoreOptions} */
+  #options;
+
+  /** @type {Promise<void> | undefined} */
+  #setup;
+
+  /** @type {((error: Error) => void) | undefined} */
+  #endSetup;
+
+  /** @type {string | undefined} */
+  #loggedCause;
+
+  #closed = false;
 
   /**
    * @param {string} connectionString - Database connection string or path
@@ -52,7 +66,8 @@ export class BunSqlIdempotencyStore {
     this.isSqlite = this.isSqliteConnection(connectionString);
     this.isMySQL = this.isMySqlConnection(connectionString);
     this.isPostgres = this.isPostgresConnection(connectionString);
-    this.schemaReady = false;
+    this.#connectionString = connectionString;
+    this.#options = options;
 
     if (this.isSqlite) {
       const sqlitePath = this.normalizeSqlitePath(connectionString);
@@ -173,37 +188,119 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * Ensure schema exists for non-SQLite databases
+   * Open the connection of the setup. It is not a connection of the pool,
+   * because close() of a Bun pool never resolves if one of its queries got no
+   * reply.
    * @private
+   * @returns {import("bun").SQL}
+   */
+  openSetupConnection() {
+    const { SQL } = require("bun");
+    return new SQL(this.#connectionString, { ...this.#options, max: 1 });
+  }
+
+  /**
+   * Wait until the table exists. All operations share one setup. After a
+   * failure, the next operation starts a new one.
+   * @returns {Promise<void> | undefined}
+   */
+  #ready() {
+    if (this.isSqlite) return;
+    this.#setup ??= this.#onSetupConnection((connection) =>
+      this.#prepareTable(connection)
+    ).catch((error) => {
+      this.#setup = undefined;
+      this.#logFailure(error);
+      throw error;
+    });
+    return this.#setup;
+  }
+
+  /**
+   * Run statements on a separate connection, for at most 5 seconds, and close
+   * the connection.
+   * @template T
+   * @param {(connection: import("bun").ReservedSQL) => Promise<T>} work
+   * @returns {Promise<T>}
+   */
+  #onSetupConnection(work) {
+    return new Promise((resolve, reject) => {
+      if (this.#closed) throw new Error("The idempotency store is closed");
+      const db = this.openSetupConnection();
+      /** @type {import("bun").ReservedSQL | undefined} */
+      let connection;
+      /** @type {Error | undefined} */
+      let lockError;
+      let ended = false;
+
+      const close = () => {
+        connection?.close({ timeout: 0 }).catch(() => {});
+        // This can stay pending, so do not wait for it.
+        db.close().catch(() => {});
+      };
+      /** @param {() => void} settle */
+      const end = (settle) => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        close();
+        settle();
+      };
+      /** @param {Error} error */
+      const fail = (error) => end(() => reject(error));
+      const timer = setTimeout(() => {
+        const message = `The setup of the idempotency store did not finish in ${SETUP_TIMEOUT_MS} ms`;
+        fail(new Error(message, { cause: lockError }));
+      }, SETUP_TIMEOUT_MS);
+      this.#endSetup = fail;
+
+      const run = async () => {
+        connection = await db.reserve();
+        if (ended) return close();
+        while (!ended) {
+          try {
+            const result = await work(connection);
+            end(() => resolve(result));
+          } catch (error) {
+            // Usually another instance creates the table now.
+            if (!LOCK_ERRORS.includes(error?.errno)) throw error;
+            lockError = error;
+          }
+        }
+      };
+      run().catch(fail);
+    });
+  }
+
+  /**
+   * Log a failed setup, but not the same cause again and again.
+   * @param {any} error
+   */
+  #logFailure(error) {
+    const cause = [error.code, error.message, error.cause?.code].join();
+    if (this.#closed || cause === this.#loggedCause) return;
+    this.#loggedCause = cause;
+    console.error("Failed to set up the idempotency table:", error);
+  }
+
+  /**
+   * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<void>}
    */
-  async ensureSchema() {
-    if (this.isSqlite || this.schemaReady) {
-      return;
-    }
-
+  async #prepareTable(connection) {
     // The CREATE statements need more privileges, and on PostgreSQL CREATE INDEX
     // locks the table, also when the index exists.
-    const indexes = await this.existingIndexes();
+    const indexes = await this.#existingIndexes(connection);
     // The primary key is also an index, so no index means no table.
     if (indexes.length === 0) {
-      await this.createTable();
+      await this.#createTable(connection);
     }
 
-    // The table is usable, so other operations do not wait for the indexes, and
-    // only one operation of this instance creates them.
-    if (this.schemaReady) return;
-    this.schemaReady = true;
-
-    // On PostgreSQL, the wait for the table lock blocks the writes of all
-    // instances. Keep it well below the default store timeout of the
-    // middlewares (500 ms). The next instance tries again.
-    const lockLimit = this.isMySQL ? "" : "SET LOCAL lock_timeout = '100ms'; ";
     for (const column of ["fingerprint", "expires_at"]) {
       if (indexes.includes(`idx_${column}`)) continue;
       try {
-        await this.db.unsafe(
-          `${lockLimit}CREATE INDEX idx_${column} ON idempotency_records(${column})`
+        await connection.unsafe(
+          `${this.#lockLimit}CREATE INDEX idx_${column} ON idempotency_records(${column})`
         );
       } catch {
         // The index exists, or the store works without it, but slower.
@@ -212,12 +309,23 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * @private
+   * The start of a CREATE statement on PostgreSQL. The wait for the lock of an
+   * index blocks the writes of all instances, so keep it well below the
+   * default store timeout of the middlewares (500 ms). Without a limit, a
+   * blocked statement also stays on the server after the connection closes.
+   * @returns {string}
+   */
+  get #lockLimit() {
+    return this.isMySQL ? "" : "SET LOCAL lock_timeout = '100ms'; ";
+  }
+
+  /**
+   * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<string[]>} the names of the indexes of the table in the
    *   schema where CREATE TABLE puts it
    */
-  async existingIndexes() {
-    const rows = await this.db.unsafe(
+  async #existingIndexes(connection) {
+    const rows = await connection.unsafe(
       this.isMySQL
         ? `SELECT LOWER(index_name) AS name
            FROM information_schema.statistics
@@ -232,15 +340,15 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * @private
+   * @param {import("bun").ReservedSQL} connection
    * @returns {Promise<void>}
    */
-  async createTable() {
+  async #createTable(connection) {
     const keyColumn = this.isMySQL ? "`key`" : '"key"';
 
     try {
       if (this.isMySQL) {
-        await this.db.unsafe(`
+        await connection.unsafe(`
             CREATE TABLE IF NOT EXISTS idempotency_records (
               ${keyColumn} VARCHAR(255) PRIMARY KEY,
               fingerprint VARCHAR(255) NOT NULL,
@@ -252,7 +360,7 @@ export class BunSqlIdempotencyStore {
             )
           `);
       } else {
-        await this.db.unsafe(`
+        await connection.unsafe(`${this.#lockLimit}
             CREATE TABLE IF NOT EXISTS idempotency_records (
               ${keyColumn} TEXT PRIMARY KEY,
               fingerprint TEXT NOT NULL,
@@ -267,11 +375,13 @@ export class BunSqlIdempotencyStore {
     } catch (error) {
       // The table can exist here: another instance created it at the same
       // time, or the user can use the table but not create it.
-      const tables = await this.db.unsafe(
-        `SELECT 1 FROM information_schema.tables
-         WHERE table_schema = ${this.isMySQL ? "DATABASE()" : "current_schema()"}
-           AND table_name = 'idempotency_records'`
-      );
+      const tables = await connection
+        .unsafe(
+          `SELECT 1 FROM information_schema.tables
+           WHERE table_schema = ${this.isMySQL ? "DATABASE()" : "current_schema()"}
+             AND table_name = 'idempotency_records'`
+        )
+        .catch(() => []);
       if (tables.length === 0) throw error;
     }
   }
@@ -284,6 +394,8 @@ export class BunSqlIdempotencyStore {
     if (this.isSqlite) {
       this.db.close();
     } else {
+      this.#closed = true;
+      this.#endSetup?.(new Error("The idempotency store is closed"));
       return this.db.close();
     }
   }
@@ -319,7 +431,7 @@ export class BunSqlIdempotencyStore {
    * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
    */
   async lookup(key, fingerprint) {
-    await this.ensureSchema();
+    await this.#ready();
     const now = Date.now();
 
     if (this.isSqlite) {
@@ -385,7 +497,7 @@ export class BunSqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   async startProcessing(key, fingerprint, ttlMs) {
-    await this.ensureSchema();
+    await this.#ready();
     const now = Date.now();
 
     // Reclaim an expired row unconditionally, so a same-key retry after
@@ -472,7 +584,7 @@ export class BunSqlIdempotencyStore {
    * @throws {Error} If no record found for key
    */
   async complete(key, response) {
-    await this.ensureSchema();
+    await this.#ready();
 
     if (this.isSqlite) {
       const result = this.db

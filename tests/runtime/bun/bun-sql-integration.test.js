@@ -1,5 +1,7 @@
+import { once } from "node:events";
+import net from "node:net";
 import { sleep } from "bun";
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { idempotency } from "../../../packages/frameworks/hono/index.js";
@@ -79,7 +81,112 @@ function recordCreates(store) {
       close: () => db.close()
     }
   );
+  const open = store.openSetupConnection.bind(store);
+  store.openSetupConnection = () => {
+    const setup = open();
+    return {
+      async reserve() {
+        const connection = await setup.reserve();
+        return {
+          unsafe(sql, ...args) {
+            record(sql);
+            return connection.unsafe(sql, ...args);
+          },
+          close: (options) => connection.close(options)
+        };
+      },
+      close: () => setup.close()
+    };
+  };
   return creates;
+}
+
+/**
+ * @param {() => boolean | Promise<boolean>} condition
+ * @param {number} [limit] - in milliseconds
+ * @returns {Promise<void>}
+ */
+async function waitUntil(condition, limit = 4000) {
+  const deadline = Date.now() + limit;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error("The condition stays false");
+    await sleep(10);
+  }
+}
+
+/**
+ * Start a proxy to a database server. It stops the traffic of a connection for
+ * ever when the client sends a statement that contains `freezeOn`.
+ * @param {string} port
+ * @returns {Promise<{port: number, freezeOn: string | null, frozen: number, close: () => void}>}
+ */
+async function startProxy(port) {
+  const sockets = [];
+  const server = net.createServer((client) => {
+    let frozen = false;
+    const upstream = net.connect(Number(port), "localhost");
+    sockets.push(client, upstream);
+    client.on("error", () => {});
+    upstream.on("error", () => {});
+    client.on("data", (data) => {
+      if (proxy.freezeOn && data.includes(proxy.freezeOn)) {
+        frozen = true;
+        proxy.frozen++;
+      }
+      if (!frozen) upstream.write(data);
+    });
+    upstream.on("data", (data) => {
+      if (!frozen) client.write(data);
+    });
+  });
+  const proxy = {
+    freezeOn: null,
+    frozen: 0,
+    close() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    }
+  };
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  proxy.port = server.address().port;
+  return proxy;
+}
+
+/**
+ * Test a store with one connection behind a proxy that stalls its setup.
+ * @param {(port: number) => BunSqlIdempotencyStore} createStore
+ * @param {string} databasePort
+ * @param {string} freezeOn - a part of a statement of the setup
+ */
+async function expectRecoveryFromStall(createStore, databasePort, freezeOn) {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const proxy = await startProxy(databasePort);
+  proxy.freezeOn = freezeOn;
+  try {
+    const stalled = createStore(proxy.port);
+    await expect(stalled.lookup("key", "fp")).rejects.toThrow("did not finish");
+    expect(log).toHaveBeenCalledTimes(1);
+    proxy.freezeOn = null;
+    expect((await stalled.lookup("key", "fp")).byKey).toBeNull();
+    await stalled.close();
+
+    proxy.freezeOn = freezeOn;
+    const closed = createStore(proxy.port);
+    const lookup = closed.lookup("key", "fp");
+    lookup.catch(() => {});
+    while (proxy.frozen < 2) await sleep(10);
+    const outcome = await Promise.race([
+      closed.close().then(() => "closed"),
+      sleep(1000).then(() => "pending")
+    ]);
+    expect(outcome).toBe("closed");
+    await expect(lookup).rejects.toThrow("store is closed");
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    proxy.close();
+    log.mockRestore();
+  }
 }
 
 function createApp(store) {
@@ -391,6 +498,90 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       return { creates, outcome };
     }
 
+    test("creates a missing table", async () => {
+      await admin.query("DROP TABLE idempotency_records");
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${schema}`
+      );
+      const creates = recordCreates(instance);
+
+      await instance.lookup("key", "fp");
+      await instance.close();
+
+      expect(creates[0]).toContain("CREATE TABLE");
+      expect(await indexNames()).toEqual(["idx_expires_at", "idx_fingerprint"]);
+    });
+
+    test("recovers from a stalled setup", async () => {
+      await expectRecoveryFromStall(
+        (port) =>
+          new BunSqlIdempotencyStore(
+            `${POSTGRES_URL.replace(POSTGRES_PORT, port)}?search_path=${schema}`,
+            { max: 1 }
+          ),
+        POSTGRES_PORT,
+        "pg_indexes"
+      );
+    }, 15000);
+
+    test("waits while another connection creates the table", async () => {
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      await admin.query("DROP TABLE idempotency_records");
+      await admin.query("BEGIN");
+      await admin.query(
+        "CREATE TABLE idempotency_records (key TEXT PRIMARY KEY, fingerprint TEXT, status TEXT, response_status INT, response_headers TEXT, response_body TEXT, expires_at BIGINT)"
+      );
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${schema}`
+      );
+      const creates = recordCreates(instance);
+
+      const lookup = instance.lookup("key", "fp");
+      lookup.catch(() => {});
+      await waitUntil(() => creates.length > 2);
+      await admin.query("COMMIT");
+
+      expect((await lookup).byKey).toBeNull();
+      await instance.close();
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    test("a blocked setup leaves no statement on the server", async () => {
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      const observer = new Pool({ connectionString: POSTGRES_URL, max: 1 });
+      await admin.query("DROP TABLE idempotency_records");
+      await admin.query("BEGIN");
+      await admin.query("CREATE TABLE idempotency_records (key TEXT)");
+      const instances = Array.from(
+        { length: 3 },
+        () =>
+          new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`)
+      );
+
+      try {
+        const results = await Promise.allSettled(
+          instances.map((instance) => instance.lookup("key", "fp"))
+        );
+        for (const { reason } of results) {
+          expect(reason.message).toContain("did not finish");
+          expect(reason.cause.errno).toBe("55P03");
+        }
+        // The last statement can wait for 100 ms after its connection closes.
+        await waitUntil(async () => {
+          const { rows } = await observer.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%CREATE TABLE%idempotency_records%'"
+          );
+          return rows.length === 0;
+        }, 2000);
+      } finally {
+        await admin.query("ROLLBACK");
+        await Promise.all(instances.map((instance) => instance.close()));
+        await observer.end();
+        log.mockRestore();
+      }
+    }, 15000);
+
     test("a user with only data privileges can use an existing table", async () => {
       const role = generateTestId();
       await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'idempot'`);
@@ -636,6 +827,18 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
 
     expect(response2.status).toBe(409);
   });
+
+  test("recovers from a stalled setup", async () => {
+    await expectRecoveryFromStall(
+      (port) =>
+        new BunSqlIdempotencyStore(MYSQL_URL.replace(MYSQL_PORT, port), {
+          allowPublicKeyRetrieval: true,
+          max: 1
+        }),
+      MYSQL_PORT,
+      "information_schema"
+    );
+  }, 15000);
 
   test("adds a missing index to an existing table", async () => {
     await store.lookup("key", "fp");
