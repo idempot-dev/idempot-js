@@ -241,6 +241,9 @@ describe("BunSqlIdempotencyStore", () => {
       const statements = [];
       replaceConnections(store, async (sql) => {
         statements.push(sql);
+        if (sql.startsWith("SHOW INDEX")) {
+          throw Object.assign(new Error("no such table"), { errno: 1146 });
+        }
         return sql.startsWith("UPDATE") ? { changes: 1 } : [];
       });
 
@@ -252,7 +255,7 @@ describe("BunSqlIdempotencyStore", () => {
       const ddlCount = statements.filter((sql) =>
         sql.includes("CREATE ")
       ).length;
-      expect(ddlCount).toBe(3); // table + 2 indexes, once
+      expect(ddlCount).toBe(1); // the table with its indexes, once
       store.close();
     });
 
