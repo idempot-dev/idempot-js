@@ -308,3 +308,75 @@ test("PostgresIdempotencyStore - an undefined top-level option keeps the value i
 
   t.equal(store.pool.options.host, "nested.example.invalid");
 });
+
+test("PostgresIdempotencyStore - a failed schema setup causes an unhandled rejection", async (t) => {
+  // Replace the listeners of tap, which fail the test on a rejection.
+  const listeners = process.listeners("unhandledRejection");
+  const rejections = [];
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (error) => rejections.push(error));
+  t.teardown(() => {
+    process.removeAllListeners("unhandledRejection");
+    for (const listener of listeners) {
+      process.on("unhandledRejection", listener);
+    }
+  });
+
+  const query = async () => {
+    throw new Error("database is down");
+  };
+  new PostgresIdempotencyStore({ pool: { query } });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  t.match(rejections, [{ message: "database is down" }]);
+});
+
+test("PostgresIdempotencyStore - operations do not wait for the schema setup", async (t) => {
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let finishSetup;
+  const setup = new Promise((resolve) => (finishSetup = resolve));
+  const finished = [];
+  pool.query = async (sql, params) => {
+    const isSetup = sql.trim().startsWith("CREATE");
+    if (isSetup) await setup;
+    const result = await query(sql, params);
+    finished.push(isSetup ? "setup" : "operation");
+    return result;
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  const lookup = store.lookup("key", "fp");
+  await new Promise((resolve) => setImmediate(resolve));
+  finishSetup();
+  await lookup;
+
+  t.equal(finished[0], "operation");
+});
+
+test("PostgresIdempotencyStore - a denied setup statement stops the schema setup", async (t) => {
+  const pool = createFakePgPool();
+  const store = new PostgresIdempotencyStore({ pool });
+  // Let the setup from the constructor finish.
+  await store.initSchema();
+  const { query } = pool;
+  const denied = [];
+  pool.query = async (sql, params) => {
+    if (!sql.trim().startsWith("CREATE")) return query(sql, params);
+    denied.push(sql);
+    throw Object.assign(new Error("permission denied"), { code: "42501" });
+  };
+
+  await t.rejects(store.initSchema(), { code: "42501" });
+  t.equal(denied.length, 1);
+});
+
+test("PostgresIdempotencyStore - an idle client error in a store-owned pool is thrown", async (t) => {
+  const store = new OwnedPoolStore({ preparedPoolSize: 0 });
+  t.teardown(() => store.close());
+
+  t.throws(
+    () => store.pool.emit("error", new Error("connection lost")),
+    /connection lost/
+  );
+});
