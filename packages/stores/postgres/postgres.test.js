@@ -232,12 +232,16 @@ test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the
   t.end();
 });
 
+// A setup statement that locks the table is one DO command with a lock limit.
+const LOCKING_COMMAND =
+  /^DO 'BEGIN\s+PERFORM set_config\(''lock_timeout'', [^;]* 4000\)[^;]*;\s+(.*);\s+END'$/s;
+
 /**
  * @param {string | {text: string}} statement
- * @returns {string}
+ * @returns {string} the SQL without the lock timeout of the setup
  */
 function sqlText(statement) {
-  return statement.text ?? statement;
+  return (statement.text ?? statement).replace(LOCKING_COMMAND, "$1");
 }
 
 // Skips the schema queries, which need a real server.
@@ -604,9 +608,10 @@ test("PostgresIdempotencyStore - limits the time of each setup statement", async
   const setup = pool.query
     .getCalls()
     .map(({ args }) => args[0])
-    .filter((statement) => sqlText(statement).trim().startsWith("CREATE"));
+    .filter((statement) => /^\s*CREATE /.test(sqlText(statement)));
   t.equal(setup.length, 4);
   t.ok(setup.every(({ query_timeout }) => query_timeout === 5000));
+  t.ok(setup.every(({ text }) => LOCKING_COMMAND.test(text)));
 });
 
 test("PostgresIdempotencyStore - limits the time to connect, unless the application sets it", async (t) => {
@@ -667,4 +672,68 @@ test("PostgresIdempotencyStore - a dedicated client waits for the schema setup",
   finishSetup();
   await lookup;
   t.equal(query.callCount, 1);
+});
+
+test("PostgresIdempotencyStore - runs no CREATE statement when the schema is complete", async (t) => {
+  const pool = createFakePgPool();
+  const { query } = pool;
+  const statements = [];
+  pool.query = async (sql, params) => {
+    statements.push(sqlText(sql).trim());
+    if (sqlText(sql).includes("to_regclass")) {
+      const [schema, names] = sql.values;
+      t.equal(schema, '"app"');
+      return { rows: names.map((name) => ({ name })) };
+    }
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool, schema: "app" });
+  await store.lookup("key", "fp");
+
+  t.notOk(statements.some((statement) => statement.startsWith("CREATE")));
+});
+
+for (const missing of ["schema", "idempotency_records", "idx_fingerprint"]) {
+  test(`PostgresIdempotencyStore - creates only the missing object: ${missing}`, async (t) => {
+    const pool = createFakePgPool();
+    const { query } = pool;
+    const creates = [];
+    pool.query = async (sql, params) => {
+      const text = sqlText(sql).trim();
+      if (text.startsWith("CREATE")) creates.push(text);
+      if (text.includes("to_regclass")) {
+        const names = sql.values[1].filter((name) => name !== missing);
+        return { rows: names.map((name) => ({ name })) };
+      }
+      return query(sql, params);
+    };
+    const store = new PostgresIdempotencyStore({ pool, schema: "schema" });
+    await store.lookup("key", "fp");
+
+    t.equal(creates.length, 1);
+    t.match(creates[0], new RegExp(`EXISTS .*${missing}`));
+  });
+}
+
+test("PostgresIdempotencyStore - the setup continues when another instance creates the same objects", async (t) => {
+  const logged = t.capture(console, "error");
+  const pool = createFakePgPool();
+  const { query } = pool;
+  const attempts = new Map();
+  pool.query = async (sql, params) => {
+    const text = sqlText(sql);
+    if (text.trim().startsWith("CREATE")) {
+      attempts.set(text, (attempts.get(text) ?? 0) + 1);
+      if (attempts.get(text) === 1) {
+        const code = ["23505", "42710", "42P06", "42P07"][attempts.size - 1];
+        throw Object.assign(new Error("already exists"), { code });
+      }
+    }
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  await store.lookup("key", "fp");
+  t.same([...attempts.values()], [2, 2, 2, 2]);
+  t.equal(logged().length, 0);
 });

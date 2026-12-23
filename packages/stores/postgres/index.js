@@ -10,6 +10,12 @@ import { PreparedStatementPool } from "./prepared-statement-pool.js";
 const require = createRequire(import.meta.url);
 
 const SETUP_TIMEOUT_MS = 5000;
+// Less than SETUP_TIMEOUT_MS, so that the server stops before the client.
+const SETUP_LOCK_TIMEOUT_MS = 4000;
+// CREATE ... IF NOT EXISTS fails with one of these if another instance creates
+// the same object at the same time: unique_violation, duplicate_object,
+// duplicate_schema, duplicate_table.
+const CREATE_RACE_CODES = ["23505", "42710", "42P06", "42P07"];
 
 /**
  * @typedef {Object} PostgresIdempotencyStoreOwnOptions
@@ -220,13 +226,18 @@ export class PostgresIdempotencyStore {
         expires_at BIGINT NOT NULL
       )
     `;
-    const statements = [
-      `CREATE SCHEMA IF NOT EXISTS ${this.quotedSchemaIdentifier}`,
-      createTableSQL,
-      `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`,
-      `CREATE INDEX IF NOT EXISTS idx_expires_at ON ${this.quotedSchemaIdentifier}.idempotency_records(expires_at)`
-    ];
-    await this.#createSchema(statements);
+    const statements = {
+      schema: `CREATE SCHEMA IF NOT EXISTS ${this.quotedSchemaIdentifier}`,
+      idempotency_records: createTableSQL,
+      idx_fingerprint: `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`,
+      idx_expires_at: `CREATE INDEX IF NOT EXISTS idx_expires_at ON ${this.quotedSchemaIdentifier}.idempotency_records(expires_at)`
+    };
+    // CREATE INDEX IF NOT EXISTS locks the table also when the index exists.
+    // Behind a long write transaction, that lock blocks all other writes.
+    for (const name of await this.#existingObjects(Object.keys(statements))) {
+      delete statements[name];
+    }
+    await this.#createSchema(Object.values(statements));
     // Report a user that cannot read the table now, not in each operation.
     // A read of the table waits for its lock, but this query does not.
     const { rows } = await this.#setupQuery(
@@ -254,6 +265,40 @@ export class PostgresIdempotencyStore {
   }
 
   /**
+   * @param {string[]} names - tables and indexes, and "schema" for the schema
+   * @returns {Promise<string[]>} the names that exist
+   */
+  async #existingObjects(names) {
+    const { rows } = await this.#setupQuery(
+      `SELECT name FROM unnest($2::text[]) AS name
+        WHERE CASE name
+          WHEN 'schema' THEN to_regnamespace($1) IS NOT NULL
+          ELSE to_regclass($1 || '.' || name) IS NOT NULL
+        END`,
+      [this.quotedSchemaIdentifier, names]
+    );
+    return rows.map((row) => row.name);
+  }
+
+  /**
+   * Run a setup statement that locks the table. The server does not see that a
+   * client closed while it waits for a lock. Without a limit on the server,
+   * each retry leaves a connection there.
+   * @param {string} statement - a PL/pgSQL statement
+   * @returns {Promise<{rows: any[]}>}
+   */
+  #lockingSetupQuery(statement) {
+    // One command, because pg-native accepts only one in pipeline mode.
+    // Keep a shorter limit of the application. The value 0 means no limit.
+    const block = `BEGIN
+        PERFORM set_config('lock_timeout', least(nullif(setting::int, 0), ${SETUP_LOCK_TIMEOUT_MS})::text, true)
+          FROM pg_settings WHERE name = 'lock_timeout';
+        ${statement};
+      END`;
+    return this.#setupQuery(`DO '${block.replaceAll("'", "''")}'`);
+  }
+
+  /**
    * @param {string[]} statements
    * @returns {Promise<void>}
    */
@@ -261,7 +306,10 @@ export class PostgresIdempotencyStore {
     let denied;
     for (const statement of statements) {
       try {
-        await this.#setupQuery(statement);
+        await this.#lockingSetupQuery(statement).catch((error) => {
+          if (!CREATE_RACE_CODES.includes(error?.code)) throw error;
+          return this.#lockingSetupQuery(statement);
+        });
       } catch (error) {
         // PostgreSQL checks the privilege before IF NOT EXISTS, so 42501
         // (insufficient_privilege) also occurs when the object exists.
