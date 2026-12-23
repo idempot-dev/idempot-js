@@ -397,7 +397,7 @@ test("PostgresIdempotencyStore - operations retry a failed schema setup", async 
   t.equal((await store.lookup("key", "fp")).byKey.status, "processing");
 });
 
-test("PostgresIdempotencyStore - a denied setup statement stops the schema setup", async (t) => {
+test("PostgresIdempotencyStore - a denied setup statement does not stop the schema setup", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
   // Let the setup from the constructor finish.
@@ -410,8 +410,8 @@ test("PostgresIdempotencyStore - a denied setup statement stops the schema setup
     throw Object.assign(new Error("permission denied"), { code: "42501" });
   };
 
-  await t.rejects(store.initSchema(), { code: "42501" });
-  t.equal(denied.length, 1);
+  await store.initSchema();
+  t.equal(denied.length, 4);
 });
 
 test("PostgresIdempotencyStore - an idle client error in a store-owned pool is not thrown", async (t) => {
@@ -470,6 +470,38 @@ test("PostgresIdempotencyStore - a late setup also releases the operations that 
   t.equal((await waiting).byKey, null);
 });
 
+for (const code of ["3F000", "42P01"]) {
+  test(`PostgresIdempotencyStore - reports the denied privilege, not the ${code} that follows`, async (t) => {
+    t.capture(console, "error");
+    const pool = createFakePgPool();
+    pool.query = async (sql) => {
+      if (!sqlText(sql).trim().startsWith("CREATE")) return { rows: [] };
+      const isIndex = sqlText(sql).startsWith("CREATE INDEX");
+      throw Object.assign(new Error("setup failed"), {
+        code: isIndex ? code : "42501"
+      });
+    };
+    const store = new PostgresIdempotencyStore({ pool });
+
+    await t.rejects(store.lookup("key", "fp"), { code: "42501" });
+  });
+}
+
+test("PostgresIdempotencyStore - reports a lost connection after a denied privilege", async (t) => {
+  t.capture(console, "error");
+  const pool = createFakePgPool();
+  pool.query = async (sql) => {
+    if (!sqlText(sql).trim().startsWith("CREATE")) return { rows: [] };
+    const isIndex = sqlText(sql).startsWith("CREATE INDEX");
+    throw Object.assign(new Error("setup failed"), {
+      code: isIndex ? "ECONNRESET" : "42501"
+    });
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  await t.rejects(store.lookup("key", "fp"), { code: "ECONNRESET" });
+});
+
 test("PostgresIdempotencyStore - a setup that finishes after the timeout does not run again", async (t) => {
   const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   t.teardown(() => clock.restore());
@@ -496,6 +528,29 @@ test("PostgresIdempotencyStore - a setup that finishes after the timeout does no
   await new Promise((resolve) => setImmediate(resolve));
   await store.startProcessing("key", "fp", 60000);
   t.equal(creates, 4);
+});
+
+test("PostgresIdempotencyStore - the setup fails when the user cannot read the table", async (t) => {
+  const logged = t.capture(console, "error");
+  const pool = createFakePgPool();
+  const statements = [];
+  pool.query = async (sql) => {
+    statements.push(sqlText(sql).trim());
+    // The query finds no right to read the table.
+    if (sqlText(sql).includes("has_any_column_privilege"))
+      return { rows: [{}] };
+    const usesSchema = sqlText(sql).includes('"app"');
+    if (!usesSchema) return { rows: [], rowCount: 0 };
+    throw Object.assign(new Error("permission denied"), { code: "42501" });
+  };
+  const store = new PostgresIdempotencyStore({ pool, schema: "app" });
+
+  await t.rejects(store.lookup("key", "fp"), { code: "42501" });
+  t.equal(logged().length, 1);
+  t.notOk(
+    statements.some((statement) => statement.startsWith("WITH")),
+    "no lookup runs before the setup is done"
+  );
 });
 
 test("PostgresIdempotencyStore - the wait for the schema setup does not use up the TTL", async (t) => {

@@ -226,8 +226,18 @@ export class PostgresIdempotencyStore {
       `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`,
       `CREATE INDEX IF NOT EXISTS idx_expires_at ON ${this.quotedSchemaIdentifier}.idempotency_records(expires_at)`
     ];
-    for (const statement of statements) {
-      await this.#setupQuery(statement);
+    await this.#createSchema(statements);
+    // Report a user that cannot read the table now, not in each operation.
+    // A read of the table waits for its lock, but this query does not.
+    const { rows } = await this.#setupQuery(
+      "SELECT 1 WHERE NOT has_any_column_privilege($1, 'SELECT')",
+      [`${this.quotedSchemaIdentifier}.idempotency_records`]
+    );
+    if (rows.length > 0) {
+      throw Object.assign(
+        new Error("permission denied for table idempotency_records"),
+        { code: "42501" }
+      );
     }
   }
 
@@ -241,6 +251,29 @@ export class PostgresIdempotencyStore {
    */
   #setupQuery(text, values) {
     return this.pool.query({ text, values, query_timeout: SETUP_TIMEOUT_MS });
+  }
+
+  /**
+   * @param {string[]} statements
+   * @returns {Promise<void>}
+   */
+  async #createSchema(statements) {
+    let denied;
+    for (const statement of statements) {
+      try {
+        await this.#setupQuery(statement);
+      } catch (error) {
+        // PostgreSQL checks the privilege before IF NOT EXISTS, so 42501
+        // (insufficient_privilege) also occurs when the object exists.
+        if (error?.code === "42501") {
+          denied = error;
+          continue;
+        }
+        // 3F000 (no schema) or 42P01 (no table) follows from the denial.
+        if (denied && ["3F000", "42P01"].includes(error?.code)) throw denied;
+        throw error;
+      }
+    }
   }
 
   /**

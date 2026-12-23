@@ -50,6 +50,8 @@ The store creates a table named `idempotency_records` with:
 - `response_body` (TEXT)
 - `expires_at` (TIMESTAMP, indexed)
 
+If the database user does not have the privileges to create the schema, the table or the indexes, create them before you start the application. The store then uses them. All operations fail until the schema and the table exist.
+
 ## API
 
 ### `new PostgresIdempotencyStore(options)`
