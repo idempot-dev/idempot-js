@@ -261,7 +261,12 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<{rows: any[]}>}
    */
   #setupQuery(text, values) {
-    return this.pool.query({ text, values, query_timeout: SETUP_TIMEOUT_MS });
+    // Keep a shorter limit of the application. The value 0 means no limit.
+    const query_timeout = Math.min(
+      this.pool.options?.query_timeout || SETUP_TIMEOUT_MS,
+      SETUP_TIMEOUT_MS
+    );
+    return this.pool.query({ text, values, query_timeout });
   }
 
   /**

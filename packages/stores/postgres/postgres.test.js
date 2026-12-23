@@ -614,6 +614,20 @@ test("PostgresIdempotencyStore - limits the time of each setup statement", async
   t.ok(setup.every(({ text }) => LOCKING_COMMAND.test(text)));
 });
 
+test("PostgresIdempotencyStore - the setup keeps a shorter query_timeout of the application", async (t) => {
+  for (const [query_timeout, expected] of [
+    [100, 100],
+    [60000, 5000]
+  ]) {
+    const pool = createFakePgPool();
+    pool.options = { query_timeout };
+    const store = new PostgresIdempotencyStore({ pool });
+    await store.lookup("key", "fp");
+
+    t.equal(pool.query.firstCall.args[0].query_timeout, expected);
+  }
+});
+
 test("PostgresIdempotencyStore - limits the time to connect, unless the application sets it", async (t) => {
   const store = new OwnedPoolStore({ preparedPoolSize: 0 });
   const custom = new OwnedPoolStore({
