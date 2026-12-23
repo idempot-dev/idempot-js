@@ -1073,7 +1073,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     expect(byKey.fingerprint).toBe("fp-1");
   });
 
-  test("lookup fails on a JSON column for the headers", async () => {
+  test("reads the headers from a JSON column", async () => {
     await store.lookup("key", "fp");
     await mysqlConnection.query(
       "ALTER TABLE idempotency_records MODIFY response_headers JSON"
@@ -1085,7 +1085,8 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       body: "ok"
     });
 
-    await expect(store.lookup("key", "fp")).rejects.toThrow(SyntaxError);
+    const { byKey } = await store.lookup("key", "fp");
+    expect(byKey.response.headers).toEqual({ "content-type": "text/plain" });
   });
 
   test("a user with only data privileges can use an existing table", async () => {
