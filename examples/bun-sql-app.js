@@ -37,7 +37,6 @@ export default {
 
 console.log("Server running at http://localhost:3000");
 console.log(`Using ${dbType} storage`);
-console.log(`DATABASE_URL: ${DATABASE_URL}`);
 console.log("");
 console.log("Try these requests:");
 console.log("");
