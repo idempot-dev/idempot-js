@@ -4,6 +4,7 @@
 // See packages/core/tests/store-adapter-suite.js for the shared tests.
 import { once } from "node:events";
 import { createServer } from "node:net";
+import sinon from "sinon";
 import { test } from "tap";
 import { PostgresIdempotencyStore } from "@idempot/postgres-store";
 import { createFakePgPool } from "./tests/pg-test-helpers.js";
@@ -231,18 +232,27 @@ test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the
   t.end();
 });
 
+/**
+ * @param {string | {text: string}} statement
+ * @returns {string}
+ */
+function sqlText(statement) {
+  return statement.text ?? statement;
+}
+
 // Skips the schema queries, which need a real server.
 class OwnedPoolStore extends PostgresIdempotencyStore {
   async initSchema() {}
 }
 
 /**
- * Listen on a free port and drop every connection.
+ * Listen on a free port. By default, drop every connection.
  * @param {any} t
+ * @param {(socket: import("node:net").Socket) => void} [onConnection]
  * @returns {Promise<{server: import("node:net").Server, port: number}>}
  */
-async function listen(t) {
-  const server = createServer((socket) => socket.destroy());
+async function listen(t, onConnection = (socket) => socket.destroy()) {
+  const server = createServer(onConnection);
   t.teardown(() => server.close());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -309,7 +319,7 @@ test("PostgresIdempotencyStore - an undefined top-level option keeps the value i
   t.equal(store.pool.options.host, "nested.example.invalid");
 });
 
-test("PostgresIdempotencyStore - a failed schema setup causes an unhandled rejection", async (t) => {
+test("PostgresIdempotencyStore - a failed schema setup does not cause an unhandled rejection", async (t) => {
   // Replace the listeners of tap, which fail the test on a rejection.
   const listeners = process.listeners("unhandledRejection");
   const rejections = [];
@@ -322,26 +332,30 @@ test("PostgresIdempotencyStore - a failed schema setup causes an unhandled rejec
     }
   });
 
+  const logged = t.capture(console, "error");
   const query = async () => {
     throw new Error("database is down");
   };
   new PostgresIdempotencyStore({ pool: { query } });
   await new Promise((resolve) => setImmediate(resolve));
 
-  t.match(rejections, [{ message: "database is down" }]);
+  t.same(rejections, []);
+  t.match(logged(), [
+    { args: [/Failed to set up/, { message: "database is down" }] }
+  ]);
 });
 
-test("PostgresIdempotencyStore - operations do not wait for the schema setup", async (t) => {
+test("PostgresIdempotencyStore - operations wait for the schema setup", async (t) => {
   const pool = createFakePgPool();
   const { query } = pool;
   let finishSetup;
   const setup = new Promise((resolve) => (finishSetup = resolve));
   const finished = [];
   pool.query = async (sql, params) => {
-    const isSetup = sql.trim().startsWith("CREATE");
-    if (isSetup) await setup;
+    const [keyword] = sqlText(sql).trim().split(" ");
+    if (keyword === "CREATE") await setup;
     const result = await query(sql, params);
-    finished.push(isSetup ? "setup" : "operation");
+    finished.push(keyword);
     return result;
   };
   const store = new PostgresIdempotencyStore({ pool });
@@ -351,7 +365,36 @@ test("PostgresIdempotencyStore - operations do not wait for the schema setup", a
   finishSetup();
   await lookup;
 
-  t.equal(finished[0], "operation");
+  // The lookup is the only statement that starts with WITH.
+  t.equal(finished.indexOf("WITH"), finished.length - 1);
+  t.equal(
+    finished.filter((keyword) => keyword === "CREATE").length,
+    4,
+    "the setup runs once"
+  );
+});
+
+test("PostgresIdempotencyStore - operations retry a failed schema setup", async (t) => {
+  t.capture(console, "error");
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let down = true;
+  let tableExists = false;
+  pool.query = async (sql, params) => {
+    if (down) throw new Error("database is down");
+    if (sqlText(sql).includes("CREATE TABLE")) tableExists = true;
+    if (!tableExists && sqlText(sql).includes(".idempotency_records\n")) {
+      throw new Error("the table does not exist");
+    }
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  await t.rejects(store.lookup("key", "fp"), /database is down/);
+  down = false;
+  await store.startProcessing("key", "fp", 60000);
+
+  t.equal((await store.lookup("key", "fp")).byKey.status, "processing");
 });
 
 test("PostgresIdempotencyStore - a denied setup statement stops the schema setup", async (t) => {
@@ -362,7 +405,7 @@ test("PostgresIdempotencyStore - a denied setup statement stops the schema setup
   const { query } = pool;
   const denied = [];
   pool.query = async (sql, params) => {
-    if (!sql.trim().startsWith("CREATE")) return query(sql, params);
+    if (!sqlText(sql).trim().startsWith("CREATE")) return query(sql, params);
     denied.push(sql);
     throw Object.assign(new Error("permission denied"), { code: "42501" });
   };
@@ -376,4 +419,211 @@ test("PostgresIdempotencyStore - an idle client error in a store-owned pool is n
   t.teardown(() => store.close());
 
   t.doesNotThrow(() => store.pool.emit("error", new Error("connection lost")));
+});
+
+test("PostgresIdempotencyStore - a setup that gets no reply does not block later operations", async (t) => {
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let loseReply;
+  pool.query = (sql, params) => {
+    if (loseReply) return query(sql, params);
+    return new Promise((resolve, reject) => (loseReply = reject));
+  };
+  t.capture(console, "error");
+  const store = new PostgresIdempotencyStore({ pool });
+
+  const waiting = store.lookup("key", "fp");
+  clock.tick(5000);
+  t.equal((await store.lookup("key", "fp")).byKey, null);
+  await t.rejects(waiting, /not finish in 5000 ms/);
+
+  // The late failure of the first setup must not discard the second one.
+  loseReply(new Error("connection lost"));
+  await new Promise((resolve) => setImmediate(resolve));
+  const { callCount } = query;
+  await store.lookup("key", "fp");
+  t.equal(query.callCount, callCount + 1, "the setup does not run again");
+});
+
+test("PostgresIdempotencyStore - a late setup also releases the operations that wait for the next setup", async (t) => {
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
+  t.capture(console, "error");
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let finishFirst;
+  const first = new Promise((resolve) => (finishFirst = resolve));
+  const stalled = [first, new Promise(() => {})];
+  pool.query = async (sql, params) => {
+    await stalled.shift();
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  clock.tick(5000);
+  const waiting = store.lookup("key", "fp");
+  finishFirst();
+  await new Promise((resolve) => setImmediate(resolve));
+  clock.tick(5000);
+  t.equal((await waiting).byKey, null);
+});
+
+test("PostgresIdempotencyStore - a setup that finishes after the timeout does not run again", async (t) => {
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let finishSetup;
+  const setup = new Promise((resolve) => (finishSetup = resolve));
+  let creates = 0;
+  pool.query = async (sql, params) => {
+    if (sqlText(sql).trim().startsWith("CREATE")) {
+      creates += 1;
+      await setup;
+    }
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  t.capture(console, "error");
+  const claim = store.startProcessing("key", "fp", 60000);
+  clock.tick(5000);
+  await t.rejects(claim, /not finish in 5000 ms/);
+
+  finishSetup();
+  await new Promise((resolve) => setImmediate(resolve));
+  await store.startProcessing("key", "fp", 60000);
+  t.equal(creates, 4);
+});
+
+test("PostgresIdempotencyStore - the wait for the schema setup does not use up the TTL", async (t) => {
+  const { IdempotencyKeyExistsError } = await import("@idempot/core");
+  const clock = sinon.useFakeTimers({ toFake: ["Date"] });
+  t.teardown(() => clock.restore());
+  const pool = createFakePgPool();
+  const { query } = pool;
+  let finishSetup;
+  const setup = new Promise((resolve) => (finishSetup = resolve));
+  pool.query = async (sql, params) => {
+    if (sqlText(sql).trim().startsWith("CREATE")) await setup;
+    return query(sql, params);
+  };
+  const store = new PostgresIdempotencyStore({ pool });
+
+  const claim = store.startProcessing("key", "fp", 1000);
+  clock.tick(2000);
+  finishSetup();
+  await claim;
+
+  await t.rejects(
+    store.startProcessing("key", "fp", 1000),
+    IdempotencyKeyExistsError
+  );
+});
+
+test("PostgresIdempotencyStore - a stalled connection releases the only slot of the pool", async (t) => {
+  t.capture(console, "error");
+  const { port, server } = await listen(t, () => {});
+  const store = new PostgresIdempotencyStore({
+    host: "127.0.0.1",
+    port,
+    max: 1,
+    preparedPoolSize: 0,
+    connectionTimeoutMillis: 50
+  });
+  t.teardown(() => store.close());
+
+  await t.rejects(store.lookup("key", "fp"), /timeout/);
+  const retried = once(server, "connection");
+  await t.rejects(store.lookup("key", "fp"), /timeout/);
+  await retried;
+});
+
+test("PostgresIdempotencyStore - limits the time of each setup statement", async (t) => {
+  const pool = createFakePgPool();
+  const store = new PostgresIdempotencyStore({ pool });
+  await store.lookup("key", "fp");
+
+  const setup = pool.query
+    .getCalls()
+    .map(({ args }) => args[0])
+    .filter((statement) => sqlText(statement).trim().startsWith("CREATE"));
+  t.equal(setup.length, 4);
+  t.ok(setup.every(({ query_timeout }) => query_timeout === 5000));
+});
+
+test("PostgresIdempotencyStore - the setup keeps a shorter query_timeout of the application", async (t) => {
+  for (const [query_timeout, expected] of [
+    [100, 100],
+    [60000, 5000]
+  ]) {
+    const pool = createFakePgPool();
+    pool.options = { query_timeout };
+    const store = new PostgresIdempotencyStore({ pool });
+    await store.lookup("key", "fp");
+
+    t.equal(pool.query.firstCall.args[0].query_timeout, expected);
+  }
+});
+
+test("PostgresIdempotencyStore - limits the time to connect, unless the application sets it", async (t) => {
+  const store = new OwnedPoolStore({ preparedPoolSize: 0 });
+  const custom = new OwnedPoolStore({
+    preparedPoolSize: 0,
+    connectionTimeoutMillis: 0
+  });
+  t.teardown(() => Promise.all([store.close(), custom.close()]));
+
+  t.equal(store.pool.options.connectionTimeoutMillis, 5000);
+  t.equal(custom.pool.options.connectionTimeoutMillis, 0);
+});
+
+test("PostgresIdempotencyStore - an undefined nested connection timeout keeps the default", async (t) => {
+  const store = new OwnedPoolStore({
+    preparedPoolSize: 0,
+    connection: { connectionTimeoutMillis: undefined }
+  });
+  t.teardown(() => store.close());
+
+  t.equal(store.pool.options.connectionTimeoutMillis, 5000);
+});
+
+test("PostgresIdempotencyStore - a dedicated client that gets no reply does not block close", async (t) => {
+  const { port, server } = await listen(t, () => {});
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
+  const connected = once(server, "connection");
+  const store = new OwnedPoolStore({
+    host: "127.0.0.1",
+    port,
+    preparedPoolSize: 1
+  });
+  await connected;
+
+  clock.tick(5000);
+  await t.resolves(store.close());
+});
+
+test("PostgresIdempotencyStore - a dedicated client waits for the schema setup", async (t) => {
+  let finishSetup;
+  const setup = new Promise((resolve) => (finishSetup = resolve));
+  class SlowSetupStore extends PostgresIdempotencyStore {
+    initSchema() {
+      return setup;
+    }
+  }
+  const store = new SlowSetupStore({ preparedPoolSize: 0 });
+  t.teardown(() => store.close());
+  const query = sinon.fake.resolves({ rows: [], rowCount: 0 });
+  store.preparedPool = { query, end: async () => {} };
+
+  const lookup = store.lookup("key", "fp");
+  await new Promise((resolve) => setImmediate(resolve));
+  t.equal(query.callCount, 0);
+
+  finishSetup();
+  await lookup;
+  t.equal(query.callCount, 1);
 });

@@ -18,7 +18,9 @@ const pool = new Pool({
   host: "localhost",
   database: "myapp",
   user: "postgres",
-  password: "postgres"
+  password: "postgres",
+  // Without this limit, queries can wait for a connection indefinitely
+  connectionTimeoutMillis: 5000
 });
 
 // Without this listener, a lost idle connection ends the process
@@ -55,6 +57,7 @@ Creates a new PostgreSQL store.
 
 - `pool`: PostgreSQL connection pool (from `pg` package)
 - `connection`: Object with `pg.Pool` options for the pool that the store creates when you do not set `pool`. You can also set these options at the top level. If an option is in both places, the top-level value applies. `connectionString` overrides separate fields, for example `host`, also when it is in `connection`.
+- `connectionTimeoutMillis`: Time limit in milliseconds to get a connection from the pool that the store creates (default: `5000`). The limit also applies to the wait for a free connection. Use `0` for no limit.
 
 ### `store.lookup(key, fingerprint)`
 

@@ -61,7 +61,8 @@ export function createFakePgPool() {
      */
     __insertError: null,
 
-    query: sinon.fake(async (sql, params = []) => {
+    query: sinon.fake(async (statement, params = []) => {
+      const sql = statement.text ?? statement;
       const parsed = parseSql(sql);
 
       switch (parsed?.operation) {
