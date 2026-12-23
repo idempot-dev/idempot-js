@@ -9,6 +9,8 @@ import { PreparedStatementPool } from "./prepared-statement-pool.js";
 
 const require = createRequire(import.meta.url);
 
+const SETUP_TIMEOUT_MS = 5000;
+
 /**
  * @typedef {Object} PostgresIdempotencyStoreOwnOptions
  * @property {string} [connectionString] - PostgreSQL connection string
@@ -99,6 +101,18 @@ export class PostgresIdempotencyStore {
   lookupSQL;
 
   /**
+   * The schema setup in progress or done; null after a failed setup.
+   * @type {Promise<void> | null}
+   */
+  #schemaReady = null;
+
+  /**
+   * Releases the operations that wait for the newest setup.
+   * @type {() => void}
+   */
+  #resolveReady;
+
+  /**
    * @param {PostgresIdempotencyStoreOptions} [options]
    */
   constructor(options = {}) {
@@ -133,6 +147,8 @@ export class PostgresIdempotencyStore {
           )
         )
       };
+      // Also for the dedicated clients: close() waits for their connection.
+      poolOptions.connectionTimeoutMillis ??= SETUP_TIMEOUT_MS;
       this.pool = new Pool(poolOptions);
       // Without a listener, an idle client that loses its connection ends the
       // process. The pool already removed that client.
@@ -146,7 +162,46 @@ export class PostgresIdempotencyStore {
         size: options.preparedPoolSize ?? 2
       });
     }
-    this.initSchema();
+    // The middlewares answer 503 without a log, so report the cause here.
+    this.#ensureSchema().catch((error) => {
+      console.error("Failed to set up the idempotency schema:", error);
+    });
+  }
+
+  /**
+   * Wait for the schema setup, at most SETUP_TIMEOUT_MS. A setup that failed,
+   * or that is not done in that time, runs again on the next call.
+   * @returns {Promise<void>}
+   */
+  #ensureSchema() {
+    if (!this.#schemaReady) {
+      const setup = this.initSchema();
+      const ready = new Promise((resolve, reject) => {
+        this.#resolveReady = resolve;
+        const fail = (error) => {
+          clearTimeout(timer);
+          if (this.#schemaReady === ready) this.#schemaReady = null;
+          reject(error);
+        };
+        // A lost connection can leave a query without a reply. Do not let that
+        // block the operations.
+        const timer = setTimeout(
+          fail,
+          SETUP_TIMEOUT_MS,
+          new Error(`The schema setup did not finish in ${SETUP_TIMEOUT_MS} ms`)
+        );
+        timer.unref();
+        setup.then(() => {
+          clearTimeout(timer);
+          // A setup that finishes after the timeout is also valid, also for
+          // the operations that wait for a newer one.
+          this.#schemaReady = setup;
+          this.#resolveReady();
+        }, fail);
+      });
+      this.#schemaReady = ready;
+    }
+    return this.#schemaReady;
   }
 
   /**
@@ -165,17 +220,27 @@ export class PostgresIdempotencyStore {
         expires_at BIGINT NOT NULL
       )
     `;
-    await this.pool.query(
-      `CREATE SCHEMA IF NOT EXISTS ${this.quotedSchemaIdentifier}`
-    );
-    await this.pool.query(createTableSQL);
-
-    await this.pool.query(
-      `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`
-    );
-    await this.pool.query(
+    const statements = [
+      `CREATE SCHEMA IF NOT EXISTS ${this.quotedSchemaIdentifier}`,
+      createTableSQL,
+      `CREATE INDEX IF NOT EXISTS idx_fingerprint ON ${this.quotedSchemaIdentifier}.idempotency_records(fingerprint)`,
       `CREATE INDEX IF NOT EXISTS idx_expires_at ON ${this.quotedSchemaIdentifier}.idempotency_records(expires_at)`
-    );
+    ];
+    for (const statement of statements) {
+      await this.#setupQuery(statement);
+    }
+  }
+
+  /**
+   * Run a setup statement with a time limit. pg.Pool closes a client whose
+   * query times out. Without the limit, a stalled setup keeps its client, and
+   * a retry can wait for it.
+   * @param {string} text
+   * @param {any[]} [values]
+   * @returns {Promise<{rows: any[]}>}
+   */
+  #setupQuery(text, values) {
+    return this.pool.query({ text, values, query_timeout: SETUP_TIMEOUT_MS });
   }
 
   /**
@@ -218,6 +283,7 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
    */
   async lookup(key, fingerprint) {
+    await this.#ensureSchema();
     const now = Date.now();
 
     // One round trip for the whole lookup: the TTL-purge DELETE runs as a
@@ -287,6 +353,8 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<void>}
    */
   async startProcessing(key, fingerprint, ttlMs) {
+    // Read the clock after the setup, so that the wait does not use up the TTL.
+    await this.#ensureSchema();
     const now = Date.now();
 
     // Reclaim an expired row unconditionally, so a same-key retry after
@@ -331,6 +399,7 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<void>}
    */
   async complete(key, response) {
+    await this.#ensureSchema();
     const result = await this.#dedicated({
       name: "idempotency_update",
       text: `UPDATE ${this.quotedSchemaIdentifier}.idempotency_records
