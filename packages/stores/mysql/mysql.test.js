@@ -491,11 +491,25 @@ test("MysqlIdempotencyStore - the constructor opens no connection", async (t) =>
   t.equal(connections, 1, "the first operation connects");
 });
 
-test("MysqlIdempotencyStore - uses the connect limit of mysql2", async (t) => {
-  const store = new MysqlIdempotencyStore({ host: "db.example.invalid" });
-  t.teardown(() => store.close());
-
-  t.equal(store.pool.pool.config.connectionConfig.connectTimeout, 10000);
+test("MysqlIdempotencyStore - limits connection attempts to 4 seconds by default", async (t) => {
+  const uri = "mysql://u@db.example.invalid/x";
+  for (const [options, expected] of [
+    [{ host: "db.example.invalid" }, 4000],
+    [{ connectionString: uri }, 4000],
+    [{ connectTimeout: undefined }, 4000],
+    [{ connectTimeout: 7000 }, 7000],
+    [{ connection: { connectTimeout: 7000 } }, 7000],
+    [{ connectionString: `${uri}?connectTimeout=7000` }, 7000],
+    [{ connection: { uri: `${uri}?connectTimeout=7000` } }, 7000]
+  ]) {
+    const store = new MysqlIdempotencyStore(options);
+    t.equal(
+      store.pool.pool.config.connectionConfig.connectTimeout,
+      expected,
+      JSON.stringify(options)
+    );
+    await store.close();
+  }
 });
 
 test("MysqlIdempotencyStore - passes connectionString to mysql2", async (t) => {

@@ -1,8 +1,11 @@
 import { once } from "node:events";
+import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import t from "tap";
 import mysql2 from "mysql2";
 import { MysqlIdempotencyStore } from "../../packages/stores/mysql/node-mysql.js";
+import { generateTableName } from "./shared/mysql-helpers.js";
+import { nodeMysqlOptions } from "./shared/mysql.js";
 
 /**
  * Start a MySQL server that accepts connections, but answers queries only
@@ -101,4 +104,66 @@ t.test("close ends while the setup is stalled", async (t) => {
   t.equal(outcome, "closed");
   await t.rejects(claim, /store is closed/);
   t.same(log(), []);
+});
+
+t.test("recovers from connection attempts without a reply", async (t) => {
+  t.capture(console, "error");
+  const options = nodeMysqlOptions(generateTableName());
+  const sockets = new Set();
+  let silent = true;
+  const proxy = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    if (silent) return;
+    const upstream = net.connect(options.port, options.host);
+    sockets.add(upstream);
+    upstream.on("error", () => {});
+    socket.pipe(upstream).pipe(socket);
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const store = new MysqlIdempotencyStore({
+    ...options,
+    host: "127.0.0.1",
+    port: proxy.address().port,
+    connectionLimit: 1
+  });
+  t.teardown(async () => {
+    await store.pool.query(`DROP TABLE IF EXISTS \`${options.tableName}\``);
+    await store.close();
+    for (const socket of sockets) socket.destroy();
+    proxy.close();
+  });
+
+  const start = Date.now();
+  setTimeout(() => (silent = false), 5000);
+  let result;
+  while (!result && Date.now() - start < 10000) {
+    result = await store.lookup("key", "fp").catch(() => sleep(100));
+  }
+
+  t.same(result, { byKey: null, byFingerprint: null });
+});
+
+t.test("close fails when a connection attempt gets no reply", async (t) => {
+  t.capture(console, "error");
+  const sockets = [];
+  const silent = net.createServer((socket) => sockets.push(socket));
+  silent.listen(0, "127.0.0.1");
+  await once(silent, "listening");
+  t.teardown(() => {
+    for (const socket of sockets) socket.destroy();
+    silent.close();
+  });
+  const store = new MysqlIdempotencyStore({
+    host: "127.0.0.1",
+    port: silent.address().port,
+    connectTimeout: 300
+  });
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  while (sockets.length === 0) await sleep(10);
+
+  await t.rejects(store.close(), { code: "ETIMEDOUT" });
+  await t.rejects(lookup, /store is closed/);
 });
