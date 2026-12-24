@@ -84,7 +84,7 @@ test("RedisIdempotencyStore - close calls client.quit", async (t) => {
   t.end();
 });
 
-test("RedisIdempotencyStore - handles null pipeline results", async (t) => {
+test("RedisIdempotencyStore - lookup rejects without pipeline results", async (t) => {
   const client = createFakeRedisClient();
   sinon.replace(
     client,
@@ -99,13 +99,13 @@ test("RedisIdempotencyStore - handles null pipeline results", async (t) => {
 
   const store = new RedisIdempotencyStore({ client });
 
-  const result = await store.lookup("test", "test");
-  t.equal(result.byKey, null, "byKey should be null");
-  t.equal(result.byFingerprint, null, "byFingerprint should be null");
-  t.end();
+  await t.rejects(
+    store.lookup("test", "test"),
+    /Redis returned no lookup results/
+  );
 });
 
-test("RedisIdempotencyStore - lookup when one read of the pipeline fails", async (t) => {
+test("RedisIdempotencyStore - lookup rejects when one read of the pipeline fails", async (t) => {
   for (const results of [
     [
       [new Error("Connection is closed."), null],
@@ -120,10 +120,7 @@ test("RedisIdempotencyStore - lookup when one read of the pipeline fails", async
     client.pipeline = () => ({ get() {}, exec: async () => results });
     const store = new RedisIdempotencyStore({ client });
 
-    t.same(await store.lookup("test", "test"), {
-      byKey: null,
-      byFingerprint: null
-    });
+    await t.rejects(store.lookup("test", "test"), /Connection is closed/);
   }
 });
 
