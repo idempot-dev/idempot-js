@@ -46,6 +46,15 @@ function missingFrom(indexes) {
 }
 
 /**
+ * @param {any} result - of a write on PostgreSQL or MySQL
+ * @returns {number} the number of rows. MySQL counts only rows that changed.
+ */
+function writtenRows(result) {
+  // Bun 1.3 sets only count on PostgreSQL, and only affectedRows on MySQL.
+  return Number(result.affectedRows ?? result.count);
+}
+
+/**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
  * @property {boolean} [lazy=false] - Don't create connection until first query
  * @property {number} [connectionTimeout=4] - Limit in seconds for a connection attempt to PostgreSQL or MySQL
@@ -615,7 +624,7 @@ export class BunSqlIdempotencyStore {
         ? [fingerprint, now + ttlMs, key, now]
         : [key, fingerprint, now + ttlMs, now];
       const reclaimed = await this.db.unsafe(reclaimSql, reclaimParams);
-      if ((reclaimed.changes ?? 0) > 0) {
+      if (writtenRows(reclaimed) > 0) {
         return;
       }
     }
@@ -724,7 +733,16 @@ export class BunSqlIdempotencyStore {
         );
       }
 
-      if (result.changes === 0) {
+      let found = writtenRows(result) > 0;
+      if (!found && this.isMySQL) {
+        // The record can exist and already have this response.
+        const rows = await this.db.unsafe(
+          "SELECT 1 FROM idempotency_records WHERE `key` = ?",
+          [key]
+        );
+        found = rows.length > 0;
+      }
+      if (!found) {
         throw new Error(`No record found for key: ${key}`);
       }
     }
