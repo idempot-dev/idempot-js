@@ -46,6 +46,15 @@ test("PostgresIdempotencyStore - parseRecord handles null response_headers", asy
   t.end();
 });
 
+test("PostgresIdempotencyStore - parseRecord reads the BIGINT text that pg returns", async (t) => {
+  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
+
+  t.equal(
+    store.parseRecord({ expires_at: "1766570000000" }).expiresAt,
+    "1766570000000"
+  );
+});
+
 test("PostgresIdempotencyStore - lookup does not return expired records", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
