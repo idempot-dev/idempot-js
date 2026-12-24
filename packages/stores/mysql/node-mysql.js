@@ -5,12 +5,12 @@
 
 import { createRequire } from "module";
 import { IdempotencyKeyExistsError } from "@idempot/core";
+import { StoreSetup } from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
 
-const SETUP_TIMEOUT_MS = 5000;
 // A stalled attempt keeps its place in the pool, so it must end before the
-// setup does.
+// setup does, which has a limit of 5 seconds.
 const CONNECT_TIMEOUT_MS = 4000;
 const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
@@ -75,16 +75,7 @@ export class MysqlIdempotencyStore {
    */
   multipleStatements;
 
-  /** @type {Promise<void> | undefined} */
-  #setup;
-
-  /** @type {((error: Error) => void) | undefined} */
-  #endSetup;
-
-  /** @type {string | undefined} */
-  #loggedCause;
-
-  #closed = false;
+  #setup = new StoreSetup(LOCK_ERRORS);
 
   /**
    * @param {MysqlIdempotencyStoreOptions} [options]
@@ -134,25 +125,18 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   async close() {
-    this.#closed = true;
     // pool.end() never resolves if it runs before the stalled connection of a
     // setup is destroyed.
-    this.#endSetup?.(new Error("The idempotency store is closed"));
+    this.#setup.close();
     await this.pool.end();
   }
 
   /**
-   * Wait until the table exists. All operations share one setup. After a
-   * failure, the next operation starts a new one.
+   * Wait until the table exists.
    * @returns {Promise<void>}
    */
   #ready() {
-    this.#setup ??= this.#runSetup().catch((error) => {
-      this.#setup = undefined;
-      this.#logFailure(error);
-      throw error;
-    });
-    return this.#setup;
+    return this.#setup.ready(() => this.#runSetup());
   }
 
   /**
@@ -161,54 +145,24 @@ export class MysqlIdempotencyStore {
    * @returns {Promise<void>}
    */
   #runSetup() {
-    return new Promise((resolve, reject) => {
-      /** @type {import("mysql2/promise").PoolConnection | undefined} */
-      let connection;
-      /** @type {Error | undefined} */
-      let lockError;
-      let ended = false;
-
-      /** @param {Error} [error] */
-      const end = (error) => {
-        if (ended) return;
-        ended = true;
-        clearTimeout(timer);
-        connection?.destroy();
-        // destroy() waits for the server to close its side, and a frozen
-        // server never does.
-        /** @type {any} */ (connection)?.connection?.stream?.destroy();
-        if (error) reject(error);
-        else resolve();
-      };
-      const timer = setTimeout(() => {
-        const message = `The setup of the idempotency store did not finish in ${SETUP_TIMEOUT_MS} ms`;
-        end(new Error(message, { cause: lockError }));
-      }, SETUP_TIMEOUT_MS);
-      this.#endSetup = end;
-
-      const run = async () => {
-        const acquired = await this.pool.getConnection();
-        if (ended) {
-          acquired.release();
-          return;
-        }
-        connection = acquired;
+    return this.#setup.run(
+      () => ({
+        connect: () => this.pool.getConnection(),
+        close(connection) {
+          connection?.destroy();
+          // destroy() waits for the server to close its side, and a frozen
+          // server never does.
+          /** @type {any} */ (connection)?.connection?.stream?.destroy();
+        },
+        closeLate: (connection) => connection.release()
+      }),
+      async (connection, retryLocked) => {
         // Without this limit, a blocked statement stays on the server after
         // the connection closes.
         await connection.query("SET SESSION lock_wait_timeout = 1");
-        while (!ended) {
-          try {
-            await this.#prepareTable(connection);
-            return;
-          } catch (error) {
-            // Usually another instance creates the table now.
-            if (!LOCK_ERRORS.includes(error?.errno)) throw error;
-            lockError = error;
-          }
-        }
-      };
-      run().then(() => end(), end);
-    });
+        await retryLocked(() => this.#prepareTable(connection));
+      }
+    );
   }
 
   /**
@@ -247,23 +201,11 @@ export class MysqlIdempotencyStore {
     );
     // CREATE INDEX can block the table for all instances, so an administrator
     // must choose the time.
-    if (missing.length > 0 && !this.#closed) {
+    if (missing.length > 0 && !this.#setup.closed) {
       console.error(
         `The idempotency store is slower, because the table ${this.tableName} has no index on: ${missing.join(", ")}`
       );
     }
-  }
-
-  /**
-   * Log a failed setup, but not the same cause again and again.
-   * @param {any} error
-   */
-  #logFailure(error) {
-    // Some connection errors have an empty message.
-    const cause = [error.code, error.message, error.cause?.code].join();
-    if (this.#closed || cause === this.#loggedCause) return;
-    this.#loggedCause = cause;
-    console.error("Failed to set up the idempotency table:", error);
   }
 
   /**
