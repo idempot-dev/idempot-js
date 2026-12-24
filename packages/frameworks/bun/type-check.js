@@ -1,0 +1,18 @@
+// Not run or published: `pnpm check:types` checks this file against the
+// generated declarations.
+import { idempotency } from "@idempot/bun-handler";
+
+/** @type {import("@idempot/core").IdempotencyStore} */
+const store = /** @type {any} */ (null);
+
+const middleware = idempotency({ store, required: false, ttlMs: 1 });
+middleware.circuit;
+// @ts-expect-error fails if the return type becomes `any`, which hides a missing `circuit`
+middleware.unknownProperty;
+
+// @ts-expect-error unknown option
+idempotency({ store, headerName: "X" });
+// @ts-expect-error store is required
+idempotency({});
+// @ts-expect-error options are required
+idempotency();

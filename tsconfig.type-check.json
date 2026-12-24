@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  // `composite` rejects files outside `include`. Without it, tsc reads index.js
+  // when a declaration is missing, and the check can pass.
+  "compilerOptions": {
+    "checkJs": true,
+    "composite": true,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "strict": true,
+    "tsBuildInfoFile": "node_modules/.cache/type-check.tsbuildinfo"
+  },
+  "include": ["packages/frameworks/*/type-check.js"]
+}

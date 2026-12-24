@@ -62,6 +62,25 @@ jobs:
       - name: Check code quality
         run: pnpm run check
 
+  types:
+    name: Published Types
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check the types that the adapters publish
+        run: pnpm run check:types
+
   fallow:
     name: Fallow
     needs: changes
@@ -298,6 +317,7 @@ jobs:
     needs:
       - changes
       - lint
+      - types
       - fallow
       - spec-consistency
       - test
@@ -314,7 +334,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           jq -e '
             .changes.outputs as $run |
-            (if $run.code == "false" then ["fallow", "test", "bun"] else [] end
+            (if $run.code == "false" then ["types", "fallow", "test", "bun"] else [] end
               + if $run.spec == "false" then ["spec-compliance"] else [] end) as $optional |
             all(to_entries[];
               .value.result == "success" or
