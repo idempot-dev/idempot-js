@@ -2,6 +2,7 @@ import CircuitBreaker from "opossum";
 import { applyDefaults } from "./apply-defaults.js";
 import { IdempotencyKeyExistsError } from "./errors.js";
 import { FailureLog } from "./failure-log.js";
+import { isReportedSetupError } from "./store-setup.js";
 
 /**
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
@@ -65,7 +66,13 @@ export const DEFAULT_RESILIENCE_OPTIONS = {
 };
 
 /**
- * Wrap store operations with resilience
+ * Wrap store operations with resilience. A circuit breaker limits the time of
+ * each operation. While the circuit is open, it rejects them without a call to
+ * the store. Only a lookup that fails runs again.
+ *
+ * The wrapped store logs a failed `lookup` or `startProcessing`, unless the
+ * store already logged it as a failure of its setup. The caller must log a
+ * failed `complete`.
  * @param {IdempotencyStore} store
  * @param {ResilienceOptions} [options]
  * @returns {{store: IdempotencyStore, circuit: IdempotencyCircuit}}
@@ -158,7 +165,9 @@ export function withResilience(store, options = {}) {
             // The circuit breaker stopped the retries with its timeout error.
             error.cause = attemptError;
           }
-          failureLog.report(error);
+          if (!isReportedSetupError(error)) {
+            failureLog.report(error);
+          }
         }
         throw error;
       }

@@ -2,6 +2,16 @@ import { FailureLog } from "./failure-log.js";
 
 const SETUP_TIMEOUT_MS = 5000;
 
+/** @type {WeakSet<object>} */
+const reportedErrors = new WeakSet();
+
+/**
+ * Tells if a store already reported this error as a failure of its setup.
+ * @param {any} error
+ * @returns {boolean}
+ */
+export const isReportedSetupError = (error) => reportedErrors.has(error);
+
 /**
  * How a store gets and ends the connection of one setup.
  * @template C
@@ -49,7 +59,8 @@ export class StoreSetup {
 
   /**
    * Wait until the setup is done. All operations share one setup. After a
-   * failure, the next operation starts a new one.
+   * failure, the next operation starts a new one. This method logs the failure,
+   * because an application can call a store without the middleware.
    * @param {() => Promise<void>} setup
    * @returns {Promise<void>}
    */
@@ -58,6 +69,9 @@ export class StoreSetup {
       this.#ready = undefined;
       if (!this.#closed) {
         this.#failureLog.report(error);
+        if (error instanceof Object) {
+          reportedErrors.add(error);
+        }
       }
       throw error;
     });
