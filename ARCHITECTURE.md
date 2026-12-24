@@ -103,6 +103,7 @@ Provides resilience against storage backend failures using [opossum](https://nod
 - **Circuit breaker**: Opens after 50% failure rate over 10 requests
 - **Fail-fast**: While circuit is open, requests fail immediately without calling store
 - **Auto-recovery**: Circuit resets after 30 seconds
+- **Failure log**: Logs the cause of a failed `lookup` or `startProcessing`. The adapters log a failed `complete`
 
 ### interface.js
 

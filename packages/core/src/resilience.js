@@ -63,6 +63,18 @@ const DEFAULT_RESILIENCE_OPTIONS = {
 };
 
 /**
+ * Identifies the cause of a failure, to find a repeated one. Some connection
+ * errors have an empty message, and a store can reject with any value.
+ * @param {any} error
+ * @returns {string}
+ */
+const describeCause = (error) =>
+  [error, error?.cause]
+    .flatMap((value) => [value?.message ?? value, value?.code])
+    .map(String)
+    .join();
+
+/**
  * Wrap store operations with resilience
  * @param {IdempotencyStore} store
  * @param {ResilienceOptions} [options]
@@ -112,6 +124,65 @@ export function withResilience(store, options = {}) {
   );
 
   /**
+   * Makes a function that calls the store through the circuit breaker and logs
+   * a failure, but not the same cause again before a successful call. Each
+   * operation needs its own function: a lookup that succeeds must not cause
+   * a new log entry for each failed startProcessing.
+   * @param {string} name
+   * @param {boolean} shouldRetry
+   * @returns {(operation: () => Promise<any>) => Promise<any>}
+   */
+  const createLoggedCall = (name, shouldRetry) => {
+    /** @type {string | undefined} */
+    let loggedCause;
+
+    /** @param {any} error */
+    const logFailure = (error) => {
+      const cause = describeCause(error);
+      if (cause !== loggedCause) {
+        loggedCause = cause;
+        console.error(`Idempotency store ${name} failed:`, error);
+      }
+    };
+
+    return async (operation) => {
+      let reachedStore = false;
+      /** @type {any} */
+      let attemptError;
+      const attempt = async () => {
+        reachedStore = true;
+        try {
+          return await operation();
+        } catch (error) {
+          attemptError = error;
+          throw error;
+        }
+      };
+
+      try {
+        const result = await breaker.fire(attempt, shouldRetry);
+        loggedCause = undefined;
+        return result;
+      } catch (error) {
+        if (error instanceof IdempotencyKeyExistsError) {
+          // The store works: it found the record of another request.
+          loggedCause = undefined;
+        } else if (reachedStore) {
+          if (attemptError && error !== attemptError) {
+            // The circuit breaker stopped the retries with its timeout error.
+            error.cause = attemptError;
+          }
+          logFailure(error);
+        }
+        throw error;
+      }
+    };
+  };
+
+  const callLookup = createLoggedCall("lookup", true);
+  const callStartProcessing = createLoggedCall("startProcessing", false);
+
+  /**
    * In-flight single-flight registry: maps idempotency key to the in-progress
    * startProcessing promise. Concurrent same-key callers coalesce onto the
    * first attempt; later callers get IdempotencyKeyExistsError and take the
@@ -130,7 +201,7 @@ export function withResilience(store, options = {}) {
      */
     async lookup(key, fingerprint) {
       // Reads are safe to retry.
-      return breaker.fire(() => store.lookup(key, fingerprint), true);
+      return callLookup(() => store.lookup(key, fingerprint));
     },
 
     /**
@@ -145,9 +216,8 @@ export function withResilience(store, options = {}) {
           `startProcessing already in flight for this idempotency key`
         );
       }
-      const attempt = breaker.fire(
-        () => store.startProcessing(key, fingerprint, ttlMs),
-        false
+      const attempt = callStartProcessing(() =>
+        store.startProcessing(key, fingerprint, ttlMs)
       );
       inFlight.set(key, attempt);
       try {
@@ -166,6 +236,7 @@ export function withResilience(store, options = {}) {
       // Writes are never retried: if the first attempt commits but the caller
       // never sees success, a retried write hits the unique constraint and
       // turns the indeterminate commit into a false 409 conflict (issue #185).
+      // The adapters log a failure.
       return breaker.fire(() => store.complete(key, response), false);
     },
 

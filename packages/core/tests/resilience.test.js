@@ -666,21 +666,213 @@ for (const { name, options, behavior, expected } of [
   });
 }
 
-test("withResilience - a failed call and a timeout log nothing", async (t) => {
-  const logged = t.capture(console, "error");
-  const failingStore = {
-    lookup: () => new Promise(() => {}),
-    startProcessing: async () => {
-      throw new Error("Store failure");
-    },
-    complete: async () => {}
-  };
+const LOOKUP_FAILED = "Idempotency store lookup failed:";
+const START_FAILED = "Idempotency store startProcessing failed:";
+const NO_RECORDS = { byKey: null, byFingerprint: null };
 
-  const { store } = withResilience(failingStore, { timeoutMs: 20 });
-  await t.rejects(store.lookup("key", "fp"), { code: "ETIMEDOUT" });
-  await t.rejects(store.startProcessing("key", "fp", 60000), {
-    message: "Store failure"
+/**
+ * A wrapped store that takes the outcome of each call from a list. An outcome
+ * is a function that returns the result or throws.
+ * @param {object} t
+ * @param {{lookup?: Function[], startProcessing?: Function[]}} outcomes
+ * @param {object} [options]
+ * @returns {object}
+ */
+function loggingFixture(t, outcomes, options) {
+  const captured = t.capture(console, "error");
+  const { store, circuit } = withResilience(
+    {
+      lookup: async () => outcomes.lookup.shift()(),
+      startProcessing: async () => outcomes.startProcessing.shift()(),
+      complete: async () => {
+        throw new Error("Complete failure");
+      }
+    },
+    { maxRetries: 1, volumeThreshold: 100, ...options }
+  );
+  const settle = (promise) => promise.catch(() => {});
+  return {
+    circuit,
+    lookup: () => settle(store.lookup("key", "fp")),
+    startProcessing: () => settle(store.startProcessing("key", "fp", 60000)),
+    complete: () => settle(store.complete("key", {})),
+    logged: () => captured().map(({ args }) => args)
+  };
+}
+
+const fail = (error) => () => {
+  throw error;
+};
+const hang = () => new Promise(() => {});
+
+test("withResilience - logs a new cause, and a cause that returns after a success", async (t) => {
+  const refused = Object.assign(new Error(""), { code: "ECONNREFUSED" });
+  const refusedAgain = Object.assign(new Error(""), { code: "ECONNREFUSED" });
+  const reset = Object.assign(new Error(""), { code: "ECONNRESET" });
+  const { lookup, logged } = loggingFixture(t, {
+    lookup: [
+      fail(refused),
+      fail(refusedAgain),
+      fail(reset),
+      () => NO_RECORDS,
+      fail(reset)
+    ]
   });
+
+  for (let i = 0; i < 5; i++) {
+    await lookup();
+  }
+
+  t.strictSame(logged(), [
+    [LOOKUP_FAILED, refused],
+    [LOOKUP_FAILED, reset],
+    [LOOKUP_FAILED, reset]
+  ]);
+});
+
+test("withResilience - a successful lookup does not repeat the log of startProcessing", async (t) => {
+  const readOnly = new Error("read-only transaction");
+  const { lookup, startProcessing, logged } = loggingFixture(t, {
+    lookup: [() => NO_RECORDS, () => NO_RECORDS],
+    startProcessing: [fail(readOnly), fail(readOnly)]
+  });
+
+  for (let i = 0; i < 2; i++) {
+    await lookup();
+    await startProcessing();
+  }
+
+  t.strictSame(logged(), [[START_FAILED, readOnly]]);
+});
+
+test("withResilience - a lost claim logs nothing and counts as a success", async (t) => {
+  const storeError = new Error("Store failure");
+  const { startProcessing, logged } = loggingFixture(t, {
+    startProcessing: [
+      fail(new IdempotencyKeyExistsError("duplicate key")),
+      fail(storeError),
+      fail(new IdempotencyKeyExistsError("duplicate key")),
+      fail(storeError)
+    ]
+  });
+
+  await startProcessing();
+  t.strictSame(logged(), []);
+
+  for (let i = 0; i < 3; i++) {
+    await startProcessing();
+  }
+  t.strictSame(logged(), [
+    [START_FAILED, storeError],
+    [START_FAILED, storeError]
+  ]);
+});
+
+test("withResilience - logs a retried failure once, and not if a retry succeeds", async (t) => {
+  const storeError = new Error("Store failure");
+  const { lookup, logged } = loggingFixture(
+    t,
+    {
+      lookup: [
+        fail(storeError),
+        () => NO_RECORDS,
+        fail(storeError),
+        fail(storeError)
+      ]
+    },
+    { maxRetries: 2, retryDelayMs: 1 }
+  );
+
+  await lookup();
+  t.strictSame(logged(), []);
+
+  await lookup();
+  t.strictSame(logged(), [[LOOKUP_FAILED, storeError]]);
+});
+
+test("withResilience - logs a timeout once", async (t) => {
+  const { lookup, logged } = loggingFixture(
+    t,
+    { lookup: [hang, hang] },
+    { timeoutMs: 20 }
+  );
+
+  await lookup();
+  await lookup();
+
+  const entries = logged();
+  t.equal(entries.length, 1);
+  t.equal(entries[0][0], LOOKUP_FAILED);
+  t.equal(entries[0][1].message, "Timed out after 20ms");
+  t.notOk("cause" in entries[0][1], "no attempt failed before the timeout");
+});
+
+test("withResilience - the log of a timeout contains the error of the last attempt", async (t) => {
+  const refused = new Error("connect ECONNREFUSED");
+  const denied = new Error("password authentication failed");
+  const { lookup, logged } = loggingFixture(
+    t,
+    { lookup: [fail(refused), hang, fail(refused), hang, fail(denied), hang] },
+    { maxRetries: 2, retryDelayMs: 1, timeoutMs: 50 }
+  );
+
+  for (let i = 0; i < 3; i++) {
+    await lookup();
+  }
+
+  t.strictSame(
+    logged().map(([message, error]) => [message, error.message, error.cause]),
+    [
+      [LOOKUP_FAILED, "Timed out after 50ms", refused],
+      [LOOKUP_FAILED, "Timed out after 50ms", denied]
+    ]
+  );
+});
+
+test("withResilience - a call that the open circuit rejects logs nothing", async (t) => {
+  const storeError = new Error("Store failure");
+  const { circuit, lookup, startProcessing, logged } = loggingFixture(
+    t,
+    { lookup: [fail(storeError)] },
+    { errorThresholdPercentage: 1, volumeThreshold: 1 }
+  );
+
+  await lookup();
+  t.ok(circuit.opened);
+  await lookup();
+  await startProcessing();
+
+  t.strictSame(logged(), [[LOOKUP_FAILED, storeError]]);
+});
+
+test("withResilience - logs a rejection that is not an error object", async (t) => {
+  const { lookup, logged } = loggingFixture(t, {
+    lookup: [
+      fail(undefined),
+      fail("first"),
+      fail("second"),
+      fail({ message: "first" }),
+      fail({ message: "second" })
+    ]
+  });
+
+  for (let i = 0; i < 5; i++) {
+    await lookup();
+  }
+
+  t.strictSame(logged(), [
+    [LOOKUP_FAILED, undefined],
+    [LOOKUP_FAILED, "first"],
+    [LOOKUP_FAILED, "second"],
+    [LOOKUP_FAILED, { message: "first" }],
+    [LOOKUP_FAILED, { message: "second" }]
+  ]);
+});
+
+test("withResilience - leaves the log of a failed complete to the adapter", async (t) => {
+  const { complete, logged } = loggingFixture(t, {});
+
+  await complete();
 
   t.strictSame(logged(), []);
 });
