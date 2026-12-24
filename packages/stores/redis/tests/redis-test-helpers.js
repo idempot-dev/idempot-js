@@ -19,12 +19,16 @@ function createInMemoryStore() {
 export function createFakeRedisClient() {
   const store = createInMemoryStore();
 
+  /** @param {string} key */
+  function read(key) {
+    if (store.expiryTimers.get(key) <= Date.now()) store.delete(key);
+    return store.get(key) ?? null;
+  }
+
   const client = {
     __store: store,
 
-    get: sinon.fake(async (key) => {
-      return store.get(key) ?? null;
-    }),
+    get: sinon.fake(async (key) => read(key)),
 
     setex: sinon.fake(async (key, ttlSeconds, value) => {
       store.set(key, value);
@@ -57,7 +61,7 @@ export function createFakeRedisClient() {
         key,
         ttlSeconds
       ) => {
-        if (store.has(recordKey)) return "exists";
+        if (read(recordKey)) return "exists";
         const expiresAt = Date.now() + ttlSeconds * 1000;
         store.set(recordKey, record);
         store.set(indexKey, key);
@@ -75,7 +79,12 @@ export function createFakeRedisClient() {
           return this;
         },
         async exec() {
-          return keys.map((key) => [null, store.get(key) ?? null]);
+          // ioredis returns the error of each command.
+          return keys.map((key) =>
+            client.quit.called
+              ? [new Error("Connection is closed."), null]
+              : [null, read(key)]
+          );
         }
       };
     }
