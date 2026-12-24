@@ -32,11 +32,13 @@ const typeInformation = {
   }
 };
 
+const manifests = globSync("packages/{core,*/*}/package.json", {
+  cwd: import.meta.dirname
+});
+
 // n/no-extraneous-import also accepts the dependencies of the workspace root,
 // which users of a package do not get.
-const declaredImports = globSync("packages/{core,*/*}/package.json", {
-  cwd: import.meta.dirname
-}).map((manifest) => {
+const declaredImports = manifests.map((manifest) => {
   const { dependencies, peerDependencies } = JSON.parse(
     readFileSync(new URL(manifest, import.meta.url), "utf8")
   );
@@ -65,6 +67,32 @@ const declaredImports = globSync("packages/{core,*/*}/package.json", {
         },
         { selector: `ImportExpression > ${literal}`, message }
       ]
+    }
+  };
+});
+
+// The rules compare resolved paths, so they find relative imports and package
+// names. They also apply to tests, but framework tests can use a store.
+const packageBoundaries = manifests.map((manifest) => {
+  const directory = dirname(manifest);
+  const forbidden = directory.startsWith("packages/frameworks/")
+    ? ["packages/frameworks/**"]
+    : ["packages/frameworks/**", "packages/stores/**"];
+  const restrictions = [
+    {
+      name: [
+        ...forbidden.map((glob) => `${import.meta.dirname}/${glob}`),
+        `!${import.meta.dirname}/${directory}/**`
+      ],
+      message:
+        "Core must not depend on frameworks or stores, and these must not depend on each other."
+    }
+  ];
+  return {
+    files: [`${directory}/**/*.js`],
+    rules: {
+      "n/no-restricted-import": ["error", restrictions],
+      "n/no-restricted-require": ["error", restrictions]
     }
   };
 });
@@ -173,6 +201,7 @@ export default [
     }
   },
   ...declaredImports,
+  ...packageBoundaries,
   {
     ...packageSource,
     plugins: { jsdoc },
