@@ -107,8 +107,9 @@ export class MysqlIdempotencyStore {
       if (
         !merged.uri ||
         !new URL(merged.uri).searchParams.has("connectTimeout")
-      )
+      ) {
         merged.connectTimeout ??= CONNECT_TIMEOUT_MS;
+      }
       this.pool = mysql.createPool({
         ...merged,
         // The store owns this pool and all its queries bind values as
@@ -177,7 +178,9 @@ export class MysqlIdempotencyStore {
         await connection.query(`SHOW INDEX FROM \`${this.tableName}\``)
       );
     } catch (error) {
-      if (error?.errno !== ER_NO_SUCH_TABLE) throw error;
+      if (error?.errno !== ER_NO_SUCH_TABLE) {
+        throw error;
+      }
       await connection.query(`
         CREATE TABLE IF NOT EXISTS \`${this.tableName}\` (
           \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
@@ -215,7 +218,9 @@ export class MysqlIdempotencyStore {
    * @returns {IdempotencyRecord | null}
    */
   parseRecord(row) {
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
 
     // mysql2 returns a JSON column as an object.
     const headers = row.response_headers || "{}";

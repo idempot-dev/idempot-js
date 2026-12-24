@@ -65,7 +65,9 @@ export function captureNodeResponse(res, getHeaders = () => res.getHeaders()) {
    */
   const callAndRecord = (method, args) => {
     // `end` can call `write` with the same chunk.
-    if (isNested || isEnded) return Reflect.apply(method, res, args);
+    if (isNested || isEnded) {
+      return Reflect.apply(method, res, args);
+    }
 
     // Record before the call: `end` can emit `finish` before it returns.
     // Copy the bytes: the caller can use the memory again.

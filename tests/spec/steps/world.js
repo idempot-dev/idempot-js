@@ -89,7 +89,9 @@ class IdempotencyWorld {
   }
 
   getOrderCount() {
-    if (!this.store?.db) return 0;
+    if (!this.store?.db) {
+      return 0;
+    }
     const result = this.store.db
       .prepare("SELECT COUNT(*) as count FROM orders")
       .get();
@@ -97,7 +99,9 @@ class IdempotencyWorld {
   }
 
   getIdempotencyRecordCount() {
-    if (!this.store?.db) return 0;
+    if (!this.store?.db) {
+      return 0;
+    }
     const result = this.store.db
       .prepare("SELECT COUNT(*) as count FROM idempotency_records")
       .get();
@@ -105,7 +109,9 @@ class IdempotencyWorld {
   }
 
   getIdempotencyRecords() {
-    if (!this.store?.db) return [];
+    if (!this.store?.db) {
+      return [];
+    }
     return this.store.db
       .prepare("SELECT * FROM idempotency_records")
       .all()

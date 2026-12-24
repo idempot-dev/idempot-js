@@ -423,7 +423,9 @@ test("MysqlIdempotencyStore - names the lock as the cause when the setup stays b
     errno: 1205
   });
   pool.__connection.query = sinon.fake(async (sql) => {
-    if (sql.startsWith("SET")) return [{}, undefined];
+    if (sql.startsWith("SET")) {
+      return [{}, undefined];
+    }
     await new Promise((resolve) => setTimeout(resolve, 1000));
     throw blocked;
   });
@@ -441,7 +443,9 @@ test("MysqlIdempotencyStore - retries on one connection and names the last lock 
   const { pool, store, log, clock } = setupFixture(t);
   const errors = [];
   pool.__connection.query = async (sql) => {
-    if (sql.startsWith("SET")) return [{}, undefined];
+    if (sql.startsWith("SET")) {
+      return [{}, undefined];
+    }
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const errno = errors.length % 2 === 0 ? 1213 : 1205;
     errors.push(Object.assign(new Error("locked"), { errno }));
@@ -464,7 +468,9 @@ test("MysqlIdempotencyStore - another error ends the setup and destroys its conn
   const { pool, store, clock } = setupFixture(t);
   const denied = Object.assign(new Error("denied"), { errno: 1142 });
   pool.__connection.query = sinon.fake(async (sql) => {
-    if (sql.startsWith("SET")) return [{}, undefined];
+    if (sql.startsWith("SET")) {
+      return [{}, undefined];
+    }
     throw denied;
   });
 

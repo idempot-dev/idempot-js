@@ -368,9 +368,13 @@ test("PostgresIdempotencyStore - operations wait for the schema setup", async (t
   const finished = [];
   pool.query = async (sql, params) => {
     const [keyword] = /CREATE TABLE|^WITH/.exec(sqlText(sql)) ?? [];
-    if (keyword === "CREATE TABLE") await setup;
+    if (keyword === "CREATE TABLE") {
+      await setup;
+    }
     const result = await query(sql, params);
-    if (keyword) finished.push(keyword);
+    if (keyword) {
+      finished.push(keyword);
+    }
     return result;
   };
   const store = new PostgresIdempotencyStore({ pool });
@@ -391,8 +395,12 @@ test("PostgresIdempotencyStore - operations retry a failed schema setup", async 
   let down = true;
   let tableExists = false;
   pool.query = async (sql, params) => {
-    if (down) throw new Error("database is down");
-    if (sqlText(sql).includes("CREATE TABLE")) tableExists = true;
+    if (down) {
+      throw new Error("database is down");
+    }
+    if (sqlText(sql).includes("CREATE TABLE")) {
+      tableExists = true;
+    }
     if (!tableExists && sqlText(sql).includes(".idempotency_records\n")) {
       throw new Error("the table does not exist");
     }
@@ -420,8 +428,9 @@ for (const code of ["42501", "23505", undefined]) {
         failed = true;
         throw Object.assign(new Error("setup failed"), { code });
       }
-      if (failed && sqlText(sql).includes("to_regclass"))
+      if (failed && sqlText(sql).includes("to_regclass")) {
         return { rows: [{ name: "idempotency_records" }] };
+      }
       return query(sql, params);
     };
     const store = new PostgresIdempotencyStore({ pool });
@@ -481,7 +490,9 @@ test("PostgresIdempotencyStore - the time for CREATE TABLE includes a slow start
   const { query } = pool;
   let slow = true;
   pool.query = async (sql, params) => {
-    if (slow) pool.clock.tick(2000);
+    if (slow) {
+      pool.clock.tick(2000);
+    }
     slow = false;
     return query(sql, params);
   };
@@ -534,8 +545,9 @@ test("PostgresIdempotencyStore - reports why CREATE TABLE failed when the table 
   const pool = createFakePgPool();
   const { query } = pool;
   pool.query = async (sql, params) => {
-    if (sqlText(sql).includes("CREATE TABLE"))
+    if (sqlText(sql).includes("CREATE TABLE")) {
       throw Object.assign(new Error("permission denied"), { code: "42501" });
+    }
     return query(sql, params);
   };
   const store = new PostgresIdempotencyStore({ pool });
@@ -557,7 +569,9 @@ test("PostgresIdempotencyStore - a setup that gets no reply does not block later
   const { query } = pool;
   let loseReply;
   pool.query = (sql, params) => {
-    if (loseReply) return query(sql, params);
+    if (loseReply) {
+      return query(sql, params);
+    }
     return new Promise((resolve, reject) => (loseReply = reject));
   };
   t.capture(console, "error");
@@ -634,8 +648,9 @@ test("PostgresIdempotencyStore - the setup fails when the user cannot read the t
   pool.query = async (sql) => {
     statements.push(sqlText(sql).trim());
     // The query finds no right to read the table.
-    if (sqlText(sql).includes("has_any_column_privilege"))
+    if (sqlText(sql).includes("has_any_column_privilege")) {
       return { rows: [{}] };
+    }
     return { rows: [], rowCount: 0 };
   };
   const store = new PostgresIdempotencyStore({ pool, schema: "app" });
@@ -657,7 +672,9 @@ test("PostgresIdempotencyStore - the wait for the schema setup does not use up t
   let finishSetup;
   const setup = new Promise((resolve) => (finishSetup = resolve));
   pool.query = async (sql, params) => {
-    if (sqlText(sql).includes("CREATE TABLE")) await setup;
+    if (sqlText(sql).includes("CREATE TABLE")) {
+      await setup;
+    }
     return query(sql, params);
   };
   const store = new PostgresIdempotencyStore({ pool });
@@ -791,10 +808,15 @@ function createProvisionedPool(existing, onIndex = () => {}) {
   pool.creates = [];
   pool.query = async (sql, params) => {
     const text = sqlText(sql).trim();
-    if (text.includes("to_regclass"))
+    if (text.includes("to_regclass")) {
       return { rows: existing.map((name) => ({ name })) };
-    if (text.includes("CREATE ")) pool.creates.push(text);
-    if (text.includes("CREATE INDEX")) await onIndex(text);
+    }
+    if (text.includes("CREATE ")) {
+      pool.creates.push(text);
+    }
+    if (text.includes("CREATE INDEX")) {
+      await onIndex(text);
+    }
     return query(sql, params);
   };
   return pool;
@@ -844,7 +866,9 @@ test("PostgresIdempotencyStore - a late setup and its retry create the indexes o
   let finish;
   const reply = new Promise((resolve) => (finish = resolve));
   pool.query = async (sql, params) => {
-    if (sqlText(sql).includes("to_regclass")) await reply;
+    if (sqlText(sql).includes("to_regclass")) {
+      await reply;
+    }
     return query(sql, params);
   };
   const store = new PostgresIdempotencyStore({ pool });
@@ -919,8 +943,12 @@ async function createStoreWithLostConnection(name, { written }) {
     end: async () => {},
     query: async (statement) => {
       const run = () => pool.query(statement, statement.values);
-      if (statement.name !== name) return run();
-      if (written) await run();
+      if (statement.name !== name) {
+        return run();
+      }
+      if (written) {
+        await run();
+      }
       throw new Error("Connection terminated unexpectedly");
     }
   };

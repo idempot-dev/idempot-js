@@ -17,8 +17,11 @@ function tokenize(command) {
   let quote = null;
   for (const char of command) {
     if (quote) {
-      if (char === quote) quote = null;
-      else current += char;
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
     } else if (char === '"' || char === "'") {
       quote = char;
     } else if (/\s/.test(char)) {
@@ -30,7 +33,9 @@ function tokenize(command) {
       current += char;
     }
   }
-  if (current) tokens.push(current);
+  if (current) {
+    tokens.push(current);
+  }
   return tokens;
 }
 
@@ -59,7 +64,9 @@ const integration = files.filter((file) =>
 );
 if (integration.length > 0) {
   console.error("check-test-split: `pnpm test` would run integration suites:");
-  for (const file of integration) console.error(`  ${file}`);
+  for (const file of integration) {
+    console.error(`  ${file}`);
+  }
   process.exit(1);
 }
 

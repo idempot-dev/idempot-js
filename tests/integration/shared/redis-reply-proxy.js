@@ -19,7 +19,9 @@ export async function createRedisReplyProxy(t, { host, port }) {
     const gate = first ? Promise.resolve() : reconnect.promise;
     first = false;
     gate.then(() => {
-      if (downstream.destroyed) return;
+      if (downstream.destroyed) {
+        return;
+      }
       const upstream = createConnection({ host, port });
       track(upstream);
       downstream.once("close", () => upstream.destroy());
@@ -39,7 +41,9 @@ export async function createRedisReplyProxy(t, { host, port }) {
   });
   t.teardown(() => {
     reconnect.resolve();
-    for (const socket of sockets) socket.destroy();
+    for (const socket of sockets) {
+      socket.destroy();
+    }
     return new Promise((resolve) => server.close(resolve));
   });
   server.listen(0, "127.0.0.1");

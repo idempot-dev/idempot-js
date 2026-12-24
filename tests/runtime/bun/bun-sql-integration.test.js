@@ -67,7 +67,9 @@ function recordCreates(store) {
   const creates = [];
   const { db } = store;
   const record = (sql) => {
-    if (sql.includes("CREATE")) creates.push(sql);
+    if (sql.includes("CREATE")) {
+      creates.push(sql);
+    }
   };
   store.db = Object.assign(
     (strings, ...values) => {
@@ -110,7 +112,9 @@ function recordCreates(store) {
 async function waitUntil(condition, limit = 4000) {
   const deadline = Date.now() + limit;
   while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("The condition stays false");
+    if (Date.now() > deadline) {
+      throw new Error("The condition stays false");
+    }
     await sleep(10);
   }
 }
@@ -135,10 +139,14 @@ async function startProxy(port) {
         frozen = true;
         proxy.frozen++;
       }
-      if (!frozen) upstream.write(data);
+      if (!frozen) {
+        upstream.write(data);
+      }
     });
     upstream.on("data", (data) => {
-      if (!frozen) client.write(data);
+      if (!frozen) {
+        client.write(data);
+      }
     });
   });
   const proxy = {
@@ -146,7 +154,9 @@ async function startProxy(port) {
     freezeOn: null,
     frozen: 0,
     disconnect() {
-      for (const socket of sockets) socket.destroy();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
     },
     close() {
       proxy.disconnect();
@@ -181,7 +191,9 @@ async function expectRecoveryFromStall(createStore, databasePort, freezeOn) {
     const closed = createStore(proxy.port);
     const lookup = closed.lookup("key", "fp");
     lookup.catch(() => {});
-    while (proxy.frozen < 2) await sleep(10);
+    while (proxy.frozen < 2) {
+      await sleep(10);
+    }
     const outcome = await Promise.race([
       closed.close().then(() => "closed"),
       sleep(1000).then(() => "pending")

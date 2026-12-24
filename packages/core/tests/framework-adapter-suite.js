@@ -145,7 +145,9 @@ export function runAdapterTests(adapter) {
   validateAdapter(adapter);
 
   for (const [name, response] of Object.entries(REPLAY_CASES)) {
-    if (adapter.unsupportedReplays?.includes(name)) continue;
+    if (adapter.unsupportedReplays?.includes(name)) {
+      continue;
+    }
 
     test(`${adapter.name} - replays ${name}`, async (t) => {
       const { first, replay } = await sendTwice(adapter, response);
@@ -463,7 +465,9 @@ export function runAdapterTests(adapter) {
 
     const waitFor = async (predicate) => {
       for (let i = 0; i < 200; i++) {
-        if (predicate()) return;
+        if (predicate()) {
+          return;
+        }
         await new Promise((r) => setTimeout(r, 5));
       }
       t.fail("timed out waiting for expected middleware state");
@@ -1256,7 +1260,9 @@ export function runAdapterTests(adapter) {
     const flakyStore = {
       lookup: () => {
         attempts++;
-        if (attempts < 3) throw new Error("Transient error");
+        if (attempts < 3) {
+          throw new Error("Transient error");
+        }
         return Promise.resolve({ byKey: null, byFingerprint: null });
       },
       startProcessing: () => Promise.resolve(),

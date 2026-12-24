@@ -32,6 +32,8 @@ export async function waitForIdempotencyRecordComplete(
       `SELECT * FROM \`${store.tableName}\` WHERE \`key\` = ?`,
       [key]
     );
-    if (rows[0]?.status === "complete") return;
+    if (rows[0]?.status === "complete") {
+      return;
+    }
   }
 }

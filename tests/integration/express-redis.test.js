@@ -82,7 +82,9 @@ t.test(
       const record = await client.get(
         `${prefix}:idempotency:test-key-dupe-123456789012345`
       );
-      if (record && JSON.parse(record).status === "complete") break;
+      if (record && JSON.parse(record).status === "complete") {
+        break;
+      }
     }
 
     // Additional buffer to ensure the complete() Redis write is fully propagated

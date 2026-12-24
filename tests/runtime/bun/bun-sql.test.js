@@ -459,7 +459,9 @@ describe("BunSqlIdempotencyStore", () => {
       );
       const log = spyOn(console, "error").mockImplementation(() => {});
       replaceConnections(store, async (sql) => {
-        if (sql.includes("CREATE TABLE")) throw new Error("permission denied");
+        if (sql.includes("CREATE TABLE")) {
+          throw new Error("permission denied");
+        }
         return [];
       });
 
@@ -536,8 +538,12 @@ describe("BunSqlIdempotencyStore", () => {
       const denied = Object.assign(new Error("denied"), { code: "B" });
       const failures = [refused, refused, denied];
       const { store, setup } = createStoreWithDb(async (sql) => {
-        if (!sql.includes("pg_indexes")) return [];
-        if (failures.length > 0) throw failures.shift();
+        if (!sql.includes("pg_indexes")) {
+          return [];
+        }
+        if (failures.length > 0) {
+          throw failures.shift();
+        }
         return INDEXES;
       });
 
@@ -578,7 +584,9 @@ describe("BunSqlIdempotencyStore", () => {
       async (errno) => {
         let attempts = 0;
         const { store, setup } = createStoreWithDb(async (sql) => {
-          if (!sql.includes("pg_indexes")) return [];
+          if (!sql.includes("pg_indexes")) {
+            return [];
+          }
           if (++attempts === 1) {
             throw Object.assign(new Error("locked"), { errno });
           }
@@ -601,7 +609,9 @@ describe("BunSqlIdempotencyStore", () => {
       const stalled = Promise.withResolvers();
       let attempts = 0;
       const { store } = createStoreWithDb(async () => {
-        if (attempts < errors.length) throw errors[attempts++];
+        if (attempts < errors.length) {
+          throw errors[attempts++];
+        }
         stalled.resolve();
         return new Promise(() => {});
       });
@@ -702,8 +712,11 @@ describe("BunSqlIdempotencyStore", () => {
         await expect(lookup).rejects.toThrow("did not finish");
 
         // An unhandled rejection makes bun fail this test.
-        if (outcome === "arrives") arrival.resolve(connection);
-        else arrival.reject(new Error("timeout"));
+        if (outcome === "arrives") {
+          arrival.resolve(connection);
+        } else {
+          arrival.reject(new Error("timeout"));
+        }
         await arrival.promise.catch(() => {});
         await Promise.resolve();
         expect(setup.closed).toBe(outcome === "arrives" ? 1 : 0);
@@ -719,7 +732,9 @@ describe("BunSqlIdempotencyStore", () => {
       const asked = Promise.withResolvers();
       const table = Promise.withResolvers();
       const { store } = createStoreWithDb(async (sql, params) => {
-        if (!sql.includes("pg_indexes")) return reply(sql, params);
+        if (!sql.includes("pg_indexes")) {
+          return reply(sql, params);
+        }
         asked.resolve();
         await table.promise;
         return [];
@@ -733,7 +748,9 @@ describe("BunSqlIdempotencyStore", () => {
         const claims = [];
         const { store, asked, finishSetup } = createStoreWithSlowSetup(
           (sql, params) => {
-            if (!sql.startsWith(statement)) return [];
+            if (!sql.startsWith(statement)) {
+              return [];
+            }
             claims.push(params);
             return { count: 1 };
           }
@@ -771,9 +788,12 @@ describe("BunSqlIdempotencyStore", () => {
 
     test("reports why the table was not created if the connection is lost", async () => {
       const { store } = createStoreWithDb(async (sql) => {
-        if (sql.includes("CREATE TABLE")) throw new Error("Connection closed");
-        if (sql.includes("information_schema"))
+        if (sql.includes("CREATE TABLE")) {
+          throw new Error("Connection closed");
+        }
+        if (sql.includes("information_schema")) {
           throw new Error("no connection");
+        }
         return [];
       });
 
@@ -810,14 +830,20 @@ describe("BunSqlIdempotencyStore", () => {
       function createStoreWithIndexes(createIndex, lookAgain) {
         let looks = 0;
         return createStoreWithDb(async (sql) => {
-          if (sql.includes("CREATE INDEX")) return createIndex(sql);
-          if (sql.includes("pg_indexes") && ++looks > 1) return lookAgain();
+          if (sql.includes("CREATE INDEX")) {
+            return createIndex(sql);
+          }
+          if (sql.includes("pg_indexes") && ++looks > 1) {
+            return lookAgain();
+          }
           return [];
         });
       }
 
       async function waitForLog() {
-        while (log.mock.calls.length === 0) await sleep(1);
+        while (log.mock.calls.length === 0) {
+          await sleep(1);
+        }
       }
 
       test("operations do not wait for an index, and close ends its creation", async () => {
@@ -871,7 +897,9 @@ describe("BunSqlIdempotencyStore", () => {
         const cause = new Error("out of disk space");
         const { store } = createStoreWithIndexes(
           async (sql) => {
-            if (sql.includes("idx_fingerprint")) throw cause;
+            if (sql.includes("idx_fingerprint")) {
+              throw cause;
+            }
           },
           async () => [{ name: "idx_expires_at" }]
         );

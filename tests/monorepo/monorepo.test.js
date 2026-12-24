@@ -164,7 +164,9 @@ test("published packages include every file that they import", async (t) => {
   });
 
   for (const pkgDir of packageDirs) {
-    if (!existsSync(join(pkgDir, "package.json"))) continue;
+    if (!existsSync(join(pkgDir, "package.json"))) {
+      continue;
+    }
 
     const { files } = JSON.parse(
       execFileSync("pnpm", ["pack", "--dry-run", "--json"], {
@@ -175,7 +177,9 @@ test("published packages include every file that they import", async (t) => {
     const packed = new Set(files.map((file) => file.path));
 
     for (const file of packed) {
-      if (!file.endsWith(".js")) continue;
+      if (!file.endsWith(".js")) {
+        continue;
+      }
       const source = readFileSync(join(pkgDir, file), "utf-8");
       for (const [, specifier] of source.matchAll(
         /^(?:import|export)\b[^;]*?["'](\.[^"']+)["']/gm

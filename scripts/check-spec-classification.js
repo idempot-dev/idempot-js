@@ -27,7 +27,9 @@ function declaredSections(text) {
   const sections = new Set();
   for (const line of text.split("\n")) {
     const match = /^\s*(\d+(?:\.\d+)+)\.\s/.exec(line);
-    if (match) sections.add(match[1]);
+    if (match) {
+      sections.add(match[1]);
+    }
   }
   return sections;
 }
@@ -52,8 +54,12 @@ function parseRules(text) {
       inDocString = !inDocString;
       return;
     }
-    if (inDocString) return;
-    if (!line || line.startsWith("#")) return;
+    if (inDocString) {
+      return;
+    }
+    if (!line || line.startsWith("#")) {
+      return;
+    }
     if (line.startsWith("@")) {
       pending.push(...tagsOn(line));
       return;
@@ -112,7 +118,9 @@ function compareSections(left, right) {
   const b = right.split(".").map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
     const difference = (a[i] ?? 0) - (b[i] ?? 0);
-    if (difference !== 0) return difference;
+    if (difference !== 0) {
+      return difference;
+    }
   }
   return 0;
 }
@@ -190,8 +198,12 @@ function main(featurePath, draftPath) {
       }
     }
 
-    if (classes[0] === "@draft") draft += rule.scenarios.length;
-    if (classes[0] === "@library") library += rule.scenarios.length;
+    if (classes[0] === "@draft") {
+      draft += rule.scenarios.length;
+    }
+    if (classes[0] === "@library") {
+      library += rule.scenarios.length;
+    }
   }
 
   if (problems.length === 0 && draft + library === 0) {
@@ -204,7 +216,9 @@ function main(featurePath, draftPath) {
   }
 
   if (problems.length > 0) {
-    for (const problem of problems) console.error(problem);
+    for (const problem of problems) {
+      console.error(problem);
+    }
     console.error(
       `\n${problems.length} classification problem(s) in ${featurePath}`
     );

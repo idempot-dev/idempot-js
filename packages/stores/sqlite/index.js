@@ -64,7 +64,9 @@ export class SqliteIdempotencyStore {
    * @returns {IdempotencyRecord | null}
    */
   parseRecord(row) {
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
 
     return {
       key: row.key,

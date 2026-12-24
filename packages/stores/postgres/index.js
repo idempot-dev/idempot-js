@@ -204,7 +204,9 @@ export class PostgresIdempotencyStore {
         this.#resolveReady = resolve;
         const fail = (error) => {
           clearTimeout(timer);
-          if (this.#schemaReady === ready) this.#schemaReady = null;
+          if (this.#schemaReady === ready) {
+            this.#schemaReady = null;
+          }
           reject(error);
         };
         // A lost connection can leave a query without a reply. Do not let that
@@ -237,7 +239,9 @@ export class PostgresIdempotencyStore {
   #logFailure(error) {
     // Some connection errors have an empty message.
     const cause = [error.code, error.message].join();
-    if (this.#closed || cause === this.#loggedCause) return;
+    if (this.#closed || cause === this.#loggedCause) {
+      return;
+    }
     this.#loggedCause = cause;
     console.error("Failed to set up the idempotency schema:", error);
   }
@@ -268,7 +272,9 @@ export class PostgresIdempotencyStore {
       );
     }
     // A late setup and its retry can both get here.
-    if (this.#indexesStarted) return;
+    if (this.#indexesStarted) {
+      return;
+    }
     this.#indexesStarted = true;
     // Operations do not wait for the indexes. An error here means that the
     // connection is lost or closed. The next instance tries again.
@@ -336,7 +342,9 @@ export class PostgresIdempotencyStore {
       } catch (error) {
         // Usually another instance creates the table now.
         const locked = error.code === LOCK_NOT_AVAILABLE;
-        if (!locked || Date.now() >= deadline) throw error;
+        if (!locked || Date.now() >= deadline) {
+          throw error;
+        }
       }
     }
   }
@@ -365,7 +373,9 @@ export class PostgresIdempotencyStore {
     } catch (error) {
       // Another instance can create the table at the same time.
       const existing = await this.#existingObjects();
-      if (!existing.includes("idempotency_records")) throw error;
+      if (!existing.includes("idempotency_records")) {
+        throw error;
+      }
     }
   }
 
@@ -377,7 +387,9 @@ export class PostgresIdempotencyStore {
     let failure;
     // Without IF NOT EXISTS, which hides that another table uses the name.
     for (const column of INDEXED_COLUMNS) {
-      if (existing.includes(`idx_${column}`)) continue;
+      if (existing.includes(`idx_${column}`)) {
+        continue;
+      }
       try {
         await this.#create(
           `CREATE INDEX idx_${column} ON ${this.quotedSchemaIdentifier}.idempotency_records(${column})`,
@@ -387,7 +399,9 @@ export class PostgresIdempotencyStore {
         failure = error;
       }
     }
-    if (!failure) return;
+    if (!failure) {
+      return;
+    }
     // Another instance can create the indexes at the same time.
     const names = await this.#existingObjects();
     const missing = INDEXED_COLUMNS.map((column) => `idx_${column}`).filter(
@@ -481,7 +495,9 @@ export class PostgresIdempotencyStore {
         byFingerprint =
           row.key === key && byKey ? byKey : this.parseRecord(row);
       }
-      if (byKey && byFingerprint) break;
+      if (byKey && byFingerprint) {
+        break;
+      }
     }
 
     return { byKey, byFingerprint };

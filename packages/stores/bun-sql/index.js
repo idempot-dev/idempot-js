@@ -235,7 +235,9 @@ export class BunSqlIdempotencyStore {
    * @returns {Promise<void> | undefined}
    */
   #ready() {
-    if (this.isSqlite) return;
+    if (this.isSqlite) {
+      return;
+    }
     return this.#setup.ready(async () => {
       const missingIndexes = await this.#onSetupConnection(
         (connection, retryLocked) =>
@@ -246,7 +248,9 @@ export class BunSqlIdempotencyStore {
           )
       );
       // Operations do not wait for the indexes.
-      if (missingIndexes) this.#createPostgresIndexes(missingIndexes);
+      if (missingIndexes) {
+        this.#createPostgresIndexes(missingIndexes);
+      }
     });
   }
 
@@ -259,8 +263,9 @@ export class BunSqlIdempotencyStore {
    */
   #onSetupConnection(work) {
     return this.#setup.run(() => {
-      if (this.#setup.closed)
+      if (this.#setup.closed) {
         throw new Error("The idempotency store is closed");
+      }
       const db = this.openSetupConnection();
       const close = (connection) => {
         connection?.close({ timeout: 0 }).catch(() => {});
@@ -283,7 +288,9 @@ export class BunSqlIdempotencyStore {
     try {
       rows = await connection.unsafe("SHOW INDEX FROM idempotency_records");
     } catch (error) {
-      if (error?.errno !== ER_NO_SUCH_TABLE) throw error;
+      if (error?.errno !== ER_NO_SUCH_TABLE) {
+        throw error;
+      }
       await connection.unsafe(`
         CREATE TABLE IF NOT EXISTS idempotency_records (
           \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
@@ -348,7 +355,9 @@ export class BunSqlIdempotencyStore {
         failure = error;
       }
     }
-    if (!failure) return;
+    if (!failure) {
+      return;
+    }
 
     try {
       // Another instance can create the indexes at the same time.
@@ -364,7 +373,9 @@ export class BunSqlIdempotencyStore {
         );
       }
     } catch (error) {
-      if (this.#setup.closed) return;
+      if (this.#setup.closed) {
+        return;
+      }
       console.error(
         "Failed to look for the indexes of the idempotency table:",
         error
@@ -413,7 +424,9 @@ export class BunSqlIdempotencyStore {
              AND table_name = 'idempotency_records'`
         )
         .catch(() => []);
-      if (tables.length === 0) throw error;
+      if (tables.length === 0) {
+        throw error;
+      }
     }
   }
 
@@ -437,7 +450,9 @@ export class BunSqlIdempotencyStore {
    * @returns {IdempotencyRecord | null}
    */
   parseRecord(row) {
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
 
     // Bun returns a JSON column as an object.
     const headers = row.response_headers || "{}";

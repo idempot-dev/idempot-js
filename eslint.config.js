@@ -36,7 +36,6 @@ export default [
       "no-const-assign": "error",
       "no-debugger": "error",
       "no-unreachable": "error",
-      curly: ["error", "all"],
       eqeqeq: ["error", "always"],
       "guard-for-in": "error",
       "no-empty": "error",
@@ -57,6 +56,10 @@ export default [
     }
   },
   prettier,
+  {
+    // eslint-config-prettier disables this rule, so it must come later.
+    rules: { curly: ["error", "all"] }
+  },
   {
     ...packageSource,
     rules: {

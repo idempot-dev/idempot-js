@@ -30,7 +30,9 @@ t.afterEach(async (t) => {
   await store.close();
   await admin.query(`DROP TABLE IF EXISTS \`${tableName}\``);
   await admin.query(`DROP DATABASE IF EXISTS ${tableName}_db`);
-  if (user) await admin.query(`DROP USER ${user}`);
+  if (user) {
+    await admin.query(`DROP USER ${user}`);
+  }
   await admin.end();
 });
 
