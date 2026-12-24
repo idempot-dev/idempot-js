@@ -13,6 +13,7 @@ import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
 
 runStoreTests({
   name: "postgres",
+  test,
   createStore: () => {
     const pool = createFakePgPool();
     return new PostgresIdempotencyStore({ pool });

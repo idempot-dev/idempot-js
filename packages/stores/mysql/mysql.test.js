@@ -29,6 +29,7 @@ async function seedExpiredBacklog(store, targetKey, targetFingerprint) {
 
 runStoreTests({
   name: "mysql",
+  test,
   createStore: () => {
     const pool = createFakeMysqlPool();
     return new MysqlIdempotencyStore({ pool });
