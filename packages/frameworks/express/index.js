@@ -5,7 +5,6 @@
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
-// @ts-nocheck
 import { randomUUID } from "node:crypto";
 import {
   generateFingerprint,

@@ -128,6 +128,7 @@
     "tap": "^21.8.2",
     "tinybench": "^6.2.5",
     "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
     "ulid": "^3.0.2",
     "vitepress": "2.0.0-alpha.21"
   },

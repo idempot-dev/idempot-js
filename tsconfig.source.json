@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  // Read the source of core, because the declarations of an old build can be stale.
+  "compilerOptions": {
+    "declaration": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "paths": {
+      "@idempot/core": ["./packages/core/src/index.js"],
+      "@idempot/core/store-setup": ["./packages/core/src/store-setup.js"]
+    }
+  },
+  "include": ["packages/**/*.js"],
+  "exclude": ["**/node_modules", "**/tests", "**/*.test.js", "**/type-check.js"]
+}
