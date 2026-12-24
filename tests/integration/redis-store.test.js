@@ -175,6 +175,19 @@ t.test("two keys can claim the same fingerprint", async (t) => {
   t.equal(await client.get(indexKey("fa")), "b");
 });
 
+t.test("stores with different prefixes share the index", async (t) => {
+  const { client } = await setup(t);
+  const storeA = new RedisIdempotencyStore({ client, prefix: "app-a:" });
+  const storeB = new RedisIdempotencyStore({ client, prefix: "app-b:" });
+  t.teardown(() => client.del("app-a:a", "app-b:b"));
+
+  await storeA.startProcessing("a", "fa", 60000);
+  await storeB.startProcessing("b", "fa", 60000);
+
+  t.equal((await storeA.lookup("other", "fa")).byFingerprint, null);
+  t.equal((await storeB.lookup("other", "fa")).byFingerprint?.key, "b");
+});
+
 t.test("a delayed claim reply cannot replace a live pointer", async (t) => {
   const { client, store } = await setup(t);
   const observer = client.duplicate();
