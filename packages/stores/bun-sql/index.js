@@ -6,15 +6,15 @@
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
 import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
+import { StoreSetup } from "@idempot/core/store-setup";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
 const POSTGRES_SCHEME = /^\s*postgres(ql)?:\/\//i;
 const MYSQL_SCHEME = /^\s*(mysql2?|mariadb):\/\//i;
 const SERVER_ADDRESS = /^(?!\s*(sqlite|file):)[^/]*@/i;
 
-const SETUP_TIMEOUT_MS = 5000;
-
-// Shorter than the setup, so that attempts without a reply leave the pool first.
+// Shorter than the limit of the setup (5 seconds), so that attempts without a
+// reply leave the pool first.
 const CONNECT_TIMEOUT_SECONDS = 4;
 const CONNECT_TIMEOUT_OPTIONS = [
   "connectionTimeout",
@@ -90,16 +90,7 @@ export class BunSqlIdempotencyStore {
   /** @type {BunSqlIdempotencyStoreOptions} */
   #options;
 
-  /** @type {Promise<void> | undefined} */
-  #setup;
-
-  /** @type {((error: Error) => void) | undefined} */
-  #endSetup;
-
-  /** @type {string | undefined} */
-  #loggedCause;
-
-  #closed = false;
+  #setup = new StoreSetup(LOCK_ERRORS);
 
   /**
    * @param {string} connectionString - Database connection string or path
@@ -240,100 +231,44 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * Wait until the table exists. All operations share one setup. After a
-   * failure, the next operation starts a new one.
+   * Wait until the table exists.
    * @returns {Promise<void> | undefined}
    */
   #ready() {
     if (this.isSqlite) return;
-    this.#setup ??= this.#onSetupConnection(
-      (connection) =>
-        this.isMySQL
-          ? this.#prepareMysqlTable(connection)
-          : this.#preparePostgresTable(connection),
-      { retryLocked: true }
-    ).then(
-      (missingIndexes) => {
-        // Operations do not wait for the indexes.
-        if (missingIndexes) this.#createPostgresIndexes(missingIndexes);
-      },
-      (error) => {
-        this.#setup = undefined;
-        this.#logFailure(error);
-        throw error;
-      }
-    );
-    return this.#setup;
+    return this.#setup.ready(async () => {
+      const missingIndexes = await this.#onSetupConnection(
+        (connection, retryLocked) =>
+          retryLocked(() =>
+            this.isMySQL
+              ? this.#prepareMysqlTable(connection)
+              : this.#preparePostgresTable(connection)
+          )
+      );
+      // Operations do not wait for the indexes.
+      if (missingIndexes) this.#createPostgresIndexes(missingIndexes);
+    });
   }
 
   /**
    * Run statements on a separate connection, for at most 5 seconds, and close
    * the connection.
    * @template T
-   * @param {(connection: import("bun").ReservedSQL) => Promise<T>} work
-   * @param {{retryLocked?: boolean}} [options] - retryLocked: do the work again
-   *   after it waited too long for a lock
+   * @param {(connection: import("bun").ReservedSQL, retryLocked: Function) => Promise<T>} work
    * @returns {Promise<T>}
    */
-  #onSetupConnection(work, { retryLocked = false } = {}) {
-    return new Promise((resolve, reject) => {
-      if (this.#closed) throw new Error("The idempotency store is closed");
+  #onSetupConnection(work) {
+    return this.#setup.run(() => {
+      if (this.#setup.closed)
+        throw new Error("The idempotency store is closed");
       const db = this.openSetupConnection();
-      /** @type {import("bun").ReservedSQL | undefined} */
-      let connection;
-      /** @type {Error | undefined} */
-      let lockError;
-      let ended = false;
-
-      const close = () => {
+      const close = (connection) => {
         connection?.close({ timeout: 0 }).catch(() => {});
         // This can stay pending, so do not wait for it.
         db.close().catch(() => {});
       };
-      /** @param {() => void} settle */
-      const end = (settle) => {
-        if (ended) return;
-        ended = true;
-        clearTimeout(timer);
-        close();
-        settle();
-      };
-      /** @param {Error} error */
-      const fail = (error) => end(() => reject(error));
-      const timer = setTimeout(() => {
-        const message = `The setup of the idempotency store did not finish in ${SETUP_TIMEOUT_MS} ms`;
-        fail(new Error(message, { cause: lockError }));
-      }, SETUP_TIMEOUT_MS);
-      this.#endSetup = fail;
-
-      const run = async () => {
-        connection = await db.reserve();
-        if (ended) return close();
-        while (!ended) {
-          try {
-            const result = await work(connection);
-            end(() => resolve(result));
-          } catch (error) {
-            // Usually another instance creates the table now.
-            if (!retryLocked || !LOCK_ERRORS.includes(error?.errno))
-              throw error;
-            lockError = error;
-          }
-        }
-      };
-      run().catch(fail);
-    });
-  }
-
-  /**
-   * Log a failed setup, but not the same cause again and again.
-   * @param {any} error
-   */
-  #logFailure(error) {
-    const cause = [error.code, error.message, error.cause?.code].join();
-    if (this.#closed || cause === this.#loggedCause) return;
-    this.#loggedCause = cause;
-    console.error("Failed to set up the idempotency table:", error);
+      return { connect: () => db.reserve(), close, closeLate: close };
+    }, work);
   }
 
   /**
@@ -372,7 +307,7 @@ export class BunSqlIdempotencyStore {
     );
     // CREATE INDEX can block the table for all instances, so an administrator
     // must choose the time.
-    if (missing.length > 0 && !this.#closed) {
+    if (missing.length > 0 && !this.#setup.closed) {
       console.error(
         `The idempotency store is slower, because the table idempotency_records has no index on: ${missing.join(", ")}`
       );
@@ -422,14 +357,14 @@ export class BunSqlIdempotencyStore {
           this.#postgresIndexes(connection)
         )
       );
-      if (missing.length > 0 && !this.#closed) {
+      if (missing.length > 0 && !this.#setup.closed) {
         console.error(
           `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
           failure
         );
       }
     } catch (error) {
-      if (this.#closed) return;
+      if (this.#setup.closed) return;
       console.error(
         "Failed to look for the indexes of the idempotency table:",
         error
@@ -490,8 +425,7 @@ export class BunSqlIdempotencyStore {
     if (this.isSqlite) {
       this.db.close();
     } else {
-      this.#closed = true;
-      this.#endSetup?.(new Error("The idempotency store is closed"));
+      this.#setup.close();
       return this.db.close();
     }
   }
