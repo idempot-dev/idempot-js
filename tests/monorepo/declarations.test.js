@@ -1,6 +1,6 @@
 import { test } from "tap";
-import { fileURLToPath } from "url";
-import { dirname, join } from "path";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import ts from "typescript";
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");

@@ -1,6 +1,6 @@
-import { execSync } from "child_process";
-import { createRequire } from "module";
-import net from "net";
+import { execSync } from "node:child_process";
+import { createRequire } from "node:module";
+import net from "node:net";
 
 const require = createRequire(import.meta.url);
 const { Pool } = require("pg");

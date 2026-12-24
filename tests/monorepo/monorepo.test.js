@@ -1,8 +1,8 @@
 import { test } from "tap";
-import { execFileSync } from "child_process";
-import { readFileSync, existsSync, readdirSync } from "fs";
-import { fileURLToPath } from "url";
-import { dirname, join, posix } from "path";
+import { execFileSync } from "node:child_process";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join, posix } from "node:path";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

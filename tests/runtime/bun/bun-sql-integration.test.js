@@ -10,7 +10,7 @@ import { createLostRaceStore } from "../../../tests/integration/shared/lost-race
 import { generateFingerprint } from "../../../packages/core/src/fingerprint.js";
 import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
 import mysql from "mysql2/promise";
-import { createRequire } from "module";
+import { createRequire } from "node:module";
 import { ulid } from "ulid";
 
 const require = createRequire(import.meta.url);

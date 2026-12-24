@@ -5,9 +5,9 @@
 import { test } from "tap";
 import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
-import fs from "fs";
-import os from "os";
-import path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 runStoreTests({
   name: "sqlite",
