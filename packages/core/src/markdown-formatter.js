@@ -17,8 +17,15 @@
  * @returns {string} Markdown document with YAML frontmatter
  */
 export function formatAsMarkdown(problem) {
-  const { type, title, detail, status, instance, retryable, idempotency_key } =
-    problem;
+  const {
+    type,
+    title,
+    detail,
+    status,
+    instance,
+    retryable,
+    idempotency_key: idempotencyKey
+  } = problem;
 
   // Build YAML frontmatter with known fields only
   const frontmatter = {
@@ -28,8 +35,8 @@ export function formatAsMarkdown(problem) {
     retryable
   };
 
-  if (idempotency_key !== undefined) {
-    frontmatter.idempotency_key = idempotency_key;
+  if (idempotencyKey !== undefined) {
+    frontmatter.idempotency_key = idempotencyKey;
   }
 
   const yamlLines = Object.entries(frontmatter).map(([key, value]) => {
