@@ -15,6 +15,43 @@ import { IdempotencyKeyExistsError } from "./errors.js";
  * @property {number} [volumeThreshold=10]
  */
 
+/**
+ * Counts and latencies in the current statistical window
+ * @typedef {Object} CircuitStats
+ * @property {number} fires
+ * @property {number} successes
+ * @property {number} failures
+ * @property {number} timeouts
+ * @property {number} rejects - Calls that the open circuit rejected
+ * @property {number} fallbacks
+ * @property {number} cacheHits
+ * @property {number} cacheMisses
+ * @property {number} coalesceCacheHits
+ * @property {number} coalesceCacheMisses
+ * @property {number} semaphoreRejections
+ * @property {number} latencyMean - Milliseconds
+ * @property {number[]} latencyTimes - Milliseconds
+ * @property {Record<string, number>} percentiles - Latency in milliseconds, by percentile from "0" to "1"
+ */
+
+/**
+ * @typedef {(event: "open" | "close" | "halfOpen", listener: () => void) => IdempotencyCircuit} CircuitListenerMethod
+ */
+
+/**
+ * The members of the opossum circuit breaker that are public API. opossum
+ * ships no type declarations.
+ * @typedef {Object} IdempotencyCircuit
+ * @property {boolean} opened - The circuit rejects all store operations
+ * @property {boolean} closed - The circuit permits all store operations
+ * @property {boolean} halfOpen - The circuit permits one store operation, to test for recovery
+ * @property {{ stats: CircuitStats }} status - The statistical window. This is not the state of the circuit
+ * @property {CircuitStats} stats - The same data as `status.stats`
+ * @property {CircuitListenerMethod} on - Adds a listener for a change of state
+ * @property {CircuitListenerMethod} once - Adds a listener that runs one time
+ * @property {CircuitListenerMethod} off - Removes a listener
+ */
+
 const DEFAULT_RESILIENCE_OPTIONS = {
   timeoutMs: 500,
   maxRetries: 3,
@@ -28,7 +65,7 @@ const DEFAULT_RESILIENCE_OPTIONS = {
  * Wrap store operations with resilience
  * @param {IdempotencyStore} store
  * @param {ResilienceOptions} [options]
- * @returns {{store: IdempotencyStore, circuit: any}}
+ * @returns {{store: IdempotencyStore, circuit: IdempotencyCircuit}}
  */
 export function withResilience(store, options = {}) {
   const opts = { ...DEFAULT_RESILIENCE_OPTIONS, ...options };

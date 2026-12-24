@@ -45,7 +45,6 @@
   },
   "devDependencies": {
     "@idempot/sqlite-store": "workspace:*",
-    "fastify": "^5.12.10",
-    "opossum": "^9.0.0"
+    "fastify": "^5.12.10"
   }
 }

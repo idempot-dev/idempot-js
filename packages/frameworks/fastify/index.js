@@ -2,6 +2,7 @@
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
+ * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
@@ -71,7 +72,7 @@ function generateInstanceId() {
 /**
  * Fastify middleware for idempotency
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
- * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: import("opossum").CircuitBreaker }}
+ * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
   const opts = { ...defaultOptions, ...options };

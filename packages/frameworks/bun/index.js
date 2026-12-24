@@ -1,6 +1,7 @@
 /**
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
+ * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
@@ -83,7 +84,7 @@ const generateInstanceId = () => {
  * });
  *
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Idempotency options
- * @returns {((handler: (req: Request) => Response | Promise<Response>) => (req: Request) => Response | Promise<Response>) & { circuit: import("opossum").CircuitBreaker | null }}
+ * @returns {((handler: (req: Request) => Response | Promise<Response>) => (req: Request) => Response | Promise<Response>) & { circuit: IdempotencyCircuit }}
  */
 export const idempotency = (options) => {
   const opts = { ...defaultOptions, ...options };

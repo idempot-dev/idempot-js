@@ -1,6 +1,7 @@
 /**
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
+ * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
@@ -74,7 +75,7 @@ function generateInstanceId() {
 /**
  * Hono middleware for idempotency
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
- * @returns {((c: import("hono").Context, next: () => Promise<void>) => Promise<void>) & { circuit: import("opossum").CircuitBreaker }}
+ * @returns {((c: import("hono").Context, next: () => Promise<void>) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
   const opts = { ...defaultOptions, ...options };
