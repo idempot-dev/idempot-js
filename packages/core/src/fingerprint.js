@@ -1,6 +1,6 @@
 import xxhash from "xxhash-wasm";
 import { JSONPath } from "jsonpath-plus";
-import { validateExcludeFields } from "./validation.js";
+import { isJsonPath, validateExcludeFields } from "./validation.js";
 
 /** @typedef {import("xxhash-wasm").XXHashAPI} XXHashAPI */
 
@@ -37,18 +37,14 @@ export async function generateFingerprint(body, excludeFields = []) {
   let parsedObj;
   if (typeof parsed === "object" && parsed !== null) {
     parsedObj = parsed;
-    const rootExclusions = excludeFields.filter(
-      (f) => f && !f.startsWith("$.")
-    );
+    const rootExclusions = excludeFields.filter((f) => f && !isJsonPath(f));
     for (const field of rootExclusions) {
       delete parsedObj[field];
     }
   }
 
   // Exclude nested fields via JSONPath
-  const jsonPathExclusions = excludeFields.filter(
-    (f) => f && f.startsWith("$.")
-  );
+  const jsonPathExclusions = excludeFields.filter((f) => f && isJsonPath(f));
   for (const path of jsonPathExclusions) {
     JSONPath({
       path,
