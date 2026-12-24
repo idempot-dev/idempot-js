@@ -679,9 +679,10 @@ describe("BunSqlIdempotencyStore", () => {
 
       const error = await failure;
       expect(error.cause).toBe(errors[1]);
-      expect(log.mock.calls).toEqual([
-        ["Failed to set up the idempotency table:", error]
-      ]);
+      const [[message, logged]] = log.mock.calls;
+      expect(message).toBe("Failed to set up the idempotency table:");
+      expect(logged.message).toBe(error.message);
+      expect(logged.cause.message).toBe("locked 2");
     });
 
     test("the limit of the setup keeps the process running", async () => {

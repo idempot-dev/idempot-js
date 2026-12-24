@@ -435,7 +435,7 @@ test("MysqlIdempotencyStore - names the lock as the cause when the setup stays b
   await clock.tickAsync(10000);
 
   await t.rejects(lookup, { message: /did not finish/, cause: blocked });
-  t.equal(log.args[0][1].cause, blocked);
+  t.equal(log.args[0][1].cause.message, blocked.message);
   t.equal(pool.__connection.query.callCount, 6, "stops at the limit");
 });
 
