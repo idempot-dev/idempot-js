@@ -3,9 +3,20 @@ import globals from "globals";
 import prettier from "eslint-config-prettier";
 import jsdoc from "eslint-plugin-jsdoc";
 
+/** The published code of all packages, without tests and type checks. */
+const packageSource = {
+  files: ["packages/**/*.js"],
+  ignores: ["**/tests/**", "**/*.test.js", "**/type-check.js"]
+};
+
 export default [
+  {
+    // ".*/" matches only in the root, so docs/.vitepress is not ignored.
+    ignores: [".*/", "docs/.vitepress/dist/", "docs/.vitepress/cache/"]
+  },
   js.configs.recommended,
   {
+    linterOptions: { reportUnusedDisableDirectives: "error" },
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -46,6 +57,12 @@ export default [
     }
   },
   prettier,
+  {
+    ...packageSource,
+    rules: {
+      "no-console": ["error", { allow: ["warn", "error"] }]
+    }
+  },
   {
     files: ["packages/*/src/**/*.js"],
     plugins: { jsdoc },
