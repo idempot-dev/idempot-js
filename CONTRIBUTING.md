@@ -9,7 +9,7 @@ This project maintains high code quality through automated checks that run on ev
 **Pre-commit hook** — runs automatically on every `git commit`:
 
 - `lint-staged` formats and lints staged files (ESLint + Prettier)
-- Coverage verification if source/test/config files changed
+- Unit tests of core and the framework adapters, without coverage, if source/test/config files changed
 - Commit message validation via commitlint
 
 ### Local Quality Commands
