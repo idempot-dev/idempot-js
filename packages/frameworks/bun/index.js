@@ -133,14 +133,11 @@ export const idempotency = (options) => {
         maxKeyLength
       });
       if (!keyValidation.valid) {
-        const problem = keyValidationErrorResponse(
-          /** @type {string} */ (keyValidation.error),
-          {
-            status: 400,
-            instance: instanceId,
-            idempotencyKey: key
-          }
-        );
+        const problem = keyValidationErrorResponse(keyValidation.error, {
+          status: 400,
+          instance: instanceId,
+          idempotencyKey: key
+        });
         return buildErrorResponse(acceptHeader, 400, problem);
       }
 
@@ -166,19 +163,11 @@ export const idempotency = (options) => {
 
       const conflict = checkLookupConflicts(lookup, key, fingerprint);
       if (conflict.conflict) {
-        const problem = conflictErrorResponse(
-          /** @type {number} */ (conflict.status),
-          /** @type {string} */ (conflict.error),
-          {
-            instance: instanceId,
-            idempotencyKey: key
-          }
-        );
-        return buildErrorResponse(
-          acceptHeader,
-          /** @type {number} */ (conflict.status),
-          problem
-        );
+        const problem = conflictErrorResponse(conflict.status, conflict.error, {
+          instance: instanceId,
+          idempotencyKey: key
+        });
+        return buildErrorResponse(acceptHeader, conflict.status, problem);
       }
 
       const cached = getCachedResponse(lookup);
@@ -215,8 +204,8 @@ export const idempotency = (options) => {
           );
           if (recheckConflict.conflict) {
             const problem = conflictErrorResponse(
-              /** @type {number} */ (recheckConflict.status),
-              /** @type {string} */ (recheckConflict.error),
+              recheckConflict.status,
+              recheckConflict.error,
               {
                 instance: instanceId,
                 idempotencyKey: key
@@ -224,7 +213,7 @@ export const idempotency = (options) => {
             );
             return buildErrorResponse(
               acceptHeader,
-              /** @type {number} */ (recheckConflict.status),
+              recheckConflict.status,
               problem
             );
           }

@@ -126,14 +126,11 @@ export function idempotency(options) {
       maxKeyLength
     });
     if (!keyValidation.valid) {
-      const problem = keyValidationErrorResponse(
-        /** @type {string} */ (keyValidation.error),
-        {
-          status: 400,
-          instance: instanceId,
-          idempotencyKey: key
-        }
-      );
+      const problem = keyValidationErrorResponse(keyValidation.error, {
+        status: 400,
+        instance: instanceId,
+        idempotencyKey: key
+      });
       return sendErrorResponse(c, 400, problem);
     }
 
@@ -156,19 +153,11 @@ export function idempotency(options) {
 
     const conflict = checkLookupConflicts(lookup, key, fingerprint);
     if (conflict.conflict) {
-      const problem = conflictErrorResponse(
-        /** @type {number} */ (conflict.status),
-        /** @type {string} */ (conflict.error),
-        {
-          instance: instanceId,
-          idempotencyKey: key
-        }
-      );
-      return sendErrorResponse(
-        c,
-        /** @type {number} */ (conflict.status),
-        problem
-      );
+      const problem = conflictErrorResponse(conflict.status, conflict.error, {
+        instance: instanceId,
+        idempotencyKey: key
+      });
+      return sendErrorResponse(c, conflict.status, problem);
     }
 
     const cached = getCachedResponse(lookup);
@@ -198,18 +187,14 @@ export function idempotency(options) {
         const recheckConflict = checkLookupConflicts(recheck, key, fingerprint);
         if (recheckConflict.conflict) {
           const problem = conflictErrorResponse(
-            /** @type {number} */ (recheckConflict.status),
-            /** @type {string} */ (recheckConflict.error),
+            recheckConflict.status,
+            recheckConflict.error,
             {
               instance: instanceId,
               idempotencyKey: key
             }
           );
-          return sendErrorResponse(
-            c,
-            /** @type {number} */ (recheckConflict.status),
-            problem
-          );
+          return sendErrorResponse(c, recheckConflict.status, problem);
         }
 
         const cached = getCachedResponse(recheck);
