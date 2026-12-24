@@ -208,7 +208,7 @@ Idempotency store lookup failed: Error: connect ECONNREFUSED 127.0.0.1:5432
 - If the operation timed out, the log contains the timeout error. If an attempt failed before the timeout, its error is the `cause` of the timeout error. The middleware does not log an error that arrives after the timeout.
 - For each operation (`lookup` and `startProcessing`), the middleware logs the same cause again only after a successful call or a different cause.
 - The middleware does not log a request that the open circuit rejects.
-- If the MySQL or Bun SQL store cannot set up its table, the store logs the cause: `Failed to set up the idempotency table:`. The middleware does not log the same error again.
+- If the PostgreSQL, MySQL or Bun SQL store cannot set up its table, the store logs the cause. The entry starts with `Failed to set up the idempotency`. The middleware does not log the same error again.
 - The log contains only the message, the stack, the `code` and the `cause` of an error. Database clients can add other fields that contain secrets. For example, `ioredis` adds the arguments of the failed command, which can include the password.
 
 ## Complete Examples
