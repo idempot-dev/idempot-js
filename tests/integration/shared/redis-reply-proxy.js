@@ -18,7 +18,7 @@ export async function createRedisReplyProxy(t, { host, port }) {
     track(downstream);
     const gate = first ? Promise.resolve() : reconnect.promise;
     first = false;
-    gate.then(() => {
+    void gate.then(() => {
       if (downstream.destroyed) {
         return;
       }

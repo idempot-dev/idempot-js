@@ -437,7 +437,7 @@ export class BunSqlIdempotencyStore {
    */
   async close() {
     if (this.isSqlite) {
-      this.db.close();
+      void this.db.close();
     } else {
       this.#setup.close();
       return this.db.close();

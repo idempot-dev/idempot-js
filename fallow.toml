@@ -22,6 +22,7 @@ entry = [
   "tests/integration/shared/setup.js",
   # Type checks of the published declarations (read only by tsc)
   "packages/frameworks/*/type-check.js",
+  "packages/stores/bun-sql/type-check.js",
   # Benchmark modules (loaded dynamically by bench/lib/runner.js via
   # MODULE_FILES, which fallow cannot trace)
   "bench/**/*.js",
