@@ -6,7 +6,9 @@ This project uses shared test suites to avoid duplication across similar impleme
 
 ### Store Tests
 
-All store implementations (SQLite, PostgreSQL, MySQL, Redis) run the shared test suite defined in `packages/core/tests/store-adapter-suite.js` via the `runStoreTests()` function.
+All store implementations (SQLite, PostgreSQL, MySQL, Redis, Bun SQL) run the shared test suite defined in `packages/core/tests/store-adapter-suite.js` via the `runStoreTests()` function. The suite works with tap and `bun:test`, so the caller passes the `test` function of its runner.
+
+The unit tests of PostgreSQL, MySQL and Redis run the suite against fake clients. `tests/integration/store-suite.test.js` runs it against the real databases.
 
 Individual store test files should:
 
@@ -19,6 +21,7 @@ Example pattern:
 // Run shared tests
 runStoreTests({
   name: "postgres",
+  test,
   createStore: () => {
     const pool = createFakePgPool();
     return new PostgresIdempotencyStore({ pool });
