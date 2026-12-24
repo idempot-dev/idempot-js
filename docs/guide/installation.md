@@ -7,7 +7,7 @@ description: Install idempotency middleware for Express, Fastify, or Hono. Choos
 
 ## Requirements
 
-- Node.js 18+ or Bun
+- Node.js 22+ or Bun
 - Any package manager (npm, yarn, pnpm)
 
 ## Combinations
