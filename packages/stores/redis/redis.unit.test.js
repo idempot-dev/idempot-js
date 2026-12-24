@@ -155,7 +155,11 @@ test("RedisIdempotencyStore - claim script receives two keys, a raw pointer, and
   await store.startProcessing("test-key", "test-fp", 1501);
 
   const args = client.eval.firstCall?.args;
-  t.same(args?.slice(1, 4), [2, "custom:test-key", "fingerprint:test-fp"]);
+  t.same(args?.slice(1, 4), [
+    2,
+    "custom:test-key",
+    "fingerprint:custom:test-fp"
+  ]);
   t.same(args?.slice(5), ["test-key", 2]);
 });
 

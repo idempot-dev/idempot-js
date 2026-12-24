@@ -7,6 +7,8 @@
 
 import { IdempotencyKeyExistsError } from "@idempot/core";
 
+const DEFAULT_PREFIX = "idempotency:";
+
 const CLAIM_AND_INDEX = `
   if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
     return 'exists'
@@ -52,7 +54,17 @@ export class RedisIdempotencyStore {
       );
     }
     this.client = options.client;
-    this.prefix = options.prefix ?? "idempotency:";
+    this.prefix = options.prefix ?? DEFAULT_PREFIX;
+  }
+
+  /**
+   * @param {string} fingerprint
+   * @returns {string}
+   */
+  #indexKey(fingerprint) {
+    // The default prefix is not in the name, so that existing entries stay valid.
+    const prefix = this.prefix === DEFAULT_PREFIX ? "" : this.prefix;
+    return `fingerprint:${prefix}${fingerprint}`;
   }
 
   /**
@@ -65,7 +77,7 @@ export class RedisIdempotencyStore {
     // Pipeline for parallel execution
     const pipeline = this.client.pipeline();
     pipeline.get(`${this.prefix}${key}`);
-    pipeline.get(`fingerprint:${fingerprint}`);
+    pipeline.get(this.#indexKey(fingerprint));
     const results = await pipeline.exec();
 
     if (!results) {
@@ -118,7 +130,7 @@ export class RedisIdempotencyStore {
       CLAIM_AND_INDEX,
       2,
       `${this.prefix}${key}`,
-      `fingerprint:${fingerprint}`,
+      this.#indexKey(fingerprint),
       JSON.stringify(record),
       key,
       ttlSeconds
