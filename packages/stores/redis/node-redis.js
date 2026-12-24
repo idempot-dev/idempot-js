@@ -69,13 +69,17 @@ export class RedisIdempotencyStore {
     const results = await pipeline.exec();
 
     if (!results) {
-      return { byKey: null, byFingerprint: null };
+      throw new Error("Redis returned no lookup results");
     }
 
-    const [[, byKeyJson], [, fpKeyJson]] =
+    const [[keyError, byKeyJson], [fingerprintError, fpKeyJson]] =
       /** @type {[[Error | null, string | null], [Error | null, string | null]]} */ (
         results
       );
+
+    // exec() does not reject when a command fails.
+    const error = keyError ?? fingerprintError;
+    if (error) throw error;
 
     // Parse record by key
     const byKey = byKeyJson ? JSON.parse(byKeyJson) : null;
