@@ -167,8 +167,10 @@ Monitor circuit breaker state:
 
 ```javascript
 const middleware = idempotency({ store });
-console.log(middleware.circuit.status); // 'closed', 'open', or 'half-open'
+console.log(middleware.circuit.opened); // true while the circuit rejects store operations
 ```
+
+The `opened`, `closed` and `halfOpen` properties give the state. The `stats` property gives the counts and latencies.
 
 See the [full configuration guide](https://js.idempot.dev/guide/configuration) for detailed documentation.
 

@@ -151,7 +151,7 @@ app.post("/payments", sharedMiddleware, processPayment);
 app.post("/transfers", sharedMiddleware, createTransfer);
 
 // Circuit breaker state is shared
-console.log(sharedMiddleware.circuit.status); // 'closed', 'open', or 'half-open'
+console.log(sharedMiddleware.circuit.opened); // true while the circuit rejects store operations
 ```
 
 See [`express-postgres-multi-endpoint.js`](./express-postgres-multi-endpoint.js) for a complete example.
