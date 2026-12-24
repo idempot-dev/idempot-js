@@ -57,9 +57,10 @@ app.post("/transfers", idempotencyMiddleware, createTransferHandler);
 
 // Monitor circuit breaker from the shared instance
 app.get("/health", (req, res) => {
+  const { opened, halfOpen } = idempotencyMiddleware.circuit;
   res.json({
     status: "healthy",
-    circuit: idempotencyMiddleware.circuit.status
+    circuit: opened ? "open" : halfOpen ? "half-open" : "closed"
   });
 });
 ```
@@ -76,7 +77,7 @@ app.post("/orders", middleware, handler);
 app.post("/payments", middleware, handler);
 
 // Check if storage is healthy
-console.log(middleware.circuit.status); // 'closed', 'open', or 'half-open'
+console.log(middleware.circuit.opened); // true while the circuit rejects store operations
 ```
 
 This is usually what you want—if PostgreSQL goes down, you want all endpoints to know about it and respond with 503 Service Unavailable.

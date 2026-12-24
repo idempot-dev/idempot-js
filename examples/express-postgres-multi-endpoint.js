@@ -80,9 +80,10 @@ app.post("/transfers", sharedIdempotency, async (req, res) => {
 
 // Health check (no idempotency required)
 app.get("/health", (req, res) => {
+  const { opened, halfOpen } = sharedIdempotency.circuit;
   res.json({
     status: "healthy",
-    circuit: sharedIdempotency.circuit.status
+    circuit: opened ? "open" : halfOpen ? "half-open" : "closed"
   });
 });
 

@@ -141,13 +141,31 @@ Access the circuit breaker state to monitor health:
 ```javascript
 const middleware = idempotency({ store });
 
-// Check circuit state
-console.log(middleware.circuit.status); // 'closed', 'open', or 'half-open'
-
 // Check if currently open
 if (middleware.circuit.opened) {
   console.warn("Circuit breaker is open - store may be down");
 }
+
+// Read the counts and latencies
+console.log(middleware.circuit.stats.failures);
+```
+
+The `circuit` property has these members:
+
+| Member     | Type      | Description                                                    |
+| ---------- | --------- | -------------------------------------------------------------- |
+| `closed`   | `boolean` | The circuit permits all store operations                       |
+| `opened`   | `boolean` | The circuit rejects all store operations                       |
+| `halfOpen` | `boolean` | The circuit permits one store operation, to test for recovery  |
+| `stats`    | `object`  | Counts and latencies in the current statistical window         |
+| `status`   | `object`  | The statistical window. This object does not contain the state |
+
+To get a notification when the state changes, use `on`, `once` and `off` with the `open`, `close` and `halfOpen` events:
+
+```javascript
+middleware.circuit.on("open", () => {
+  console.warn("Circuit breaker opened - store may be down");
+});
 ```
 
 ### Failure Behavior
