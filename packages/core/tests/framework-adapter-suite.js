@@ -740,7 +740,7 @@ export function runAdapterTests(adapter) {
     "complete status and no response": { status: "complete" }
   };
   for (const [description, fields] of Object.entries(unusableRecords)) {
-    test(`${adapter.name} - record with ${description} passes through`, async (t) => {
+    test(`${adapter.name} - record with ${description} returns 409`, async (t) => {
       const store = {
         lookup: async (key, fingerprint) => ({
           byKey: { key, fingerprint, ...fields },
@@ -770,12 +770,58 @@ export function runAdapterTests(adapter) {
         })
       );
 
-      t.equal(response.status, 200, "should pass through to handler");
-      t.equal(callCount, 1, "handler should be called");
+      t.equal(response.status, 409, "should return a conflict");
+      t.equal(callCount, 0, "handler should not be called");
 
       await teardown();
     });
   }
+
+  // Test: An unusable record that expires between the lookup and the claim
+  test(`${adapter.name} - unusable record with a successful claim runs the handler`, async (t) => {
+    const calls = [];
+    let onComplete;
+    const completed = new Promise((resolve) => {
+      onComplete = resolve;
+    });
+    const store = {
+      lookup: async (key, fingerprint) => ({
+        byKey: { key, fingerprint, status: "unknown" },
+        byFingerprint: null
+      }),
+      startProcessing: async () => {
+        calls.push("startProcessing");
+      },
+      complete: async () => {
+        calls.push("complete");
+        onComplete();
+      }
+    };
+
+    const { mount, request, teardown } = await adapter.setup();
+    const middleware = adapter.createMiddleware({ store });
+
+    mount("POST", "/test", middleware, async (req, res) => {
+      calls.push("handler");
+      return res.send({ message: "created" });
+    });
+
+    const response = normalizeResponse(
+      await request({
+        method: "POST",
+        path: "/test",
+        headers: { "idempotency-key": "test-key-123456789012" },
+        body: { data: "test" }
+      })
+    );
+
+    t.equal(response.status, 200, "should return the handler response");
+    // Express and Fastify save the response after they send it.
+    await completed;
+    t.same(calls, ["startProcessing", "handler", "complete"]);
+
+    await teardown();
+  });
 
   // Test: Lookup failure
   test(`${adapter.name} - returns 503 when lookup fails`, async (t) => {
