@@ -27,6 +27,41 @@ function headersOfWriteHead(args) {
 }
 
 /**
+ * @typedef {{status: number, headers: Record<string, any>, body: Uint8Array}} CapturedResponse
+ */
+
+/**
+ * After a disconnect, a write or a stream can fail, although the operation was
+ * successful. The framework or the handler then ends the response with an
+ * error, or without the rest of the body. If the request did not arrive in
+ * full, the response can be the error of the body parser. Node always sets
+ * `complete` for an aborted HTTP/2 request, so that case is not found.
+ * @param {any} res - A response that ended after a disconnect
+ * @param {CapturedResponse} response - The record of `res`
+ * @returns {boolean}
+ */
+function isPossiblyBroken(res, { status, headers, body }) {
+  return (
+    status >= 500 ||
+    body.length < Number(headers["content-length"]) ||
+    res.req.complete === false
+  );
+}
+
+/**
+ * The socket closes first. Node sets `destroyed` of an HTTP/1 response later,
+ * after a body parser or a failed write can already end the response. The
+ * request always has the socket, but a pipelined response gets it only when it
+ * is the next to send. An HTTP/2 response does not have `destroyed`, so only
+ * the socket shows its state.
+ * @param {any} res - An HTTP/1 or HTTP/2 response
+ * @returns {boolean}
+ */
+function isClosed(res) {
+  return res.destroyed || res.req.socket?.destroyed;
+}
+
+/**
  * Record the response that a handler writes to a Node `ServerResponse`.
  *
  * Middleware that wrapped the response earlier, such as `compression`, can
@@ -37,10 +72,21 @@ function headersOfWriteHead(args) {
  * @param {import("node:http").ServerResponse} res
  * @param {() => Record<string, any>} [getHeaders] - Reads the headers that are
  *   set before `writeHead`
- * @returns {() => {status: number, headers: Record<string, any>, body: Uint8Array}}
- *   Reads the record. Call it after the response finished.
+ * @param {(response: CapturedResponse) => void | Promise<void>} [onEnd] - Gets the record one
+ *   time, when the handler ended the response. This does not depend on the
+ *   client: if it disconnected, `finish` does not occur. If the disconnect
+ *   possibly changed the response, `onEnd` is not called. That is a response
+ *   with a 5xx status, with a body shorter than its `Content-Length`, or to a
+ *   request that did not arrive in full. The function must not throw or
+ *   reject.
+ * @returns {() => CapturedResponse} Reads the record. Call it after the
+ *   response ended.
  */
-export function captureNodeResponse(res, getHeaders = () => res.getHeaders()) {
+export function captureNodeResponse(
+  res,
+  getHeaders = () => res.getHeaders(),
+  onEnd = () => {}
+) {
   const { writeHead, write, end } = res;
   /** @type {any} */
   let head;
@@ -49,7 +95,13 @@ export function captureNodeResponse(res, getHeaders = () => res.getHeaders()) {
   let isNested = false;
   let isEnded = false;
 
-  // Node calls `writeHead` itself if the handler does not.
+  // Node calls `writeHead` itself if the handler does not, but it can skip the
+  // call after the client disconnected.
+  const readResponse = () => ({
+    ...(head ?? { status: res.statusCode, headers: { ...getHeaders() } }),
+    body: Buffer.concat(chunks)
+  });
+
   res.writeHead = (/** @type {any[]} */ ...args) => {
     const [status, ...rest] = args;
     const headers = { ...getHeaders(), ...headersOfWriteHead(rest) };
@@ -99,10 +151,17 @@ export function captureNodeResponse(res, getHeaders = () => res.getHeaders()) {
 
   res.write = (/** @type {any[]} */ ...args) => callAndRecord(write, args);
   res.end = (/** @type {any[]} */ ...args) => {
+    const isDisconnected = isClosed(res);
     const result = callAndRecord(end, args);
-    isEnded = true;
+    if (!isEnded) {
+      isEnded = true;
+      const response = readResponse();
+      if (!isDisconnected || !isPossiblyBroken(res, response)) {
+        void onEnd(response);
+      }
+    }
     return result;
   };
 
-  return () => ({ ...head, body: Buffer.concat(chunks) });
+  return readResponse;
 }
