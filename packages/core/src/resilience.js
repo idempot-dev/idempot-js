@@ -101,6 +101,11 @@ export function withResilience(store, options = {}) {
   };
 
   const breaker = new CircuitBreaker(
+    /**
+     * @param {() => Promise<any>} operation
+     * @param {boolean} shouldRetry
+     * @returns {Promise<any>}
+     */
     async (operation, shouldRetry) =>
       shouldRetry ? withRetry(operation) : operation(),
     breakerOptions
@@ -169,5 +174,10 @@ export function withResilience(store, options = {}) {
     }
   };
 
-  return { store: wrappedStore, circuit: breaker };
+  // The types of opossum 8 do not contain the coalesceCache counters.
+  const circuit = /** @type {IdempotencyCircuit} */ (
+    /** @type {unknown} */ (breaker)
+  );
+
+  return { store: wrappedStore, circuit };
 }
