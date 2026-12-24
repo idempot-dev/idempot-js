@@ -24,9 +24,9 @@ export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =
  * Validates that a value is a safe integer (not null, within safe range)
  * @param {*} value
  * @param {string} name
- * @returns {boolean}
+ * @throws {Error} if the value is not a safe integer
  */
-function isValidInteger(value, name) {
+function validateInteger(value, name) {
   if (value === null) {
     throw new Error(`${name} cannot be null`);
   }
@@ -39,7 +39,6 @@ function isValidInteger(value, name) {
   if (!Number.isSafeInteger(value)) {
     throw new Error(`${name} must be a safe integer`);
   }
-  return true;
 }
 
 /**
@@ -50,7 +49,7 @@ function isValidInteger(value, name) {
  * @param {string} minError
  */
 function validatePositiveInteger(value, name, min, minError) {
-  isValidInteger(value, name);
+  validateInteger(value, name);
   if (value < min) {
     throw new Error(minError);
   }
@@ -64,7 +63,7 @@ function validatePositiveInteger(value, name, min, minError) {
  * @param {number} max
  */
 function validateIntegerInRange(value, name, min, max) {
-  isValidInteger(value, name);
+  validateInteger(value, name);
   if (value < min || value > max) {
     throw new Error(`${name} must be between ${min} and ${max}`);
   }
@@ -225,7 +224,7 @@ export function validateIdempotencyOptions(options = {}) {
   // Validate ttlMs: positive integer, max 1 year
   const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
   validateOptional(options, "ttlMs", (v, name) => {
-    isValidInteger(v, name);
+    validateInteger(v, name);
     if (v <= 0) {
       throw new Error(`${name} must be greater than 0`);
     }
@@ -254,7 +253,7 @@ export function validateIdempotencyOptions(options = {}) {
 
   // Validate minKeyLength: integer within the bounds
   validateOptional(options, "minKeyLength", (v, name) => {
-    isValidInteger(v, name);
+    validateInteger(v, name);
     if (v < LOWEST_MIN_KEY_LENGTH) {
       throw new Error(
         `${name} must be at least ${LOWEST_MIN_KEY_LENGTH} (nanoid default)`
@@ -267,7 +266,7 @@ export function validateIdempotencyOptions(options = {}) {
 
   // Validate maxKeyLength: integer up to the bound
   validateOptional(options, "maxKeyLength", (v, name) => {
-    isValidInteger(v, name);
+    validateInteger(v, name);
     if (v > HIGHEST_KEY_LENGTH) {
       throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
     }
