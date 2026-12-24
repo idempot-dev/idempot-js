@@ -10,7 +10,7 @@
 - 100% of lines covered
 - 100% of branches covered
 
-Run `pnpm run test:verify-coverage` before committing. When trying to learn which lines are uncovered, use `pnpm run test:coverage`, which will report full coverage details for all files.
+Run `pnpm test:container:exec pnpm test:verify-coverage` before committing. When trying to learn which lines are uncovered, use `pnpm test:container:exec pnpm test:coverage`, which will report full coverage details for all files.
 
 **Dev tooling is exempt from the coverage gate.** Directories such as `bench/` and `scripts/` are development tooling, not shipped library code: they stay outside the tap coverage gate (kept out of the `.taprc` `include:` allowlist), and they must not be given unit tests or pulled into the gate to satisfy the 100% rule. Dev tooling is verified by its own checks instead — for example `pnpm bench:smoke` verifies the benchmark harness. If you add a new dev-tool directory, keep it out of the `.taprc` `include:` globs and give it a smoke check or equivalent; do not restructure the coverage gate to accommodate it.
 
@@ -37,10 +37,11 @@ Run `pnpm run test:verify-coverage` before committing. When trying to learn whic
 
 ## Containerization
 
-This project uses **apple/container** (not Docker) for containerized tests.
+The tests use Redis, Postgres and MySQL containers. `scripts/container.sh` runs them with **apple/container**, or with Docker if apple/container is not installed.
 
-- Start: `container system start`
-- Convenience scripts available in `package.json` and `scripts/`
+- With apple/container, run `container system start` first
+- Run tests that need the servers with `pnpm test:container:exec <command>`, for example `pnpm test:container:exec pnpm verify`. The command gets the ports of the servers. With Docker, the default ports can belong to other projects
+- With Docker, each worktree has its own containers. Run `pnpm test:container:stop` before you remove a worktree
 
 ## Package Manager
 

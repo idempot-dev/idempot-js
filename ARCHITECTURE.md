@@ -375,9 +375,9 @@ runAdapterTests({
 
 ### Local Development
 
-For local development, integration tests run against Redis, Postgres and MySQL containers managed by [apple/container](https://github.com/apple/container).
+For local development, integration tests run against Redis, Postgres and MySQL containers managed by [apple/container](https://github.com/apple/container), or by Docker if apple/container is not installed.
 
-**Container Configuration:**
+**Container Configuration with apple/container:**
 
 - Container name: `idempot-js-dev`
 - Redis: `arm64v8/redis:7-alpine` on port 6379
@@ -390,6 +390,10 @@ on the default ports 5432 and 3306. The integration suites read `POSTGRES_PORT`
 (default 5433) and `MYSQL_PORT` (default 3307); CI sets both to the default ports
 to match its service containers.
 
+With Docker, the containers use the `redis:7-alpine`, `postgres:16-alpine` and
+`mysql:8` images. Each worktree has its own containers, with free host ports and
+with the data in memory. `test:container:exec` gives the ports to a command.
+
 **npm Scripts:**
 
 | Script                   | Description                                 |
@@ -397,6 +401,7 @@ to match its service containers.
 | `test:container:start`   | Start Redis, Postgres and MySQL containers  |
 | `test:container:stop`    | Stop and remove containers                  |
 | `test:container:restart` | Restart containers                          |
+| `test:container:exec`    | Start containers if needed, run a command   |
 | `test:integration`       | Start containers if needed, run integration |
 
 **Usage:**
@@ -412,7 +417,7 @@ pnpm run test:container:start
 pnpm run test:container:stop
 ```
 
-The containers use arm64 architecture (native to Apple Silicon) to avoid Rosetta translation overhead.
+With apple/container, the containers use arm64 architecture (native to Apple Silicon) to avoid Rosetta translation overhead.
 
 ## Extensibility
 

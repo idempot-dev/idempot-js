@@ -79,6 +79,7 @@
     "test:bun": "bun test tests/runtime/bun/",
     "test:bun:coverage": "bun test tests/runtime/bun/ --coverage",
     "test:integration": "node tests/integration/shared/prereqs.js && tap --disable-coverage tests/integration/",
+    "test:container:exec": "./scripts/container.sh exec",
     "test:container:start": "./scripts/container.sh start",
     "test:container:stop": "./scripts/container.sh stop",
     "test:container:restart": "./scripts/container.sh restart",

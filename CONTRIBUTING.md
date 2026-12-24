@@ -34,10 +34,10 @@ Run these before committing:
 
 ```bash
 # Verify coverage before committing
-pnpm run test:verify-coverage
+pnpm run test:container:exec pnpm run test:verify-coverage
 
 # Debug uncovered lines
-pnpm run test:coverage
+pnpm run test:container:exec pnpm run test:coverage
 ```
 
 The coverage commands include the integration suites, because the Postgres
@@ -63,21 +63,30 @@ Every PR runs the same checks as local:
 
 ## Running Integration Tests Locally
 
-This section covers how to run integration tests on your Mac for local development.
+The integration tests need Redis, Postgres and MySQL. `scripts/container.sh` runs
+them with apple/container, or with Docker if apple/container is not installed.
 
 ### Requirements
 
-- macOS 26+ (required for apple/container)
-- Apple Silicon Mac
-- [apple/container](https://github.com/apple/container) installed
-- `nc` (netcat) installed: `brew install netcat`
+- One of these container runtimes:
+  - [apple/container](https://github.com/apple/container), on an Apple Silicon Mac with macOS 26+
+  - Docker
+- `nc` (netcat). On macOS, install it with `brew install netcat`
 
 ### Running the checks
 
 `pnpm verify` runs everything CI runs: lint, formatting, the spec classification
 and test split checks, the type check of the package source and of the published
 adapters, the tap suite at 100% coverage, the Cucumber suite and the Bun suite. It needs the development
-containers, so start them first with `pnpm run test:container:start`.
+containers:
+
+```bash
+pnpm run test:container:exec pnpm verify
+```
+
+`test:container:exec` starts the containers if necessary, and runs the command with
+their ports in `REDIS_PORT`, `POSTGRES_PORT` and `MYSQL_PORT`. To use a different
+server, set its variable. If you set all three, no container starts.
 
 `pnpm verify:fast` runs only the static checks and needs no services.
 
@@ -86,6 +95,8 @@ subset (`pnpm test:unit`, no services), and `pre-push` runs `pnpm verify:fast`.
 The complete gate is CI's job and yours before a pull request.
 
 ### Setup
+
+With Docker, go to step 3.
 
 1. Download and install the latest apple/container from [GitHub releases](https://github.com/apple/container/releases)
 
@@ -101,14 +112,19 @@ container system start
 pnpm run test:container:start
 ```
 
-This starts Redis (port 6379), Postgres (port 5433) and MySQL (port 3307) in a
-lightweight VM. Postgres and MySQL are published on uncommon host ports so that
+With apple/container, this starts Redis (port 6379), Postgres (port 5433) and MySQL
+(port 3307) in a lightweight VM. Postgres and MySQL are published on uncommon host ports so that
 they do not collide with services already installed on the default ports 5432
 and 3306.
 
 If you ran the containers before this port change, run
 `pnpm run test:container:restart` once: an existing container keeps its old port
-mapping, and the integration prereq check will not find it.
+mapping, and the script will not find it.
+
+With Docker, each worktree has its own containers on free ports of `127.0.0.1`.
+Thus tests in different worktrees cannot conflict. The data stays in memory. The
+default ports of the tests do not reach these containers, so run each command that
+needs a server with `pnpm run test:container:exec`.
 
 ### Cleanup
 
@@ -117,6 +133,9 @@ Stop and remove the containers:
 ```bash
 pnpm run test:container:stop
 ```
+
+With Docker, do this before you remove a worktree. If you did not, find the
+containers with `docker ps --all --filter name=idempot-js-dev`.
 
 ### Troubleshooting
 
