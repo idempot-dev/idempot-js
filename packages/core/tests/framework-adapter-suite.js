@@ -231,6 +231,82 @@ export function runAdapterTests(adapter) {
     await teardown();
   });
 
+  // Test: Options with the explicit value undefined
+  test(`${adapter.name} - required: undefined`, async (t) => {
+    const store = adapter.createStore();
+    const { mount, request, teardown } = await adapter.setup();
+
+    const middleware = adapter.createMiddleware({ store, required: undefined });
+    let handlerCalled = false;
+
+    mount("POST", "/test", middleware, async (req, res) => {
+      handlerCalled = true;
+      return res.send({ ok: true });
+    });
+
+    const response = normalizeResponse(
+      await request({
+        method: "POST",
+        path: "/test",
+        headers: {},
+        body: { foo: "bar" }
+      })
+    );
+
+    t.equal(response.status, 200);
+    t.equal(handlerCalled, true, "handler called");
+
+    await teardown();
+  });
+
+  test(`${adapter.name} - ttlMs: undefined`, async (t) => {
+    const ttls = [];
+    const store = {
+      lookup: async () => ({ byKey: null, byFingerprint: null }),
+      startProcessing: async (key, fingerprint, ttlMs) => {
+        ttls.push(ttlMs);
+      },
+      complete: async () => {}
+    };
+    const { mount, request, teardown } = await adapter.setup();
+
+    const middleware = adapter.createMiddleware({ store, ttlMs: undefined });
+
+    mount("POST", "/test", middleware, async (req, res) => {
+      return res.send({ ok: true });
+    });
+
+    await request({
+      method: "POST",
+      path: "/test",
+      headers: { "idempotency-key": "undefined-ttl-key-1234" },
+      body: { foo: "bar" }
+    });
+
+    t.strictSame(ttls, [undefined]);
+
+    await teardown();
+  });
+
+  test(`${adapter.name} - excludeFields: undefined`, (t) => {
+    const store = adapter.createStore();
+
+    t.throws(
+      () => adapter.createMiddleware({ store, excludeFields: undefined }),
+      { message: "excludeFields must be an array" }
+    );
+    t.end();
+  });
+
+  test(`${adapter.name} - rejects an unknown option with the value undefined`, (t) => {
+    const store = adapter.createStore();
+
+    t.throws(() => adapter.createMiddleware({ store, unknown: undefined }), {
+      message: "Unknown option: unknown"
+    });
+    t.end();
+  });
+
   // Test: Required key missing
   test(`${adapter.name} - POST without key when required returns 400`, async (t) => {
     const store = adapter.createStore();

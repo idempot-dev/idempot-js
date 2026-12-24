@@ -597,3 +597,69 @@ test("withResilience - close calls underlying store close", async (t) => {
 
   t.ok(closeCalled, "should call underlying store close");
 });
+
+/**
+ * Looks up a key one time and records what the options changed.
+ * @param {Object} options
+ * @param {{ delayMs?: number, error?: Error }} [behavior] - How the store answers
+ */
+async function observeLookup(options, { delayMs = 0, error } = {}) {
+  let calls = 0;
+  const { store, circuit } = withResilience(
+    {
+      lookup: async () => {
+        calls++;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (error) {
+          throw error;
+        }
+        return { byKey: null, byFingerprint: null };
+      },
+      startProcessing: async () => {},
+      complete: async () => {}
+    },
+    options
+  );
+  const message = await store.lookup("key", "fp").then(
+    () => "found",
+    (lookupError) => lookupError?.message
+  );
+  return { message, calls, opened: circuit.opened };
+}
+
+const storeError = new Error("Store failure");
+
+for (const { name, options, behavior, expected } of [
+  {
+    name: "timeoutMs",
+    options: {},
+    behavior: { delayMs: 700 },
+    expected: { message: "found", calls: 1, opened: false }
+  },
+  {
+    name: "maxRetries",
+    options: {},
+    behavior: { error: storeError },
+    expected: { message: "Store failure", calls: 1, opened: false }
+  },
+  {
+    // The default delay is longer than the timeout, so a wait shows as a timeout.
+    name: "retryDelayMs",
+    options: { timeoutMs: 50 },
+    behavior: { error: storeError },
+    expected: { message: "Store failure", calls: 3, opened: false }
+  },
+  {
+    name: "volumeThreshold",
+    options: { maxRetries: 1 },
+    behavior: { error: storeError },
+    expected: { message: "Store failure", calls: 1, opened: true }
+  }
+]) {
+  test(`withResilience - ${name}: undefined`, async (t) => {
+    t.strictSame(
+      await observeLookup({ ...options, [name]: undefined }, behavior),
+      expected
+    );
+  });
+}
