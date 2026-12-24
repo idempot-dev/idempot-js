@@ -5,6 +5,7 @@ import {
   missingKeyResponse,
   storeUnavailableResponse
 } from "../src/problem-json.js";
+import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "../src/validation.js";
 
 test("missingKeyResponse - include RFC 9457 fields", (t) => {
   const result = missingKeyResponse({
@@ -34,12 +35,15 @@ test("keyValidationErrorResponse - include idempotency_key when provided", (t) =
 test("conflictErrorResponse - mark concurrent requests as retryable", (t) => {
   const result = conflictErrorResponse(
     409,
-    "A request with this idempotency key is already being processed",
+    IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
     { instance: "urn:uuid:test-789" }
   );
 
   t.equal(result.retryable, true);
   t.equal(result.status, 409);
+  t.match(result.type, /#section-2\.6$/);
+  t.equal(result.title, "A request is outstanding for this Idempotency-Key");
+  t.equal(result.detail, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
   t.end();
 });
 
@@ -51,6 +55,20 @@ test("conflictErrorResponse - mark fingerprint conflict as not retryable", (t) =
   );
 
   t.equal(result.retryable, false);
+  t.match(result.type, /#section-2\.2$/);
+  t.equal(result.title, "Fingerprint conflict");
+  t.end();
+});
+
+test("conflictErrorResponse - infer a concurrent request from similar text", (t) => {
+  const result = conflictErrorResponse(
+    409,
+    "The payload is already being processed with a different key",
+    { instance: "urn:uuid:test-similar" }
+  );
+
+  t.equal(result.retryable, true);
+  t.match(result.type, /#section-2\.6$/);
   t.end();
 });
 
@@ -61,6 +79,8 @@ test("conflictErrorResponse - mark 422 as not retryable", (t) => {
 
   t.equal(result.retryable, false);
   t.equal(result.status, 422);
+  t.match(result.type, /#section-2\.2$/);
+  t.equal(result.title, "Idempotency-Key is already used");
   t.end();
 });
 
