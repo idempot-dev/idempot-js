@@ -138,7 +138,7 @@ The middleware accepts an options object with the following properties:
 
 | Option                     | Type     | Default | Description                                                                 |
 | -------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
-| `timeoutMs`                | `number` | `500`   | Timeout per store operation                                                 |
+| `timeoutMs`                | `number` | `500`   | Timeout per store operation, including all lookup attempts and delays       |
 | `maxRetries`               | `number` | `3`     | Maximum lookup attempts, including the first. 0 and 1 both give one attempt |
 | `retryDelayMs`             | `number` | `100`   | Delay between retries                                                       |
 | `errorThresholdPercentage` | `number` | `50`    | Error rate to trigger circuit breaker                                       |

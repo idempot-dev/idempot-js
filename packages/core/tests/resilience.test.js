@@ -167,21 +167,19 @@ test("withResilience - waits retryDelayMs only between attempts", async (t) => {
   t.equal(calls, 1, "second attempt should not start before the delay ends");
 });
 
-for (const { name, failAfterMs, retryDelayMs, expectedCalls } of [
+for (const { name, failAfterMs, retryDelayMs } of [
   {
     name: "during an attempt",
     failAfterMs: 100,
-    retryDelayMs: 1,
-    expectedCalls: 3
+    retryDelayMs: 1
   },
   {
     name: "during the delay between two attempts",
     failAfterMs: 0,
-    retryDelayMs: 100,
-    expectedCalls: 3
+    retryDelayMs: 100
   }
 ]) {
-  test(`withResilience - store calls after a timeout ${name}`, async (t) => {
+  test(`withResilience - no store calls after a timeout ${name}`, async (t) => {
     let calls = 0;
     const failingStore = {
       lookup: async () => {
@@ -202,7 +200,7 @@ for (const { name, failAfterMs, retryDelayMs, expectedCalls } of [
     t.equal(calls, 1, "store calls before the timeout");
 
     await sleep(500);
-    t.equal(calls, expectedCalls, "store calls in total");
+    t.equal(calls, 1, "store calls in total");
   });
 }
 

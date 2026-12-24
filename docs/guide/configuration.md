@@ -29,14 +29,14 @@ An option with the value `undefined` gets its default, the same as an option tha
 
 ### Resilience Options
 
-| Option                     | Type     | Default              | Description                                                                 |
-| -------------------------- | -------- | -------------------- | --------------------------------------------------------------------------- |
-| `timeoutMs`                | `number` | `500`                | Timeout in milliseconds for each store operation                            |
-| `maxRetries`               | `number` | `3`                  | Maximum lookup attempts, including the first. 0 and 1 both give one attempt |
-| `retryDelayMs`             | `number` | `100`                | Delay in milliseconds between retry attempts                                |
-| `errorThresholdPercentage` | `number` | `50`                 | Error threshold percentage that triggers circuit breaker                    |
-| `resetTimeoutMs`           | `number` | `30000` (30 seconds) | Time to wait before attempting to reset the circuit breaker                 |
-| `volumeThreshold`          | `number` | `10`                 | Minimum number of requests before circuit breaker can trigger               |
+| Option                     | Type     | Default              | Description                                                                                                            |
+| -------------------------- | -------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `timeoutMs`                | `number` | `500`                | Timeout in milliseconds for each store operation. For a lookup, this includes all attempts and the delays between them |
+| `maxRetries`               | `number` | `3`                  | Maximum lookup attempts, including the first. 0 and 1 both give one attempt                                            |
+| `retryDelayMs`             | `number` | `100`                | Delay in milliseconds between retry attempts                                                                           |
+| `errorThresholdPercentage` | `number` | `50`                 | Error threshold percentage that triggers circuit breaker                                                               |
+| `resetTimeoutMs`           | `number` | `30000` (30 seconds) | Time to wait before attempting to reset the circuit breaker                                                            |
+| `volumeThreshold`          | `number` | `10`                 | Minimum number of requests before circuit breaker can trigger                                                          |
 
 ## Required Idempotency Keys
 
@@ -138,7 +138,7 @@ The middleware handles store failures gracefully with automatic retries, timeout
 idempotency({
   store,
   resilience: {
-    timeoutMs: 1000, // 1 second per operation
+    timeoutMs: 1000, // 1 second per operation, including all lookup attempts and delays
     maxRetries: 5, // Up to 5 lookup attempts for flaky networks
     errorThresholdPercentage: 30, // Trip circuit at 30% errors
     resetTimeoutMs: 60000 // 1 minute recovery time

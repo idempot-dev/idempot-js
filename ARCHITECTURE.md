@@ -99,7 +99,7 @@ Provides resilience against storage backend failures using [opossum](https://nod
 **Features:**
 
 - **Retry logic**: A lookup gets up to 3 attempts in total, with a configurable delay between them. Writes are not retried
-- **Timeout**: Operations timeout after 500ms (configurable) to prevent hanging
+- **Timeout**: Operations time out after 500ms (configurable) to prevent hanging. For a lookup, this limit includes all attempts and the delays between them. No new attempt starts after the timeout
 - **Circuit breaker**: Opens after 50% failure rate over 10 requests
 - **Fail-fast**: While circuit is open, requests fail immediately without calling store
 - **Auto-recovery**: Circuit resets after 30 seconds

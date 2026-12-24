@@ -39,7 +39,7 @@ const DEFAULT_OPTIONS = {
 
   /** Configuration for the circuit breaker and retry logic when interacting with the store. */
   resilience: {
-    /** Timeout in milliseconds for each store operation. Default is 500ms. */
+    /** Timeout in milliseconds for a full store operation. For a lookup, this includes all attempts and the delays between them. Default is 500ms. */
     timeoutMs: 500,
     /** Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt. Default is 3. */
     maxRetries: 3,
