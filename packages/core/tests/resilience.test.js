@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { test } from "tap";
 import { withResilience, IdempotencyKeyExistsError } from "@idempot/core";
@@ -165,6 +166,45 @@ test("withResilience - waits retryDelayMs only between attempts", async (t) => {
   );
   t.equal(calls, 1, "second attempt should not start before the delay ends");
 });
+
+for (const { name, failAfterMs, retryDelayMs, expectedCalls } of [
+  {
+    name: "during an attempt",
+    failAfterMs: 100,
+    retryDelayMs: 1,
+    expectedCalls: 3
+  },
+  {
+    name: "during the delay between two attempts",
+    failAfterMs: 0,
+    retryDelayMs: 100,
+    expectedCalls: 3
+  }
+]) {
+  test(`withResilience - store calls after a timeout ${name}`, async (t) => {
+    let calls = 0;
+    const failingStore = {
+      lookup: async () => {
+        calls++;
+        await sleep(failAfterMs);
+        throw new Error("Store failure");
+      },
+      startProcessing: async () => {},
+      complete: async () => {}
+    };
+
+    const { store } = withResilience(failingStore, {
+      timeoutMs: 50,
+      maxRetries: 3,
+      retryDelayMs
+    });
+    await t.rejects(store.lookup("key", "fp"), { message: /Timed out/ });
+    t.equal(calls, 1, "store calls before the timeout");
+
+    await sleep(500);
+    t.equal(calls, expectedCalls, "store calls in total");
+  });
+}
 
 test("withResilience - key-exists error from lookup is not retried", async (t) => {
   let calls = 0;
