@@ -87,7 +87,6 @@ const quoteLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 /**
  * @implements {IdempotencyStore}
  */
-
 export class PostgresIdempotencyStore {
   /**
    * @type {import("pg").Pool}

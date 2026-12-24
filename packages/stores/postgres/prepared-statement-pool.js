@@ -1,4 +1,14 @@
 /**
+ * @template C
+ * @typedef {Object} PreparedStatementPoolOptions
+ * @property {() => C} clientFactory - creates one fresh client per slot
+ * @property {string} statementName - server-side prepared statement name
+ * @property {string} statementText - SQL text of the statement
+ * @property {number} size - number of dedicated clients to hold (0 keeps
+ *   the pool empty; every query then reports fallback)
+ */
+
+/**
  * A small pool of dedicated clients that keep the store's statements
  * prepared server-side.
  *
@@ -8,18 +18,8 @@
  * prepared it. Owning a few dedicated clients lets every store statement
  * skip statement planning and pool client acquisition on every call.
  *
- * @template C client object with connect(), query(config), end(), on()
+ * @template C - client object with connect(), query(config), end(), on()
  */
-
-/**
- * @typedef {Object} PreparedStatementPoolOptions
- * @property {() => C} clientFactory - creates one fresh client per slot
- * @property {string} statementName - server-side prepared statement name
- * @property {string} statementText - SQL text of the statement
- * @property {number} size - number of dedicated clients to hold (0 keeps
- *   the pool empty; every query then reports fallback)
- */
-
 export class PreparedStatementPool {
   /**
    * @type {Array<{client: C, ready: boolean}>}
@@ -33,7 +33,7 @@ export class PreparedStatementPool {
   #cursor = 0;
 
   /**
-   * @param {PreparedStatementPoolOptions} options
+   * @param {PreparedStatementPoolOptions<C>} options
    */
   constructor({ clientFactory, size }) {
     for (let slot = 0; slot < size; slot += 1) {
