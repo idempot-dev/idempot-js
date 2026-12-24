@@ -8,7 +8,7 @@ The examples showcase:
 
 - **Multiple Storage Backends**: SQLite, Redis, PostgreSQL (DynamoDB & Cloudflare KV planned)
 - **Deployment Patterns**: Node.js servers, Bun (AWS Lambda & Cloudflare Workers planned)
-- **Idempotency Features**: Optional/required keys, field exclusions, custom headers
+- **Idempotency Features**: Optional/required keys, field exclusions
 
 ## Quick Start
 
@@ -169,17 +169,6 @@ Exclude specific fields from the idempotency fingerprint:
 idempotency({
   store,
   excludeFields: ["timestamp", "$.metadata.requestId"]
-});
-```
-
-### Custom Header Names
-
-Override the default `Idempotency-Key` header:
-
-```javascript
-idempotency({
-  store,
-  headerName: "X-Idempotency-Key"
 });
 ```
 

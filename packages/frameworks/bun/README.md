@@ -44,14 +44,7 @@ Bun.serve({
 
 Creates a handler wrapper for idempotency.
 
-**Options:**
-
-- `store` (required): Storage backend implementing `IdempotencyStore`
-- `headerName`: Header name for idempotency key (default: `"Idempotency-Key"`)
-- `required`: Whether idempotency key is required (default: `false`)
-- `ttlMs`: Time-to-live for idempotency records in milliseconds
-- `excludeFields`: Fields to exclude from fingerprint calculation
-- `resilience`: Circuit breaker and retry options
+The `store` option is required. For the other options and their defaults, see the [configuration guide](https://js.idempot.dev/guide/configuration).
 
 **Returns:** A wrapper function that accepts a `Request => Response` handler. The wrapper has a `circuit` property for monitoring.
 
