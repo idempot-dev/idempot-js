@@ -231,6 +231,14 @@ export function idempotency(options) {
           return;
         }
 
+        if (recheck.byKey) {
+          console.warn("The idempotency record cannot be replayed:", {
+            key,
+            status: recheck.byKey.status,
+            instance: instanceId
+          });
+        }
+
         // No replayable record (it may have expired, or it is damaged): per
         // KTD2 the loser still gets a 409 conflict and the client retries.
         const problem = conflictErrorResponse(
