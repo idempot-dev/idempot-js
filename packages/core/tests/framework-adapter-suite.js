@@ -1045,6 +1045,17 @@ export function runAdapterTests(adapter) {
     t.type(circuit.status, "object", "status should not be a state name");
     t.equal(circuit.status.stats.fires, 0, "status should contain the stats");
     t.equal(circuit.stats.fires, 0, "stats should contain the counts");
+
+    const events = [];
+    const removed = () => events.push("removed");
+    circuit
+      .on("open", () => events.push("open"))
+      .once("close", () => events.push("close"))
+      .on("open", removed)
+      .off("open", removed);
+    circuit.open();
+    circuit.close();
+    t.same(events, ["open", "close"], "listeners should get state changes");
   });
 
   // Test: String response body with caching
