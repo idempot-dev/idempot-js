@@ -51,7 +51,7 @@ test("PostgresIdempotencyStore - parseRecord reads the BIGINT text that pg retur
 
   t.equal(
     store.parseRecord({ expires_at: "1766570000000" }).expiresAt,
-    "1766570000000"
+    1766570000000
   );
 });
 
