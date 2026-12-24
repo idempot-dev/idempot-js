@@ -9,6 +9,10 @@
     ".": {
       "types": "./types/index.d.ts",
       "import": "./src/index.js"
+    },
+    "./store-setup": {
+      "types": "./types/store-setup.d.ts",
+      "import": "./src/store-setup.js"
     }
   },
   "files": [
@@ -43,6 +47,7 @@
     "xxhash-wasm": "^1.1.0"
   },
   "devDependencies": {
-    "fast-check": "^4.11.0"
+    "fast-check": "^4.11.0",
+    "sinon": "^21.1.2"
   }
 }

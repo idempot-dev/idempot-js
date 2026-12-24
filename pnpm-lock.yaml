@@ -132,6 +132,9 @@ importers:
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
+      sinon:
+        specifier: ^21.1.2
+        version: 21.1.2
 
   packages/frameworks/bun:
     dependencies:
