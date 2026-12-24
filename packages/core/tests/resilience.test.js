@@ -77,6 +77,107 @@ test("withResilience - throws after max retries", async (t) => {
   }
 });
 
+test("withResilience - maxRetries counts lookup attempts", async (t) => {
+  const storeError = new Error("Store failure");
+
+  for (const { maxRetries, expectedCalls, expectedError } of [
+    { maxRetries: 0, expectedCalls: 0, expectedError: undefined },
+    { maxRetries: 1, expectedCalls: 1, expectedError: storeError },
+    { maxRetries: 2, expectedCalls: 2, expectedError: storeError }
+  ]) {
+    let calls = 0;
+    const failingStore = {
+      lookup: async () => {
+        calls++;
+        throw storeError;
+      },
+      startProcessing: async () => {},
+      complete: async () => {}
+    };
+
+    const { store } = withResilience(failingStore, {
+      maxRetries,
+      retryDelayMs: 1
+    });
+    const outcome = await store.lookup("key", "fp").then(
+      () => ({ rejected: false }),
+      (error) => ({ rejected: true, error })
+    );
+
+    t.ok(outcome.rejected, `maxRetries: ${maxRetries} should reject`);
+    t.equal(outcome.error, expectedError, `maxRetries: ${maxRetries} error`);
+    t.equal(calls, expectedCalls, `maxRetries: ${maxRetries} store calls`);
+  }
+});
+
+test("withResilience - maxRetries: 0 with a healthy store", async (t) => {
+  let calls = 0;
+  const healthyStore = {
+    lookup: async () => {
+      calls++;
+      return { byKey: null, byFingerprint: null };
+    },
+    startProcessing: async () => {},
+    complete: async () => {}
+  };
+
+  const { store } = withResilience(healthyStore, { maxRetries: 0 });
+  const outcome = await store.lookup("key", "fp").then(
+    (result) => ({ result }),
+    (error) => ({ error })
+  );
+
+  t.strictSame(outcome, { error: undefined }, "lookup outcome");
+  t.equal(calls, 0, "store calls");
+});
+
+test("withResilience - waits retryDelayMs only between attempts", async (t) => {
+  let calls = 0;
+  const failingStore = {
+    lookup: async () => {
+      calls++;
+      throw new Error("Store failure");
+    },
+    startProcessing: async () => {},
+    complete: async () => {}
+  };
+  // The delay is longer than the timeout, so a wait shows as a timeout error.
+  const delays = { retryDelayMs: 200, timeoutMs: 50 };
+
+  const single = withResilience(failingStore, { ...delays, maxRetries: 1 });
+  await t.rejects(
+    single.store.lookup("key", "fp"),
+    { message: "Store failure" },
+    "should not wait after the last attempt"
+  );
+
+  calls = 0;
+  const double = withResilience(failingStore, { ...delays, maxRetries: 2 });
+  await t.rejects(
+    double.store.lookup("key", "fp"),
+    { message: /Timed out/ },
+    "should wait before the second attempt"
+  );
+  t.equal(calls, 1, "second attempt should not start before the delay ends");
+});
+
+test("withResilience - key-exists error from lookup is not retried", async (t) => {
+  let calls = 0;
+  const duplicateStore = {
+    lookup: async () => {
+      calls++;
+      throw new IdempotencyKeyExistsError("duplicate key");
+    },
+    startProcessing: async () => {},
+    complete: async () => {}
+  };
+
+  const { store } = withResilience(duplicateStore, { maxRetries: 3 });
+
+  await t.rejects(store.lookup("key", "fp"), IdempotencyKeyExistsError);
+  t.equal(calls, 1, "should call the store once");
+});
+
 test("withResilience - key-exists error is invoked once and not retried", async (t) => {
   let attempts = 0;
   const duplicateStore = {
