@@ -226,7 +226,7 @@ export class PostgresIdempotencyStore {
         }, fail);
       });
       this.#schemaReady = ready;
-      // The middlewares answer 503 without a log, so report the cause here.
+      // The constructor does not wait for the setup, so report the cause here.
       ready.catch((error) => this.#logFailure(error));
     }
     return this.#schemaReady;

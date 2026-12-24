@@ -146,6 +146,8 @@ These functions use the result of `lookup`.
 
 Only `lookup` is retried. A second try of a write can report a false conflict if the first try was successful but its result was lost. For the options, see [Resilience Options](/guide/configuration#resilience-options).
 
+A failed `lookup` or `startProcessing` is logged with `console.error`. A failed `complete` is not logged: the caller must do that.
+
 ### Error responses
 
 These functions return an [RFC 9457](https://datatracker.ietf.org/doc/html/rfc9457) problem object. The adapter sends it. For the fields and the error types, see the [Error Reference](/reference/errors).

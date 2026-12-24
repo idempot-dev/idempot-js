@@ -1074,6 +1074,11 @@ export function runAdapterTests(adapter) {
       relookupError: storeError
     })
   };
+  const failedCalls = {
+    lookup: "lookup",
+    startProcessing: "startProcessing",
+    "the lookup after a lost claim": "lookup"
+  };
   for (const [operation, methods] of Object.entries(failingStores)) {
     test(`${adapter.name} - returns 503 when ${operation} fails`, async (t) => {
       const logged = t.capture(console, "error");
@@ -1114,7 +1119,7 @@ export function runAdapterTests(adapter) {
       t.equal(callCount, 0, "handler should not be called");
       t.strictSame(
         logged().map(({ args }) => args),
-        []
+        [[`Idempotency store ${failedCalls[operation]} failed:`, storeError]]
       );
 
       await teardown();

@@ -178,6 +178,7 @@ Returned when the idempotency store is temporarily unavailable (circuit breaker 
 - Wait and retry the request
 - The circuit breaker will test recovery automatically
 - Check store health (database connections, Redis availability, etc.)
+- Find the cause in the server log, in an entry that starts with `Idempotency store lookup failed:` or `Idempotency store startProcessing failed:`. See [Failure Behavior](/guide/configuration#failure-behavior)
 
 ## Content Negotiation
 

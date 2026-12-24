@@ -188,6 +188,17 @@ When the circuit breaker is open or all attempts fail:
 - Your application can continue serving read-only operations
 - The circuit tests recovery automatically after `resetTimeoutMs`
 
+The middleware logs the cause with `console.error`. The response does not contain it. For example:
+
+```text
+Idempotency store lookup failed: Error: connect ECONNREFUSED 127.0.0.1:5432
+```
+
+- If the operation timed out, the log contains the timeout error. If an attempt failed before the timeout, its error is the `cause` of the timeout error. The middleware does not log an error that arrives after the timeout.
+- For each operation (`lookup` and `startProcessing`), the middleware logs the same cause again only after a successful call or a different cause.
+- The middleware does not log a request that the open circuit rejects.
+- The log contains the full error object of the database client. This object can contain request data. For example, `ioredis` adds the arguments of the command, which include the idempotency key and the fingerprint.
+
 ## Complete Examples
 
 ### Basic Configuration
