@@ -232,7 +232,7 @@ export function runAdapterTests(adapter) {
   });
 
   // Test: Options with the explicit value undefined
-  test(`${adapter.name} - required: undefined`, async (t) => {
+  test(`${adapter.name} - required: undefined gives the default`, async (t) => {
     const store = adapter.createStore();
     const { mount, request, teardown } = await adapter.setup();
 
@@ -253,13 +253,13 @@ export function runAdapterTests(adapter) {
       })
     );
 
-    t.equal(response.status, 200);
-    t.equal(handlerCalled, true, "handler called");
+    t.equal(response.status, 400);
+    t.equal(handlerCalled, false, "handler called");
 
     await teardown();
   });
 
-  test(`${adapter.name} - ttlMs: undefined`, async (t) => {
+  test(`${adapter.name} - ttlMs: undefined gives the default`, async (t) => {
     const ttls = [];
     const store = {
       lookup: async () => ({ byKey: null, byFingerprint: null }),
@@ -283,17 +283,16 @@ export function runAdapterTests(adapter) {
       body: { foo: "bar" }
     });
 
-    t.strictSame(ttls, [undefined]);
+    t.strictSame(ttls, [24 * 60 * 60 * 1000]);
 
     await teardown();
   });
 
-  test(`${adapter.name} - excludeFields: undefined`, (t) => {
+  test(`${adapter.name} - excludeFields: undefined gives the default`, (t) => {
     const store = adapter.createStore();
 
-    t.throws(
-      () => adapter.createMiddleware({ store, excludeFields: undefined }),
-      { message: "excludeFields must be an array" }
+    t.doesNotThrow(() =>
+      adapter.createMiddleware({ store, excludeFields: undefined })
     );
     t.end();
   });

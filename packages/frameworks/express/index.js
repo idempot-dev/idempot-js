@@ -19,6 +19,7 @@ import {
   prepareCachedResponse,
   captureNodeResponse,
   withResilience,
+  applyDefaults,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -95,7 +96,7 @@ function sendCachedResponse(res, cached) {
  * @returns {((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
-  const opts = { ...defaultOptions, ...options };
+  const opts = applyDefaults(defaultOptions, options);
   if (!opts.store) {
     throw new Error(
       "IdempotencyStore must be provided. " +

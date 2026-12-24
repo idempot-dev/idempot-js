@@ -26,6 +26,7 @@ export { captureNodeResponse } from "./capture-node-response.js";
 export { withResilience } from "./resilience.js";
 export { IdempotencyKeyExistsError } from "./errors.js";
 export { DEFAULT_OPTIONS as defaultOptions } from "./default-options.js";
+export { applyDefaults } from "./apply-defaults.js";
 export {
   conflictErrorResponse,
   keyValidationErrorResponse,

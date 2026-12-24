@@ -20,6 +20,7 @@ import {
   prepareCachedResponse,
   captureNodeResponse,
   withResilience,
+  applyDefaults,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -148,7 +149,7 @@ function sendCachedResponse(reply, cached) {
  * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
-  const opts = { ...defaultOptions, ...options };
+  const opts = applyDefaults(defaultOptions, options);
   if (!opts.store) {
     throw new Error(
       "IdempotencyStore must be provided. " +

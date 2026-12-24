@@ -13,6 +13,8 @@ The library enforces sensible defaults that prioritize security and reliability.
 
 ## Configuration Options
 
+An option with the value `undefined` gets its default, the same as an option that you omit.
+
 ### Core Options
 
 | Option          | Type               | Default               | Description                                                    |
