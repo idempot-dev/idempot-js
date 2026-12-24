@@ -3,6 +3,7 @@
   // ESLint reads the types of these files. tsc does not check them.
   // Read the source of all packages, because lint runs without a build.
   "compilerOptions": {
+    "types": ["node", "bun"],
     "paths": {
       "@idempot/core": ["./packages/core/src/index.js"],
       "@idempot/core/store-setup": ["./packages/core/src/store-setup.js"],

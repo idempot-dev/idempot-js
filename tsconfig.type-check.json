@@ -10,5 +10,8 @@
     "strict": true,
     "tsBuildInfoFile": "node_modules/.cache/type-check.tsbuildinfo"
   },
-  "include": ["packages/frameworks/*/type-check.js"]
+  "include": [
+    "packages/frameworks/*/type-check.js",
+    "packages/stores/bun-sql/type-check.js"
+  ]
 }
