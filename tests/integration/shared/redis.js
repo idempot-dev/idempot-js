@@ -23,9 +23,11 @@ export async function createRedisStore(options = {}) {
 
 export async function cleanupRedis(client) {
   if (client) {
-    const keys = await client.keys("*");
+    // KEYS returns full names, but DEL adds the client's prefix again.
+    const { keyPrefix } = client.options;
+    const keys = await client.keys(`${keyPrefix}*`);
     if (keys.length > 0) {
-      await client.del(...keys);
+      await client.del(...keys.map((key) => key.slice(keyPrefix.length)));
     }
   }
 }
