@@ -109,6 +109,7 @@
     "@idempot/core": "workspace:*",
     "@semantic-release/npm": "^13.2.0",
     "@types/node": "^22.20.8",
+    "@types/opossum": "^8.1.9",
     "better-sqlite3": "^12.11.1",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
