@@ -37,7 +37,9 @@ process.on("SIGINT", async () => {
 
 Use an ioredis `Redis` client with standalone Redis. The store does not support Redis Cluster.
 
-The client needs [`EVAL`](https://redis.io/docs/latest/commands/eval/) and `SET` access to both `<prefix><key>` and `fingerprint:<fingerprint>`, including any ioredis `keyPrefix`. Keep the record and index key patterns separate. For example, do not set the store prefix to `fingerprint:`.
+The client needs [`EVAL`](https://redis.io/docs/latest/commands/eval/) and `SET` access to both `<prefix><key>` and `fingerprint:<fingerprint>`, including any ioredis `keyPrefix`. With a custom prefix, the second pattern is `fingerprint:<prefix><fingerprint>`. Keep the record and index key patterns separate. For example, do not set the store prefix to `fingerprint:`.
+
+If you upgrade from a version that did not add a custom prefix to the `fingerprint:` entries, the store does not find the old entries. Until they expire, it can miss a payload that a client sends again with a different idempotency key. The same applies between old and new versions that run together during an upgrade. Lookups by idempotency key are not affected.
 
 A successful claim writes the record and its fingerprint entry in one script execution. If the connection drops before the reply, the caller cannot tell whether Redis applied the write. [ioredis can resend the script on reconnect](https://github.com/redis/ioredis#auto-reconnect). If the record expires before the resend, Redis can accept a new claim and replace the fingerprint entry.
 
@@ -52,7 +54,7 @@ The [ioredis offline queue](https://github.com/redis/ioredis#offline-queue) is s
 **Options:**
 
 - `client`: Redis client instance (ioredis)
-- `prefix`: Key prefix (default: `"idempotency:"`)
+- `prefix`: Key prefix (default: `"idempotency:"`). Give each app that shares a Redis database its own prefix, and do not use an empty prefix. An empty prefix shares its `fingerprint:` entries with the default prefix
 
 ### `store.lookup(key, fingerprint)`
 
