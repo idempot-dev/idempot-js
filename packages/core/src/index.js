@@ -15,10 +15,14 @@ export {
   reconcileLookup,
   shouldProcessRequest,
   getCachedResponse,
-  prepareCachedResponse,
-  isSetCookieHeader,
   IDEMPOTENCY_KEY_PROCESSING_MESSAGE
 } from "./validation.js";
+export {
+  prepareStoredResponse,
+  prepareCachedResponse,
+  isSetCookieHeader
+} from "./stored-response.js";
+export { captureNodeResponse } from "./capture-node-response.js";
 export { withResilience } from "./resilience.js";
 export { IdempotencyKeyExistsError } from "./errors.js";
 export { DEFAULT_OPTIONS as defaultOptions } from "./default-options.js";

@@ -149,7 +149,11 @@ test("bun - keeps original cookies without storing them", async (t) => {
   t.same(res.headers.getSetCookie(), TEST_COOKIES);
   t.same(await completed, {
     status: 201,
-    headers: { "content-type": "text/plain", "x-test": "sent" },
+    headers: {
+      "content-type": "text/plain",
+      "x-idempotent-body-encoding": "utf8",
+      "x-test": "sent"
+    },
     body: "sent response"
   });
 });
@@ -185,16 +189,6 @@ runAdapterTests({
   name: "bun",
   // The adapter does not complete the claim of a handler that throws.
   unsupportedReplays: ["an error from the handler"],
-  replayDefects: {
-    "binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
-    "text with a byte order mark": { body: /^id,name$/ },
-    "a stream of binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
-    "a stream without a content type": {
-      contentType: "text/plain;charset=UTF-8"
-    },
-    "an empty body": { contentType: "text/plain;charset=UTF-8" },
-    "status 204": { status: 500, body: /Invalid response status code 204$/ }
-  },
   createReplayApp: (middleware, { status, headers, body, chunks }) => {
     const handler = middleware(
       () =>
@@ -210,7 +204,7 @@ runAdapterTests({
             method: "POST",
             headers: { "Idempotency-Key": key }
           })
-        ).catch((err) => new Response(err.message, { status: 500 }));
+        );
         return {
           status: res.status,
           headers: Object.fromEntries(res.headers),

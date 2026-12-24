@@ -90,6 +90,16 @@ Expired rows are removed during lookup. Most stores remove at most 10 rows per l
 
 The draft specification leaves this policy to the resource. It only requires the resource to define the policy and publish it: see [SPEC section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-2.3).
 
+## Response bodies and replay
+
+A replay has the same status, content type and body bytes as the original response. This includes binary data, streams and responses without a body.
+
+The adapters keep the full body in memory and save it as text. If the body is not valid UTF-8, or if it contains a NUL character, they save it as base64. A base64 body needs about a third more storage. The internal header `x-idempotent-body-encoding` in each record has the encoding. The adapters do not send this header with a replay.
+
+In Fastify, `onSend` hooks also run for a replay. A hook gets the stored body, which already went through all the hooks. A hook can set headers, but it cannot change the body, the content type or the content encoding. If a hook throws an error, the client still gets the stored response. To replace a replay, change the status in the hook and do not throw an error. For a record from an earlier version, the hooks change the body as before.
+
+Earlier versions can store a wrong body for these responses. Those records stay wrong until they expire. An earlier version cannot decode a base64 body. If you roll back, that version replays the base64 text. It also sends the internal header to the client.
+
 ## Cookies and replay
 
 The adapters do not store `Set-Cookie` or replay it from existing records. The original response keeps its cookies. A replay keeps cookies that other middleware sets for that request.

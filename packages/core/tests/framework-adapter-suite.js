@@ -66,7 +66,14 @@ const REPLAY_CASES = {
   "a stream without a content type": { chunks: [Buffer.from("untyped")] },
   "an empty body": { body: null },
   "status 204": { status: 204, body: null },
-  "an error from the handler": { error: "handler failed" }
+  "an error from the handler": { error: "handler failed" },
+  "a header with the name of the internal marker": {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-idempotent-body-encoding": "base64"
+    },
+    body: "aGk="
+  }
 };
 
 /**
@@ -133,8 +140,6 @@ function normalizeResponse(response) {
  * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
  *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
  * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
- * @param {Object} [adapter.replayDefects] - What a replay has in place of the
- *   first response, by the name of the case
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
@@ -146,9 +151,8 @@ export function runAdapterTests(adapter) {
       const { first, replay } = await sendTwice(adapter, response);
 
       t.equal(first.headers["x-idempotent-replayed"], undefined);
-      const defect = adapter.replayDefects?.[name];
-      if (defect) t.match(comparable(replay), defect);
-      else t.same(comparable(replay), comparable(first));
+      t.equal(replay.headers["x-idempotent-body-encoding"], undefined);
+      t.same(comparable(replay), comparable(first));
     });
   }
 

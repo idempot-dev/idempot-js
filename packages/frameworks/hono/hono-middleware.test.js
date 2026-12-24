@@ -174,7 +174,11 @@ test("hono - keeps original cookies without storing them", async (t) => {
   t.same(res.headers.getSetCookie(), TEST_COOKIES);
   t.same(await completed, {
     status: 201,
-    headers: { "content-type": "text/plain", "x-test": "sent" },
+    headers: {
+      "content-type": "text/plain",
+      "x-idempotent-body-encoding": "utf8",
+      "x-test": "sent"
+    },
     body: "sent response"
   });
 });
@@ -242,16 +246,6 @@ test("hono - non-key-exists error from startProcessing stays 503", async (t) => 
 // Run shared adapter test suite
 runAdapterTests({
   name: "hono",
-  replayDefects: {
-    "binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
-    "text with a byte order mark": { body: /^id,name$/ },
-    "a stream of binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
-    "a stream without a content type": {
-      contentType: "text/plain;charset=UTF-8"
-    },
-    "an empty body": { contentType: "text/plain;charset=UTF-8" },
-    "status 204": { status: 500, body: /Invalid response status code 204$/ }
-  },
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = new Hono();
     app.onError((err, c) => c.text(err.message, 500));

@@ -123,14 +123,21 @@ For the options and their defaults, see [Configuration](/guide/configuration#con
 
 These functions use the result of `lookup`.
 
-| Export                                           | Description                                                                                                                          |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `reconcileLookup(lookup, key)`                   | Sets `byKey` to the `byFingerprint` record if `byKey` is empty and that record has the same key. Call it before the functions below. |
-| `checkLookupConflicts(lookup, key, fingerprint)` | Returns `{ conflict, status?, error? }`. The status is `409` or `422`.                                                               |
-| `getCachedResponse(lookup)`                      | Returns the saved response of a complete record, or `null`.                                                                          |
-| `prepareCachedResponse(cached)`                  | Returns a copy of the response without `Set-Cookie`, and with the `x-idempotent-replayed: true` header.                              |
-| `isSetCookieHeader(name)`                        | Returns `true` if the header name is `Set-Cookie`, in any letter case. Use it to remove cookies before `complete`.                   |
-| `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`             | The error text for a key that another request is processing.                                                                         |
+| Export                                           | Description                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reconcileLookup(lookup, key)`                   | Sets `byKey` to the `byFingerprint` record if `byKey` is empty and that record has the same key. Call it before the functions below.                                                                                                                                                                                                                |
+| `checkLookupConflicts(lookup, key, fingerprint)` | Returns `{ conflict, status?, error? }`. The status is `409` or `422`.                                                                                                                                                                                                                                                                              |
+| `getCachedResponse(lookup)`                      | Returns the saved response of a complete record, or `null`.                                                                                                                                                                                                                                                                                         |
+| `prepareCachedResponse(cached)`                  | Returns `{ status, headers, body, text?, isSentBody }` for a replay. The headers have no `Set-Cookie`, and they have `x-idempotent-replayed: true`. `body` has the bytes, or `null` if the status does not allow a body. `text` is the body as a string, if the store has it as text. `isSentBody` is `false` for a record from an earlier version. |
+| `isSetCookieHeader(name)`                        | Returns `true` if the header name is `Set-Cookie`, in any letter case.                                                                                                                                                                                                                                                                              |
+| `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`             | The error text for a key that another request is processing.                                                                                                                                                                                                                                                                                        |
+
+### Response to save
+
+| Export                                             | Description                                                                                                                                                                   |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepareStoredResponse({ status, headers, body })` | Returns the response to give to `complete`. `body` is a `Uint8Array` or an `ArrayBuffer`. The function removes `Set-Cookie`, and saves the body as text or base64.            |
+| `captureNodeResponse(res, getHeaders?)`            | Records what a handler writes to a Node `ServerResponse`. Call it before the handler. It returns a function that returns `{ status, headers, body }` after the response ends. |
 
 ### Resilience
 

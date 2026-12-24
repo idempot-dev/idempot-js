@@ -1,6 +1,7 @@
 import { test } from "tap";
 import compress from "@fastify/compress";
 import Fastify from "fastify";
+import http from "node:http";
 import { Readable } from "node:stream";
 import { gunzipSync } from "node:zlib";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
@@ -63,9 +64,7 @@ for (const [first, second] of [
     const replay = await post(RACE_KEY, { "accept-encoding": second });
     t.equal(replay.headers["x-idempotent-replayed"], "true");
     t.equal(replay.headers["content-type"], original.headers["content-type"]);
-    // The replay is not compressed, but it has the stored Content-Encoding.
-    if (first === "gzip") t.equal(replay.body.toString(), text);
-    else t.equal(decode(replay), text);
+    t.equal(decode(replay), text);
   });
 }
 
@@ -96,16 +95,199 @@ test("fastify - an onSend hook changes the headers of a replay, but its body onl
   t.equal(replay.body.toString(), '{"data":{"id":1}}');
 });
 
-test("fastify - an error from an onSend hook replaces a replay", async (t) => {
+/**
+ * Send the same request twice.
+ * @param {Function} addRoute - (app, middleware) => void
+ * @param {Object} [legacyResponse] - Replaces the stored response before the
+ *   second request
+ */
+async function replayRoute(t, addRoute, legacyResponse) {
+  const sqlStore = new SqliteIdempotencyStore({ path: ":memory:" });
+  const { store, completed } = trackCompletion(sqlStore);
+  let stored;
+  const middleware = idempotency({
+    store: {
+      ...store,
+      complete: (key, response) => {
+        stored = response;
+        return store.complete(key, legacyResponse ?? response);
+      }
+    }
+  });
+  const app = Fastify();
+  addRoute(app, middleware);
+  const { post, close } = injector(app);
+  t.teardown(async () => {
+    await close();
+    await sqlStore.close();
+  });
+
+  const first = await post(RACE_KEY);
+  await completed;
+  const replay = await post(RACE_KEY);
+  t.equal(first.status, 200);
+  t.equal(replay.status, 200);
+  t.equal(replay.headers["x-idempotent-replayed"], "true");
+  t.equal(replay.headers["x-idempotent-body-encoding"], undefined);
+  t.equal(replay.headers["content-type"], first.headers["content-type"]);
+  t.equal(replay.body.toString(), first.body.toString());
+  return { first, stored };
+}
+
+const addRouteWithStringHook = (app, preHandler) => {
+  app.addHook("onSend", async (_request, _reply, payload) =>
+    payload.replace("draft", "final")
+  );
+  app.post("/test", { preHandler }, async () => ({ state: "draft" }));
+};
+
+test("fastify - replays the bytes that were sent with an onSend hook that needs a string", async (t) => {
+  const { first, stored } = await replayRoute(t, addRouteWithStringHook);
+  t.equal(first.body.toString(), '{"state":"final"}');
+  t.equal(stored.body, '{"state":"final"}');
+});
+
+test("fastify - runs the onSend hooks on the body of a record from an earlier version", async (t) => {
+  const { first } = await replayRoute(t, addRouteWithStringHook, {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: '{"state":"draft"}'
+  });
+  t.equal(first.body.toString(), '{"state":"final"}');
+});
+
+test("fastify - replays the bytes that were sent with an onSend hook that returns a stream", async (t) => {
+  const { first } = await replayRoute(t, (app, preHandler) => {
+    app.addHook("onSend", async (_request, _reply, payload) =>
+      Readable.from([Buffer.from("<"), Buffer.from(payload), Buffer.from(">")])
+    );
+    app.post("/test", { preHandler }, async () => "text");
+  });
+  t.equal(first.body.toString(), "<text>");
+});
+
+test("fastify - replays the bytes that were sent with a response schema", async (t) => {
+  const { first, stored } = await replayRoute(t, (app, preHandler) => {
+    const schema = {
+      response: {
+        200: { type: "object", properties: { id: { type: "number" } } }
+      }
+    };
+    app.post("/test", { preHandler, schema }, async () => ({
+      id: 1,
+      extra: 2
+    }));
+  });
+  t.equal(first.body.toString(), '{"id":1}');
+  t.equal(stored.body, '{"id":1}');
+});
+
+test("fastify - replays the bytes that were sent with a preSerialization hook", async (t) => {
+  const { first, stored } = await replayRoute(t, (app, preHandler) => {
+    app.addHook("preSerialization", async (_request, _reply, { id }) => ({
+      id
+    }));
+    app.post("/test", { preHandler }, async () => ({ id: 1, extra: 2 }));
+  });
+  t.equal(first.body.toString(), '{"id":1}');
+  t.equal(stored.body, '{"id":1}');
+});
+
+test("fastify - stores a complete response if the client disconnects", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const body = "x".repeat(50_000_000);
+  const app = Fastify();
+  app.post("/test", { preHandler: idempotency({ store }) }, async () => body);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  t.teardown(() => app.close());
+
+  const req = http.request({
+    port: app.server.address().port,
+    host: "127.0.0.1",
+    path: "/test",
+    method: "POST",
+    headers: { "idempotency-key": RACE_KEY }
+  });
+  req.on("error", () => {});
+  req.on("response", (res) => {
+    res.on("error", () => {});
+    res.once("data", () => req.destroy());
+  });
+  req.end();
+
+  const stored = await Promise.race([
+    completed,
+    new Promise((resolve) => setTimeout(resolve, 3000, null).unref())
+  ]);
+  t.equal(stored?.body.length, body.length);
+});
+
+const failingStream = () =>
+  Readable.from(
+    (async function* () {
+      yield "partial";
+      throw new Error("stream failed");
+    })()
+  );
+
+for (const [name, addHook] of Object.entries({
+  "needs a string and is used with compression": async (app) => {
+    app.addHook("onSend", async (_request, _reply, payload) =>
+      payload.replace("draft", "final")
+    );
+    await app.register(compress);
+  },
+  "cannot parse its own output": (app) =>
+    app.addHook(
+      "onSend",
+      async (_request, _reply, payload) =>
+        `)]}',${JSON.stringify(JSON.parse(payload))}`
+    ),
+  "throws on a replay": (app) =>
+    app.addHook("onSend", async (_request, reply) => {
+      if (reply.hasHeader("x-idempotent-replayed")) throw new Error("failed");
+    }),
+  "returns a stream that fails on a replay": (app) =>
+    app.addHook("onSend", async (_request, reply, payload) =>
+      reply.hasHeader("x-idempotent-replayed") ? failingStream() : payload
+    )
+})) {
+  for (const status of [200, 500]) {
+    test(`fastify - replays status ${status} with an onSend hook that ${name}`, async (t) => {
+      const { store, completed } = trackCompletion(
+        new SqliteIdempotencyStore({ path: ":memory:" })
+      );
+      const app = Fastify();
+      await addHook(app);
+      app.post("/test", { preHandler: idempotency({ store }) }, (_req, reply) =>
+        reply.code(status).send({ state: "draft ".repeat(500) })
+      );
+      const { post, close } = injector(app);
+      t.teardown(close);
+
+      const first = await post(RACE_KEY, { "accept-encoding": "gzip" });
+      t.equal(first.status, status);
+      await completed;
+      const replay = await post(RACE_KEY, { "accept-encoding": "gzip" });
+      t.equal(replay.headers["x-idempotent-replayed"], "true");
+      for (const header of ["content-type", "content-encoding"]) {
+        t.equal(replay.headers[header], first.headers[header]);
+      }
+      t.equal(replay.status, status);
+      t.same(replay.body, first.body);
+    });
+  }
+}
+
+test("fastify - an onSend hook that changes the status replaces a replay", async (t) => {
   const { store, completed } = trackCompletion(
     new SqliteIdempotencyStore({ path: ":memory:" })
   );
-  let fail = false;
   const app = Fastify();
-  app.addHook("onSend", async () => {
-    if (!fail) return;
-    fail = false;
-    throw new Error("hook failed");
+  app.addHook("onSend", async (_request, reply, payload) => {
+    if (!reply.hasHeader("x-idempotent-replayed")) return payload;
+    reply.code(403).removeHeader("content-length");
+    return Readable.from(["not ", "allowed"]);
   });
   app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
   const { post, close } = injector(app);
@@ -113,30 +295,14 @@ test("fastify - an error from an onSend hook replaces a replay", async (t) => {
 
   await post(RACE_KEY);
   await completed;
-  fail = true;
   const replay = await post(RACE_KEY);
-  t.equal(replay.status, 500);
-  t.match(replay.body.toString(), /hook failed/);
+  t.equal(replay.status, 403);
+  t.equal(replay.body.toString(), "not allowed");
 });
 
 // Run shared adapter test suite
 runAdapterTests({
   name: "fastify",
-  replayDefects: {
-    "binary data": { body: /^{"type":"Buffer","data":\[137,80/ },
-    "text with a byte order mark": {
-      body: /^{"type":"Buffer","data":\[239,187,191/
-    },
-    "text without a charset": { body: /^{"_events"/ },
-    "a stream of text": { body: /^{"_events"/ },
-    "a stream of binary data": { body: /^{"_events"/ },
-    "a stream without a content type": {
-      contentType: "text/plain; charset=utf-8",
-      body: /^{"_events"/
-    },
-    "an empty body": { contentType: "text/plain; charset=utf-8" },
-    "an error from the handler": { status: 500, body: /^{}$/ }
-  },
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = Fastify();
     app.post("/test", { preHandler: middleware }, (_request, reply) => {
@@ -438,6 +604,7 @@ test("fastify - keeps original cookies without storing them", async (t) => {
     headers: {
       "content-length": "13",
       "content-type": "text/plain; charset=utf-8",
+      "x-idempotent-body-encoding": "utf8",
       "x-test": "sent"
     },
     body: "sent response"

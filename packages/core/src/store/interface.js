@@ -38,7 +38,8 @@
  */
 
 /**
- * Save the response of a claimed key.
+ * Save the response of a claimed key. The body is always text without NUL
+ * characters: a header in the record has its encoding, `utf8` or `base64`.
  *
  * - It rejects if the key has no record.
  * - A second call with the same response succeeds.

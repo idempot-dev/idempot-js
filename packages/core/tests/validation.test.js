@@ -6,8 +6,7 @@ import {
   checkLookupConflicts,
   reconcileLookup,
   shouldProcessRequest,
-  getCachedResponse,
-  prepareCachedResponse
+  getCachedResponse
 } from "@idempot/core";
 
 test("validateExcludeFields - accepts valid array", (t) => {
@@ -308,52 +307,5 @@ test("getCachedResponse - returns null when no response", (t) => {
     byFingerprint: null
   };
   t.equal(getCachedResponse(lookup), null);
-  t.end();
-});
-
-// prepareCachedResponse tests
-test("prepareCachedResponse - adds replay header", (t) => {
-  const cached = {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    body: "{}"
-  };
-  const result = prepareCachedResponse(cached);
-  t.equal(result.status, 200);
-  t.equal(result.headers["x-idempotent-replayed"], "true");
-  t.equal(result.headers["content-type"], "application/json");
-  t.equal(result.body, "{}");
-  t.end();
-});
-
-test("prepareCachedResponse - excludes stored cookies without changing the record", (t) => {
-  const cookies = Object.freeze(["first=1", "second=2"]);
-  const cached = Object.freeze({
-    status: 202,
-    headers: Object.freeze({ "sEt-CoOkIe": cookies, "x-test": "cached" }),
-    body: "saved response"
-  });
-
-  t.same(prepareCachedResponse(cached), {
-    status: 202,
-    headers: { "x-test": "cached", "x-idempotent-replayed": "true" },
-    body: "saved response"
-  });
-  t.same(cached.headers, {
-    "sEt-CoOkIe": ["first=1", "second=2"],
-    "x-test": "cached"
-  });
-  t.end();
-});
-
-test("prepareCachedResponse - handles empty headers", (t) => {
-  const cached = {
-    status: 201,
-    body: "created"
-  };
-  const result = prepareCachedResponse(cached);
-  t.equal(result.status, 201);
-  t.equal(result.headers["x-idempotent-replayed"], "true");
-  t.equal(result.body, "created");
   t.end();
 });

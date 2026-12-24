@@ -245,6 +245,7 @@ test("express - keeps original cookies without storing them", async (t) => {
     headers: {
       "content-length": 13,
       "content-type": "text/plain; charset=utf-8",
+      "x-idempotent-body-encoding": "utf8",
       "x-test": "sent"
     },
     body: "sent response"
@@ -301,14 +302,38 @@ async function serve(app) {
   };
 }
 
+for (const [name, response, expected] of [
+  [
+    "a length that does not match the body",
+    { status: 200, headers: { "content-length": 1000 }, body: "saved" },
+    { status: 200, body: "saved" }
+  ],
+  [
+    "no body",
+    { status: 201, headers: {}, body: null },
+    { status: 201, body: "" }
+  ]
+]) {
+  test(`express - replays a record from an earlier version with ${name}`, async (t) => {
+    const app = express();
+    const store = createRaceStubStore({
+      secondLookup: { status: "complete", response }
+    });
+    app.post("/test", idempotency({ store }), (_req, res) => res.end());
+    const { post, close } = await serve(app);
+    t.teardown(close);
+
+    const { status, body } = await post(RACE_KEY);
+    t.same({ status, body: body.toString() }, expected);
+  });
+}
+
 const LONG_TEXT = "compress me ".repeat(200);
 
 for (const [position, install] of Object.entries({
   before: (app, middleware) => app.use(compression(), middleware),
   after: (app, middleware) => app.use(middleware, compression())
 })) {
-  // The replay of `send` has text that is marked as gzip. The replay of
-  // `writeHead` and `end` has no body.
   for (const [method, respond] of Object.entries({
     send: (res) => res.type("text/plain").send(LONG_TEXT),
     "writeHead and end": (res) =>
@@ -329,13 +354,11 @@ for (const [position, install] of Object.entries({
       t.equal(first.body.toString(), LONG_TEXT);
 
       await completed;
-      if (method === "send") {
-        await t.rejects(post(RACE_KEY), { cause: { code: "Z_DATA_ERROR" } });
-        return;
-      }
       const replay = await post(RACE_KEY);
       t.equal(replay.headers["x-idempotent-replayed"], "true");
-      t.equal(replay.body.toString(), "");
+      t.equal(replay.headers["content-type"], first.headers["content-type"]);
+      t.equal(replay.headers["content-encoding"], "gzip");
+      t.equal(replay.body.toString(), LONG_TEXT);
     });
   }
 }
@@ -343,30 +366,6 @@ for (const [position, install] of Object.entries({
 // Run shared adapter test suite
 runAdapterTests({
   name: "express",
-  replayDefects: {
-    "binary data": {
-      contentType: "image/png; charset=utf-8",
-      body: /^{"type":"Buffer","data":\[137,80/
-    },
-    "text with a byte order mark": {
-      body: /^{"type":"Buffer","data":\[239,187,191/
-    },
-    "text without a charset": {
-      contentType: "text/plain; charset=utf-8",
-      body: /^$/
-    },
-    "a stream of text": { body: /^$/ },
-    "a stream of binary data": {
-      contentType: "image/png; charset=utf-8",
-      body: /^$/
-    },
-    "a stream without a content type": {
-      contentType: "text/html; charset=utf-8",
-      body: /^$/
-    },
-    "an empty body": { contentType: "text/html; charset=utf-8" },
-    "an error from the handler": { status: 500, body: /^$/ }
-  },
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = express();
     app.set("env", "test");

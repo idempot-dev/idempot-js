@@ -231,8 +231,8 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 10. Store: Insert record with status='processing'
 11. Core: Call next() to pass to handler
 12. Handler: Execute business logic
-13. Framework adapter: Capture response
-14. Core: Clone response body and headers
+13. Framework adapter: Capture the status, the headers and the body bytes
+14. Core: Remove cookies, and encode the body as text or base64
 15. Core: Call store.complete(key, response)
 16. Store: Update record with status='complete' and response data
 17. Framework adapter: Return response to client
