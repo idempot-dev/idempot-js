@@ -665,3 +665,22 @@ for (const { name, options, behavior, expected } of [
     );
   });
 }
+
+test("withResilience - a failed call and a timeout log nothing", async (t) => {
+  const logged = t.capture(console, "error");
+  const failingStore = {
+    lookup: () => new Promise(() => {}),
+    startProcessing: async () => {
+      throw new Error("Store failure");
+    },
+    complete: async () => {}
+  };
+
+  const { store } = withResilience(failingStore, { timeoutMs: 20 });
+  await t.rejects(store.lookup("key", "fp"), { code: "ETIMEDOUT" });
+  await t.rejects(store.startProcessing("key", "fp", 60000), {
+    message: "Store failure"
+  });
+
+  t.strictSame(logged(), []);
+});
