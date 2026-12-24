@@ -4,7 +4,8 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
+import { SetupFailureLog } from "@idempot/core/store-setup";
 import { PreparedStatementPool } from "./prepared-statement-pool.js";
 
 const require = createRequire(import.meta.url);
@@ -133,8 +134,7 @@ export class PostgresIdempotencyStore {
    */
   #indexesStarted = false;
 
-  /** @type {string | undefined} */
-  #loggedCause;
+  #failureLog = new SetupFailureLog("Failed to set up the idempotency schema:");
 
   #closed = false;
 
@@ -227,23 +227,13 @@ export class PostgresIdempotencyStore {
       });
       this.#schemaReady = ready;
       // The constructor does not wait for the setup, so report the cause here.
-      ready.catch((error) => this.#logFailure(error));
+      ready.catch((error) => {
+        if (!this.#closed) {
+          this.#failureLog.report(error);
+        }
+      });
     }
     return this.#schemaReady;
-  }
-
-  /**
-   * Log a failed setup, but not the same cause again and again.
-   * @param {any} error
-   */
-  #logFailure(error) {
-    // Some connection errors have an empty message.
-    const cause = [error.code, error.message].join();
-    if (this.#closed || cause === this.#loggedCause) {
-      return;
-    }
-    this.#loggedCause = cause;
-    console.error("Failed to set up the idempotency schema:", error);
   }
 
   /**
@@ -410,7 +400,7 @@ export class PostgresIdempotencyStore {
     if (missing.length > 0) {
       console.error(
         `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
-        failure
+        toLoggable(failure)
       );
     }
   }

@@ -539,7 +539,7 @@ function errorWithSecret(message) {
   });
 }
 
-test("PostgresIdempotencyStore - reports a failed setup with the full error", async (t) => {
+test("PostgresIdempotencyStore - reports a failed setup with only the safe fields", async (t) => {
   const logged = t.capture(console, "error");
   const failure = errorWithSecret("database is down");
   const query = () => Promise.reject(failure);
@@ -549,10 +549,12 @@ test("PostgresIdempotencyStore - reports a failed setup with the full error", as
 
   const [message, error] = logged()[0].args;
   t.equal(message, "Failed to set up the idempotency schema:");
-  t.equal(error, failure);
+  t.equal(error.message, "database is down");
+  t.equal(error.code, "XX000");
+  t.equal(error.client, undefined);
 });
 
-test("PostgresIdempotencyStore - the middleware reports a failed setup again", async (t) => {
+test("PostgresIdempotencyStore - the middleware does not report a failed setup again", async (t) => {
   const logged = t.capture(console, "error");
   const query = async () => {
     throw new Error("database is down");
@@ -567,10 +569,7 @@ test("PostgresIdempotencyStore - the middleware reports a failed setup again", a
 
   t.strictSame(
     logged().map(({ args }) => args[0]),
-    [
-      "Failed to set up the idempotency schema:",
-      "Idempotency store lookup failed:"
-    ]
+    ["Failed to set up the idempotency schema:"]
   );
 });
 
@@ -949,7 +948,7 @@ test("PostgresIdempotencyStore - works without the indexes and reports it one ti
   ]);
 });
 
-test("PostgresIdempotencyStore - reports a missing index with the full error", async (t) => {
+test("PostgresIdempotencyStore - reports a missing index with only the safe fields", async (t) => {
   const logged = t.capture(console, "error");
   const failure = errorWithSecret("canceling statement due to lock timeout");
   const pool = createProvisionedPool(["idempotency_records"], () => {
@@ -959,7 +958,10 @@ test("PostgresIdempotencyStore - reports a missing index with the full error", a
   await store.lookup("key", "fp");
   await new Promise((resolve) => setImmediate(resolve));
 
-  t.equal(logged()[0].args[1], failure);
+  const [, error] = logged()[0].args;
+  t.equal(error.message, "canceling statement due to lock timeout");
+  t.equal(error.code, "XX000");
+  t.equal(error.client, undefined);
 });
 
 test("PostgresIdempotencyStore - does not report an index that another instance created", async (t) => {
