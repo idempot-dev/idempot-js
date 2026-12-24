@@ -142,7 +142,7 @@ These functions use the result of `lookup`.
 
 ### Resilience
 
-`withResilience(store, options?)` adds a timeout, retries, and a circuit breaker to a store. It returns `{ store, circuit }`. `store` has the same interface as the original store, and `circuit` is the circuit breaker.
+`withResilience(store, options?)` adds a timeout, retries, and a circuit breaker to a store. It returns `{ store, circuit }`. `store` has the same interface as the original store, and `circuit` is the circuit breaker. The type of `circuit` is `IdempotencyCircuit`.
 
 Only `lookup` is retried. A second try of a write can report a false conflict if the first try was successful but its result was lost. For the options, see [Resilience Options](/guide/configuration#resilience-options).
 
@@ -172,7 +172,7 @@ These functions return an [RFC 9457](https://datatracker.ietf.org/doc/html/rfc94
 
 ## Types
 
-The package exports the types `IdempotencyStore`, `IdempotencyRecord`, `IdempotencyOptions` and `ResilienceOptions`. In JavaScript, import them with JSDoc:
+The package exports the types `IdempotencyStore`, `IdempotencyRecord`, `IdempotencyOptions`, `ResilienceOptions` and `IdempotencyCircuit`. In JavaScript, import them with JSDoc:
 
 ```javascript
 /** @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore */
