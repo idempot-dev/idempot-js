@@ -19,6 +19,7 @@ import {
   prepareCachedResponse,
   withResilience,
   applyDefaults,
+  toLoggable,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -242,7 +243,7 @@ export function idempotency(options) {
     try {
       await resilientStore.complete(key, response);
     } catch (err) {
-      console.error("Failed to cache response:", err);
+      console.error("Failed to cache response:", toLoggable(err));
     }
   };
 

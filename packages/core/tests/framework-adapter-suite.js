@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { test } from "tap";
 import { generateFingerprint } from "../src/fingerprint.js";
 import { IdempotencyKeyExistsError } from "../src/errors.js";
@@ -1129,7 +1130,9 @@ export function runAdapterTests(adapter) {
   // Test: complete failure (should not fail request)
   test(`${adapter.name} - continues when complete fails`, async (t) => {
     const logged = t.capture(console, "error");
-    const completeError = new Error("Connection failed");
+    const completeError = Object.assign(new Error("WRONGPASS"), {
+      command: { name: "auth", args: ["secret-password"] }
+    });
     const { promise: completeCalled, resolve } = Promise.withResolvers();
     const store = adapter.createStore();
     store.complete = async () => {
@@ -1158,9 +1161,16 @@ export function runAdapterTests(adapter) {
     await completeCalled;
     // The adapter gets the error a few microtasks after the call.
     await new Promise((done) => setImmediate(done));
+    const entries = logged();
     t.strictSame(
-      logged().map(({ args }) => args),
-      [["Failed to cache response:", completeError]]
+      entries.map(({ args }) => args),
+      [["Failed to cache response:", new Error("WRONGPASS")]]
+    );
+    t.equal(entries[0].args[1].stack, completeError.stack);
+    t.notMatch(
+      inspect(entries, { depth: Infinity }),
+      "secret-password",
+      "should not log the other fields of the error"
     );
 
     await teardown();

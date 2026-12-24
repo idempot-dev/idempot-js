@@ -20,6 +20,7 @@ import {
   captureNodeResponse,
   withResilience,
   applyDefaults,
+  toLoggable,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -267,7 +268,7 @@ export function idempotency(options) {
           prepareStoredResponse(readResponse())
         );
       } catch (err) {
-        console.error("Failed to cache response:", err);
+        console.error("Failed to cache response:", toLoggable(err));
       }
     });
   };
