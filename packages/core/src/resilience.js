@@ -8,7 +8,7 @@ import { IdempotencyKeyExistsError } from "./errors.js";
 /**
  * @typedef {Object} ResilienceOptions
  * @property {number} [timeoutMs=500]
- * @property {number} [maxRetries=3]
+ * @property {number} [maxRetries=3] - Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt
  * @property {number} [retryDelayMs=100]
  * @property {number} [errorThresholdPercentage=50]
  * @property {number} [resetTimeoutMs=30000]
@@ -79,25 +79,24 @@ export function withResilience(store, options = {}) {
   };
 
   /**
+   * Runs the operation at least one time, and rejects with its last error.
    * @param {() => Promise<any>} operation
    * @returns {Promise<any>}
    */
   const withRetry = async (operation) => {
-    let lastError;
-    for (let i = 0; i < opts.maxRetries; i++) {
+    for (let attempt = 1; ; attempt++) {
       try {
         return await operation();
       } catch (error) {
-        if (error instanceof IdempotencyKeyExistsError) {
+        const canRetry =
+          attempt < opts.maxRetries &&
+          !(error instanceof IdempotencyKeyExistsError);
+        if (!canRetry) {
           throw error;
         }
-        lastError = error;
-        if (i < opts.maxRetries - 1) {
-          await new Promise((r) => setTimeout(r, opts.retryDelayMs));
-        }
       }
+      await new Promise((r) => setTimeout(r, opts.retryDelayMs));
     }
-    throw lastError;
   };
 
   const breaker = new CircuitBreaker(
