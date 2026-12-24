@@ -82,13 +82,10 @@ const generateInstanceId = () => {
  *   }
  * });
  *
- * @param {Object} [options] - Idempotency options
- * @param {IdempotencyStore} options.store - Storage backend
- * @param {number} [options.maxKeyLength=255] - Maximum key length
- * @param {number} [options.minKeyLength=21] - Minimum key length (default: 21 for nanoid)
+ * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Idempotency options
  * @returns {((handler: (req: Request) => Response | Promise<Response>) => (req: Request) => Response | Promise<Response>) & { circuit: import("opossum").CircuitBreaker | null }}
  */
-export const idempotency = (options = {}) => {
+export const idempotency = (options) => {
   const opts = { ...defaultOptions, ...options };
   if (!opts.store) {
     throw new Error(
