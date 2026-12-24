@@ -14,6 +14,37 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      spec: ${{ steps.classify.outputs.spec }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit of the pull request and its parents.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify the changed files
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          code=true
+          spec=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            # Without --no-renames, a code file renamed to .md looks like docs.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            echo "$files"
+            if ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+              code=false
+              grep -qx 'SPEC\.md' <<< "$files" || spec=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "spec=$spec" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -33,6 +64,8 @@ jobs:
 
   fallow:
     name: Fallow
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,7 +101,8 @@ jobs:
 
   test:
     name: Test (Node.js ${{ matrix.node-version }})
-    needs: [lint, commitlint, fallow, spec-consistency]
+    needs: [changes, lint, commitlint, fallow, spec-consistency]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -162,7 +196,8 @@ jobs:
 
   bun:
     name: Bun
-    needs: [lint, commitlint, fallow]
+    needs: [changes, lint, commitlint, fallow]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -214,7 +249,8 @@ jobs:
 
   spec-compliance:
     name: Spec Compliance (Cucumber)
-    needs: [spec-consistency, lint, commitlint]
+    needs: [changes, spec-consistency, lint, commitlint]
+    if: needs.changes.outputs.spec == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Harden runner
@@ -253,3 +289,34 @@ jobs:
         with:
           advanced-security: false
           annotations: true
+
+  # The only check of this workflow that branch protection requires. GitHub
+  # reports a skipped job as successful, also when a job it needs failed.
+  ci:
+    name: CI
+    if: always()
+    needs:
+      - changes
+      - lint
+      - fallow
+      - spec-consistency
+      - test
+      - commitlint
+      - bun
+      - spec-compliance
+      - validate-workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '
+            .changes.outputs as $run |
+            (if $run.code == "false" then ["fallow", "test", "bun"] else [] end
+              + if $run.spec == "false" then ["spec-compliance"] else [] end) as $optional |
+            all(to_entries[];
+              .value.result == "success" or
+              (.value.result == "skipped" and (.key | IN($optional[]))))
+          ' <<< "$NEEDS"
