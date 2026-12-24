@@ -6,6 +6,7 @@ import { generateTableName } from "./shared/mysql-helpers.js";
 import { makeRequest, makeRequestWithoutKey } from "./shared/request.js";
 import {
   createNodeMysqlStore,
+  removeNodeMysqlStore,
   waitForIdempotencyRecordComplete
 } from "./shared/mysql.js";
 
@@ -37,7 +38,7 @@ t.beforeEach(async (t) => {
 });
 
 t.afterEach(async (t) => {
-  await t.context.store.close();
+  await removeNodeMysqlStore(t.context.store);
   t.context.server.close();
 });
 

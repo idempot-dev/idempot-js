@@ -2,7 +2,7 @@
 import t from "tap";
 import { runStoreTests } from "../../packages/core/tests/store-adapter-suite.js";
 import { PostgresIdempotencyStore } from "../../packages/stores/postgres/index.js";
-import { createNodeMysqlStore } from "./shared/mysql.js";
+import { createNodeMysqlStore, removeNodeMysqlStore } from "./shared/mysql.js";
 import {
   createPostgresSchema,
   dropPostgresSchema
@@ -24,11 +24,7 @@ t.test("PostgreSQL", async (t) => {
 
 t.test("MySQL", async (t) => {
   const tableName = `t${generateTestId()}`;
-  t.teardown(async () => {
-    const store = createNodeMysqlStore(tableName);
-    await store.pool.query(`DROP TABLE IF EXISTS \`${tableName}\``);
-    await store.close();
-  });
+  t.teardown(() => removeNodeMysqlStore(createNodeMysqlStore(tableName)));
   runStoreTests({
     name: "mysql",
     test: (name, run) => t.test(name, run),
