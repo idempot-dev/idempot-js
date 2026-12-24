@@ -23,7 +23,8 @@ export function isSetCookieHeader(name) {
 /**
  * Convert a response to the shape that a store saves. The body stays readable
  * text if a store can save it as text, and becomes base64 if not. PostgreSQL
- * cannot save a NUL character in a TEXT column.
+ * cannot save a NUL character in a TEXT column. The header values do not change:
+ * from Node, a value can be an array or a number.
  * @param {{status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}} response
  * @returns {{status: number, headers: Record<string, any>, body: string}}
  */
@@ -52,6 +53,9 @@ export function prepareStoredResponse({ status, headers, body }) {
  */
 
 /**
+ * Convert a stored response to the response to replay. It adds the header
+ * `x-idempotent-replayed`. It also accepts a record from an earlier version,
+ * which can have a wrong length, a `Set-Cookie` header or no body.
  * @param {{status: number, headers?: Record<string, any>, body?: string | null}} cached
  * @returns {CachedResponse}
  */
