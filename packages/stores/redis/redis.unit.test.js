@@ -105,6 +105,28 @@ test("RedisIdempotencyStore - handles null pipeline results", async (t) => {
   t.end();
 });
 
+test("RedisIdempotencyStore - lookup when one read of the pipeline fails", async (t) => {
+  for (const results of [
+    [
+      [new Error("Connection is closed."), null],
+      [null, null]
+    ],
+    [
+      [null, null],
+      [new Error("Connection is closed."), null]
+    ]
+  ]) {
+    const client = createFakeRedisClient();
+    client.pipeline = () => ({ get() {}, exec: async () => results });
+    const store = new RedisIdempotencyStore({ client });
+
+    t.same(await store.lookup("test", "test"), {
+      byKey: null,
+      byFingerprint: null
+    });
+  }
+});
+
 test("RedisIdempotencyStore - handles pipeline errors gracefully", async (t) => {
   const client = createFakeRedisClient();
   sinon.replace(
