@@ -18,8 +18,12 @@ async function getXXHash() {
 }
 
 /**
+ * Makes the fingerprint that identifies the payload of a request. For a JSON
+ * body, the order of the object keys has no effect. A body that is not JSON
+ * gives a fingerprint of its exact text, and `excludeFields` has no effect.
  * @param {string} body
- * @param {string[]} [excludeFields]
+ * @param {string[]} [excludeFields] - Fields that must not change the
+ *   fingerprint: names of fields at the root, or JSONPaths that start with `$.`
  * @returns {Promise<string>}
  */
 export async function generateFingerprint(body, excludeFields = []) {

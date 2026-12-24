@@ -11,6 +11,8 @@ const BODY_ENCODING_HEADER = "x-idempotent-body-encoding";
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 /**
+ * Tells if a header is `Set-Cookie`, in upper or lower case. That header is not
+ * stored and not replayed.
  * @param {string} name
  * @returns {boolean}
  */

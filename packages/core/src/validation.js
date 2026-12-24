@@ -95,8 +95,12 @@ const JSON_PATH_PREFIX = "$.";
 export const isJsonPath = (field) => field.startsWith(JSON_PATH_PREFIX);
 
 /**
+ * Validates the `excludeFields` option. The entries `null` and `undefined` are
+ * valid and have no effect.
  * @param {string[]} fields
  * @returns {asserts fields is string[]}
+ * @throws {Error} if `fields` is not an array, or an entry is not a string or
+ *   is a JSONPath without a field
  */
 export function validateExcludeFields(fields) {
   if (!Array.isArray(fields)) {
@@ -344,6 +348,14 @@ export function validateIdempotencyKey(key, options = {}) {
 }
 
 /**
+ * Finds the reason why a request must not run, from the records in the store.
+ * The first match applies:
+ * 1. The key was used with a different payload (422).
+ * 2. A request with the key is in progress (409).
+ * 3. The payload was used with a different key (409).
+ *
+ * A completed request with the same key and payload is not a conflict: see
+ * `getCachedResponse`.
  * @param {{byKey: any, byFingerprint: any}} lookup
  * @param {string} key
  * @param {string} fingerprint
@@ -379,7 +391,8 @@ export function checkLookupConflicts(lookup, key, fingerprint) {
 }
 
 /**
- * @param {string} method
+ * Tells if idempotency applies to an HTTP method: only to `POST` and `PATCH`.
+ * @param {string} method - In upper case
  * @returns {boolean}
  */
 export function shouldProcessRequest(method) {
@@ -387,8 +400,11 @@ export function shouldProcessRequest(method) {
 }
 
 /**
+ * Gets the stored response of the completed request with the same key. Call
+ * `checkLookupConflicts` first, because this function does not compare the
+ * payloads.
  * @param {{byKey: any, byFingerprint: any}} lookup
- * @returns {any | null}
+ * @returns {any | null} the response, or `null` if there is none to replay
  */
 export function getCachedResponse(lookup) {
   if (lookup.byKey?.status === "complete" && lookup.byKey.response) {
