@@ -182,110 +182,101 @@ export function idempotency(options) {
       return;
     }
 
-    if (!lookup.byKey && !lookup.byFingerprint) {
-      try {
-        await resilientStore.startProcessing(key, fingerprint, opts.ttlMs);
-      } catch (error) {
-        if (error instanceof IdempotencyKeyExistsError) {
-          let recheck;
-          try {
-            recheck = reconcileLookup(
-              await resilientStore.lookup(key, fingerprint),
-              key
-            );
-          } catch {
-            const problem = storeUnavailableResponse({
-              status: 503,
-              instance: instanceId
-            });
-            sendErrorResponse(res, 503, problem);
-            return;
-          }
-
-          const recheckConflict = checkLookupConflicts(
-            recheck,
-            key,
-            fingerprint
+    try {
+      await resilientStore.startProcessing(key, fingerprint, opts.ttlMs);
+    } catch (error) {
+      if (error instanceof IdempotencyKeyExistsError) {
+        let recheck;
+        try {
+          recheck = reconcileLookup(
+            await resilientStore.lookup(key, fingerprint),
+            key
           );
-          if (recheckConflict.conflict) {
-            const problem = conflictErrorResponse(
-              /** @type {number} */ (recheckConflict.status),
-              /** @type {string} */ (recheckConflict.error),
-              {
-                instance: instanceId,
-                idempotencyKey: key
-              }
-            );
-            sendErrorResponse(
-              res,
-              /** @type {number} */ (recheckConflict.status),
-              problem
-            );
-            return;
-          }
+        } catch {
+          const problem = storeUnavailableResponse({
+            status: 503,
+            instance: instanceId
+          });
+          sendErrorResponse(res, 503, problem);
+          return;
+        }
 
-          const cached = getCachedResponse(recheck);
-          if (cached) {
-            const response = prepareCachedResponse(cached);
-            res.status(response.status);
-            for (const [headerKey, value] of Object.entries(response.headers)) {
-              res.set(headerKey, value);
-            }
-            res.send(response.body);
-            return;
-          }
-
-          // No record found (winner's record may have expired): per KTD2 the
-          // loser still gets a 409 conflict and the client retries fresh.
+        const recheckConflict = checkLookupConflicts(recheck, key, fingerprint);
+        if (recheckConflict.conflict) {
           const problem = conflictErrorResponse(
-            409,
-            IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
+            /** @type {number} */ (recheckConflict.status),
+            /** @type {string} */ (recheckConflict.error),
             {
               instance: instanceId,
               idempotencyKey: key
             }
           );
-          sendErrorResponse(res, 409, problem);
+          sendErrorResponse(
+            res,
+            /** @type {number} */ (recheckConflict.status),
+            problem
+          );
           return;
         }
 
-        const problem = storeUnavailableResponse({
-          status: 503,
-          instance: instanceId
-        });
-        sendErrorResponse(res, 503, problem);
+        const cached = getCachedResponse(recheck);
+        if (cached) {
+          const response = prepareCachedResponse(cached);
+          res.status(response.status);
+          for (const [headerKey, value] of Object.entries(response.headers)) {
+            res.set(headerKey, value);
+          }
+          res.send(response.body);
+          return;
+        }
+
+        // No replayable record (it may have expired, or it is damaged): per
+        // KTD2 the loser still gets a 409 conflict and the client retries.
+        const problem = conflictErrorResponse(
+          409,
+          IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
+          {
+            instance: instanceId,
+            idempotencyKey: key
+          }
+        );
+        sendErrorResponse(res, 409, problem);
         return;
       }
 
-      const originalSend = res.send.bind(res);
-      let capturedBody = "";
-
-      res.send = (body) => {
-        capturedBody = typeof body === "string" ? body : JSON.stringify(body);
-        return originalSend(body);
-      };
-
-      next();
-
-      res.on("finish", async () => {
-        try {
-          await resilientStore.complete(key, {
-            status: res.statusCode,
-            headers: Object.fromEntries(
-              Object.entries(res.getHeaders())
-                .filter(([name]) => !isSetCookieHeader(name))
-                .map(([k, v]) => [k, /** @type {string} */ (v)])
-            ),
-            body: capturedBody
-          });
-        } catch (err) {
-          console.error("Failed to cache response:", err);
-        }
+      const problem = storeUnavailableResponse({
+        status: 503,
+        instance: instanceId
       });
+      sendErrorResponse(res, 503, problem);
       return;
     }
 
+    const originalSend = res.send.bind(res);
+    let capturedBody = "";
+
+    res.send = (body) => {
+      capturedBody = typeof body === "string" ? body : JSON.stringify(body);
+      return originalSend(body);
+    };
+
     next();
+
+    res.on("finish", async () => {
+      try {
+        await resilientStore.complete(key, {
+          status: res.statusCode,
+          headers: Object.fromEntries(
+            Object.entries(res.getHeaders())
+              .filter(([name]) => !isSetCookieHeader(name))
+              .map(([k, v]) => [k, /** @type {string} */ (v)])
+          ),
+          body: capturedBody
+        });
+      } catch (err) {
+        console.error("Failed to cache response:", err);
+      }
+    });
   };
 
   middleware.circuit = circuit;
