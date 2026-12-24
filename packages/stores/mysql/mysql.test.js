@@ -437,6 +437,59 @@ test("MysqlIdempotencyStore - names the lock as the cause when the setup stays b
   t.equal(pool.__connection.query.callCount, 6, "stops at the limit");
 });
 
+test("MysqlIdempotencyStore - retries on one connection and names the last lock error", async (t) => {
+  const { pool, store, log, clock } = setupFixture(t);
+  const errors = [];
+  pool.__connection.query = async (sql) => {
+    if (sql.startsWith("SET")) return [{}, undefined];
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const errno = errors.length % 2 === 0 ? 1213 : 1205;
+    errors.push(Object.assign(new Error("locked"), { errno }));
+    throw errors.at(-1);
+  };
+
+  const lookup = store.lookup("key", "fp");
+  const failure = lookup.catch((error) => error);
+  await clock.tickAsync(5000);
+
+  // The limit can end the setup before or after the last attempt fails.
+  const position = errors.indexOf((await failure).cause);
+  t.ok(position >= 3, "not the first lock error");
+  t.equal(pool.getConnection.callCount, 1);
+  t.equal(pool.__connection.destroy.callCount, 1);
+  t.equal(log.args[0][0], "Failed to set up the idempotency table:");
+});
+
+test("MysqlIdempotencyStore - another error ends the setup and destroys its connection", async (t) => {
+  const { pool, store, clock } = setupFixture(t);
+  const denied = Object.assign(new Error("denied"), { errno: 1142 });
+  pool.__connection.query = sinon.fake(async (sql) => {
+    if (sql.startsWith("SET")) return [{}, undefined];
+    throw denied;
+  });
+
+  await t.rejects(store.lookup("key", "fp"), denied);
+  t.equal(pool.__connection.query.callCount, 2, "does not try again");
+  t.equal(pool.__connection.destroy.callCount, 1);
+  t.equal(clock.countTimers(), 0);
+});
+
+test("MysqlIdempotencyStore - the limit of the setup keeps the process running", async (t) => {
+  const timers = sinon.spy(globalThis, "setTimeout");
+  t.teardown(() => timers.restore());
+  const pool = createFakeMysqlPool();
+  pool.__connection.query = () => new Promise(() => {});
+  const store = new MysqlIdempotencyStore({ pool });
+
+  const lookup = store.lookup("key", "fp");
+  lookup.catch(() => {});
+  const limit = timers.getCalls().find(({ args }) => args[1] === 5000);
+  t.equal(limit.returnValue.hasRef(), true);
+
+  await store.close();
+  await t.rejects(lookup, /store is closed/);
+});
+
 test("MysqlIdempotencyStore - runs the setup again after a deadlock", async (t) => {
   const { pool, store, log } = setupFixture(t);
   const { query } = pool.__connection;

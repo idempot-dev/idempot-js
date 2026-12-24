@@ -573,6 +573,96 @@ describe("BunSqlIdempotencyStore", () => {
       expect(log).not.toHaveBeenCalled();
     });
 
+    test.each([1205, 1213, "55P03"])(
+      "runs the setup again on the same connection after lock error %p",
+      async (errno) => {
+        let attempts = 0;
+        const { store, setup } = createStoreWithDb(async (sql) => {
+          if (!sql.includes("pg_indexes")) return [];
+          if (++attempts === 1) {
+            throw Object.assign(new Error("locked"), { errno });
+          }
+          return INDEXES;
+        });
+
+        await store.lookup("key", "fp");
+
+        expect(attempts).toBe(2);
+        expect(setup).toEqual({ opened: 1, closed: 1 });
+        expect(log).not.toHaveBeenCalled();
+      }
+    );
+
+    test("names the last lock error as the cause when the setup stays blocked", async () => {
+      jest.useFakeTimers();
+      const errors = [1, 2].map((attempt) =>
+        Object.assign(new Error(`locked ${attempt}`), { errno: "55P03" })
+      );
+      const stalled = Promise.withResolvers();
+      let attempts = 0;
+      const { store } = createStoreWithDb(async () => {
+        if (attempts < errors.length) throw errors[attempts++];
+        stalled.resolve();
+        return new Promise(() => {});
+      });
+
+      const lookup = store.lookup("key", "fp");
+      const failure = lookup.catch((error) => error);
+      await stalled.promise;
+      jest.advanceTimersByTime(5000);
+
+      const error = await failure;
+      expect(error.cause).toBe(errors[1]);
+      expect(log.mock.calls).toEqual([
+        ["Failed to set up the idempotency table:", error]
+      ]);
+    });
+
+    test("the limit of the setup keeps the process running", async () => {
+      const timers = spyOn(globalThis, "setTimeout");
+      const { store } = createStoreWithDb(() => new Promise(() => {}));
+
+      try {
+        const lookup = store.lookup("key", "fp");
+        lookup.catch(() => {});
+        const limit = timers.mock.calls.findIndex(([, ms]) => ms === 5000);
+        expect(timers.mock.results[limit].value.hasRef()).toBe(true);
+
+        await store.close();
+        await expect(lookup).rejects.toThrow("store is closed");
+      } finally {
+        timers.mockRestore();
+      }
+    });
+
+    test("close ends the setup and its SQL instance before it closes the pool", async () => {
+      const asked = Promise.withResolvers();
+      const { store } = createStoreWithDb(async () => []);
+      const closed = [];
+      store.db.close = async () => closed.push("pool");
+      store.openSetupConnection = () => ({
+        reserve: async () => ({
+          unsafe() {
+            asked.resolve();
+            return new Promise(() => {});
+          },
+          close: async (options) => closed.push(["connection", options])
+        }),
+        close: async () => closed.push("instance")
+      });
+      const lookup = store.lookup("key", "fp");
+      lookup.catch(() => {});
+      await asked.promise;
+
+      await store.close();
+
+      expect(closed).toEqual([
+        ["connection", { timeout: 0 }],
+        "instance",
+        "pool"
+      ]);
+    });
+
     test("a stalled setup fails after 5 seconds and closes its connection", async () => {
       jest.useFakeTimers();
       const asked = Promise.withResolvers();
@@ -792,6 +882,24 @@ describe("BunSqlIdempotencyStore", () => {
         expect(log.mock.calls).toEqual([
           [expect.stringMatching(/missing: idx_fingerprint$/), cause]
         ]);
+      });
+
+      test("tries to create an index only once when it is locked", async () => {
+        const creates = [];
+        const locked = Object.assign(new Error("locked"), { errno: "55P03" });
+        const { store } = createStoreWithIndexes(
+          async (sql) => {
+            creates.push(sql);
+            throw locked;
+          },
+          async () => []
+        );
+
+        await store.lookup("key", "fp");
+        await waitForLog();
+
+        expect(creates).toHaveLength(2);
+        expect(log.mock.calls[0][1]).toBe(locked);
       });
 
       test("logs nothing if another instance created the indexes", async () => {
