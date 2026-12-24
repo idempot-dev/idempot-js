@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 
 const REDIS_PORT = 6379;
 

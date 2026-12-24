@@ -13,6 +13,25 @@ const packageSource = {
   ignores: ["**/tests/**", "**/*.test.js", "**/type-check.js"]
 };
 
+/** The code that is not published, but that runs promises. */
+const developmentSource = {
+  files: [
+    "**/*.test.js",
+    "**/tests/**/*.js",
+    "examples/**/*.js",
+    "bench/**/*.js",
+    "scripts/**/*.js"
+  ]
+};
+
+const typeInformation = {
+  parser: tseslint.parser,
+  parserOptions: {
+    project: "./tsconfig.lint.json",
+    tsconfigRootDir: import.meta.dirname
+  }
+};
+
 // n/no-extraneous-import also accepts the dependencies of the workspace root,
 // which users of a package do not get.
 const declaredImports = globSync("packages/{core,*/*}/package.json", {
@@ -109,13 +128,7 @@ export default [
   },
   {
     ...packageSource,
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: {
-        project: "./tsconfig.source.json",
-        tsconfigRootDir: import.meta.dirname
-      }
-    },
+    languageOptions: typeInformation,
     plugins: { "@typescript-eslint": tseslint.plugin },
     rules: {
       "no-console": ["error", { allow: ["warn", "error"] }],
@@ -127,6 +140,35 @@ export default [
       "@typescript-eslint/ban-ts-comment": [
         "error",
         { "ts-nocheck": "allow-with-description" }
+      ]
+    }
+  },
+  {
+    ...developmentSource,
+    languageOptions: typeInformation,
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: {
+      "@typescript-eslint/no-floating-promises": [
+        "error",
+        {
+          // The test runners wait for these calls.
+          allowForKnownSafeCalls: [
+            { from: "package", package: "tap", name: "test" },
+            { from: "package", package: "@tapjs/test", name: "test" },
+            { from: "package", package: "node:test", name: "test" }
+          ]
+        }
+      ],
+      "@typescript-eslint/no-misused-promises": "error"
+    }
+  },
+  {
+    files: ["examples/**/*.js"],
+    rules: {
+      // The shutdown handlers are async event listeners.
+      "@typescript-eslint/no-misused-promises": [
+        "error",
+        { checksVoidReturn: { arguments: false } }
       ]
     }
   },

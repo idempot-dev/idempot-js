@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { idempotency } from "../packages/frameworks/hono/index.js";
 import { RedisIdempotencyStore } from "../packages/stores/redis/node-redis.js";
 import { BASE_BODY, BASE_HEADERS } from "./lib/fixtures.js";

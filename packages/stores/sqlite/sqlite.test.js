@@ -33,7 +33,7 @@ test("sqlite - does not return expired records", async (t) => {
     "expired record should not be found by fingerprint"
   );
 
-  store.close();
+  await store.close();
   t.end();
 });
 
@@ -62,11 +62,11 @@ test("sqlite - does not return an expired record the purge could not reclaim", a
     "guard must hide it by fingerprint too"
   );
 
-  store.close();
+  await store.close();
   t.end();
 });
 
-test("sqlite - creates store with default path when no options provided", (t) => {
+test("sqlite - creates store with default path when no options provided", async (t) => {
   // This file is also discovered through workspace node_modules symlinks,
   // so several copies can run concurrently and share the project cwd. Run
   // in a private cwd: the store's default path is "./idempotency.db"
@@ -78,7 +78,7 @@ test("sqlite - creates store with default path when no options provided", (t) =>
   try {
     const store = new SqliteIdempotencyStore();
     t.ok(store, "store should be created with default path");
-    store.close();
+    await store.close();
     t.ok(
       fs.existsSync(path.join(workdir, "idempotency.db")),
       "default file should be created in the current working directory"
@@ -102,7 +102,7 @@ test("sqlite - startProcessing on existing key throws IdempotencyKeyExistsError"
     "duplicate insert should throw IdempotencyKeyExistsError"
   );
 
-  store.close();
+  await store.close();
   t.end();
 });
 
@@ -117,7 +117,7 @@ test("sqlite - startProcessing propagates non-constraint driver errors", async (
     "non-key constraint errors propagate unchanged"
   );
 
-  store.close();
+  await store.close();
   t.end();
 });
 
@@ -156,6 +156,6 @@ test("sqlite - startProcessing reclaims an expired row for the same key", async 
     "live row must still raise IdempotencyKeyExistsError"
   );
 
-  store.close();
+  await store.close();
   t.end();
 });

@@ -1,0 +1,28 @@
+{
+  "extends": "./tsconfig.source.json",
+  // ESLint reads the types of these files. tsc does not check them.
+  // Read the source of all packages, because lint runs without a build.
+  "compilerOptions": {
+    "paths": {
+      "@idempot/core": ["./packages/core/src/index.js"],
+      "@idempot/core/store-setup": ["./packages/core/src/store-setup.js"],
+      "@idempot/bun-handler": ["./packages/frameworks/bun/index.js"],
+      "@idempot/express-middleware": ["./packages/frameworks/express/index.js"],
+      "@idempot/fastify-middleware": ["./packages/frameworks/fastify/index.js"],
+      "@idempot/hono-middleware": ["./packages/frameworks/hono/index.js"],
+      "@idempot/bun-sql-store": ["./packages/stores/bun-sql/index.js"],
+      "@idempot/mysql-store": ["./packages/stores/mysql/node-mysql.js"],
+      "@idempot/postgres-store": ["./packages/stores/postgres/index.js"],
+      "@idempot/redis-store": ["./packages/stores/redis/node-redis.js"],
+      "@idempot/sqlite-store": ["./packages/stores/sqlite/index.js"]
+    }
+  },
+  "include": [
+    "packages/**/*.js",
+    "tests/**/*.js",
+    "examples/**/*.js",
+    "bench/**/*.js",
+    "scripts/**/*.js"
+  ],
+  "exclude": ["**/node_modules"]
+}

@@ -58,16 +58,16 @@ describe("BunSqlIdempotencyStore", () => {
   });
 
   describe("initialization", () => {
-    test("creates store with default path", () => {
+    test("creates store with default path", async () => {
       const defaultStore = new BunSqlIdempotencyStore();
       expect(defaultStore).toBeDefined();
-      defaultStore.close();
+      await defaultStore.close();
     });
 
-    test("creates store with custom connection string", () => {
+    test("creates store with custom connection string", async () => {
       const customStore = new BunSqlIdempotencyStore(":memory:");
       expect(customStore).toBeDefined();
-      customStore.close();
+      await customStore.close();
     });
 
     test("creates store with memory database", () => {
@@ -436,7 +436,7 @@ describe("BunSqlIdempotencyStore", () => {
         sql.includes("CREATE ")
       ).length;
       expect(ddlCount).toBe(1); // the table with its indexes, once
-      store.close();
+      await store.close();
     });
 
     test("continues when another instance creates the table at the same time", async () => {
