@@ -85,3 +85,26 @@ test("generateFingerprint - handles JSONPath errors in callback", async (t) => {
 
   t.ok(fp, "should still produce fingerprint");
 });
+
+test("generateFingerprint - a __proto__ key at the root", async (t) => {
+  const body1 = '{"amount":1,"__proto__":{"x":1}}';
+  const body2 = '{"amount":1,"__proto__":{"x":2}}';
+  const body3 = '{"amount":1}';
+
+  const fp1 = await generateFingerprint(body1, []);
+  const fp2 = await generateFingerprint(body2, []);
+  const fp3 = await generateFingerprint(body3, []);
+
+  t.equal(fp1, fp2, "the value of the key does not change the fingerprint");
+  t.equal(fp1, fp3, "the presence of the key does not change the fingerprint");
+});
+
+test("generateFingerprint - a nested __proto__ key", async (t) => {
+  const body1 = '{"items":[{"__proto__":1}]}';
+  const body2 = '{"items":[{"__proto__":2}]}';
+
+  const fp1 = await generateFingerprint(body1, []);
+  const fp2 = await generateFingerprint(body2, []);
+
+  t.equal(fp1, fp2, "the value of the key does not change the fingerprint");
+});
