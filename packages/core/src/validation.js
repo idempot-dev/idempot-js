@@ -1,3 +1,14 @@
+import { DEFAULT_OPTIONS } from "./default-options.js";
+
+const KNOWN_OPTIONS = Object.keys(DEFAULT_OPTIONS);
+
+/**
+ * Bounds for the `minKeyLength` and `maxKeyLength` options. They limit what a
+ * user can configure, and do not change when a default changes.
+ */
+const LOWEST_MIN_KEY_LENGTH = 21;
+const HIGHEST_KEY_LENGTH = 255;
+
 /**
  * Message returned when an idempotency key is already being processed by a
  * concurrent request. Exposed as a constant so the fallback path in framework
@@ -192,18 +203,8 @@ export function validateIdempotencyOptions(options = {}) {
   }
 
   // Check for unknown options
-  const knownOptions = [
-    "required",
-    "ttlMs",
-    "excludeFields",
-    "store",
-    "minKeyLength",
-    "maxKeyLength",
-    "resilience"
-  ];
-
   for (const key of Object.keys(options)) {
-    if (!knownOptions.includes(key)) {
+    if (!KNOWN_OPTIONS.includes(key)) {
       throw new Error(`Unknown option: ${key}`);
     }
   }
@@ -248,22 +249,24 @@ export function validateIdempotencyOptions(options = {}) {
     validateStore(v);
   });
 
-  // Validate minKeyLength: integer >= 21
+  // Validate minKeyLength: integer within the bounds
   validateOptional(options, "minKeyLength", (v, name) => {
     isValidInteger(v, name);
-    if (v < 21) {
-      throw new Error(`${name} must be at least 21 (nanoid default)`);
+    if (v < LOWEST_MIN_KEY_LENGTH) {
+      throw new Error(
+        `${name} must be at least ${LOWEST_MIN_KEY_LENGTH} (nanoid default)`
+      );
     }
-    if (v > 255) {
-      throw new Error(`${name} must be at most 255`);
+    if (v > HIGHEST_KEY_LENGTH) {
+      throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
     }
   });
 
-  // Validate maxKeyLength: integer <= 255
+  // Validate maxKeyLength: integer up to the bound
   validateOptional(options, "maxKeyLength", (v, name) => {
     isValidInteger(v, name);
-    if (v > 255) {
-      throw new Error(`${name} must be at most 255`);
+    if (v > HIGHEST_KEY_LENGTH) {
+      throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
     }
   });
 
@@ -310,14 +313,19 @@ export function reconcileLookup(lookup, key) {
 }
 
 /**
+ * Checks the length of an idempotency key and rejects commas. A limit that is
+ * not given has the value from `defaultOptions`.
  * @param {string} key
  * @param {Object} options
- * @param {number} [options.minKeyLength=21] - Minimum allowed key length (default: 21 for nanoid)
- * @param {number} [options.maxKeyLength=255] - Maximum allowed key length (default: 255)
+ * @param {number} [options.minKeyLength] - Minimum allowed key length
+ * @param {number} [options.maxKeyLength] - Maximum allowed key length
  * @returns {{valid: true, error?: undefined} | {valid: false, error: string}}
  */
 export function validateIdempotencyKey(key, options = {}) {
-  const { minKeyLength = 21, maxKeyLength = 255 } = options;
+  const {
+    minKeyLength = DEFAULT_OPTIONS.minKeyLength,
+    maxKeyLength = DEFAULT_OPTIONS.maxKeyLength
+  } = options;
   if (key.length < minKeyLength || key.length > maxKeyLength) {
     return {
       valid: false,
