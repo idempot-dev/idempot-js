@@ -75,13 +75,10 @@ function generateInstanceId() {
 
 /**
  * Express middleware for idempotency
- * @param {Object} opts - Middleware options
- * @param {IdempotencyStore} opts.store - Storage backend
- * @param {number} [opts.maxKeyLength=255] - Maximum key length
- * @param {number} [opts.minKeyLength=21] - Minimum key length (default: 21 for nanoid)
- * @returns {(req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>}
+ * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
+ * @returns {((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: import("opossum").CircuitBreaker }}
  */
-export function idempotency(options = {}) {
+export function idempotency(options) {
   const opts = { ...defaultOptions, ...options };
   if (!opts.store) {
     throw new Error(

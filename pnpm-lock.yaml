@@ -161,6 +161,9 @@ importers:
       express:
         specifier: ^5.3.0
         version: 5.3.0
+      opossum:
+        specifier: ^9.0.0
+        version: 9.0.0
 
   packages/frameworks/fastify:
     dependencies:
@@ -174,6 +177,9 @@ importers:
       fastify:
         specifier: ^5.12.10
         version: 5.12.10
+      opossum:
+        specifier: ^9.0.0
+        version: 9.0.0
 
   packages/frameworks/hono:
     dependencies:
@@ -187,6 +193,9 @@ importers:
       hono:
         specifier: ^4.13.27
         version: 4.13.27
+      opossum:
+        specifier: ^9.0.0
+        version: 9.0.0
 
   packages/stores/bun-sql:
     dependencies:
