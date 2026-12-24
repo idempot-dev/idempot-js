@@ -31,6 +31,12 @@ const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 // a limit, a blocked statement stays on the server after its connection closes.
 const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
 
+// bun:sqlite is synchronous, so the wait for a lock blocks the event loop, and
+// the waits of concurrent operations add up. With this value, the three attempts
+// of a single lookup and the delays between them take approximately the default
+// store timeout of the middlewares (500 ms).
+const SQLITE_BUSY_TIMEOUT_MS = 100;
+
 const ER_NO_SUCH_TABLE = 1146;
 // ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK of MySQL, and lock_not_available of
 // PostgreSQL
@@ -117,6 +123,7 @@ export class BunSqlIdempotencyStore {
       }
       const sqlitePath = this.normalizeSqlitePath(connectionString);
       this.db = new Database(sqlitePath);
+      this.db.run(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
       void this.initSchema();
     } else {
       const { SQL } = require("bun");
