@@ -116,7 +116,7 @@ export class BunSqlIdempotencyStore {
       }
       const sqlitePath = this.normalizeSqlitePath(connectionString);
       this.db = new Database(sqlitePath);
-      this.initSchema();
+      void this.initSchema();
     } else {
       const { SQL } = require("bun");
       this.db = new SQL(
@@ -249,7 +249,7 @@ export class BunSqlIdempotencyStore {
       );
       // Operations do not wait for the indexes.
       if (missingIndexes) {
-        this.#createPostgresIndexes(missingIndexes);
+        void this.#createPostgresIndexes(missingIndexes);
       }
     });
   }

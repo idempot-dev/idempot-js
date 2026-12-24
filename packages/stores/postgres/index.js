@@ -189,7 +189,7 @@ export class PostgresIdempotencyStore {
         size: options.preparedPoolSize ?? 2
       });
     }
-    this.#ensureSchema();
+    void this.#ensureSchema();
   }
 
   /**
@@ -198,7 +198,7 @@ export class PostgresIdempotencyStore {
    * @returns {Promise<void>}
    */
   #ensureSchema() {
-    if (!this.#schemaReady) {
+    if (this.#schemaReady === null) {
       const setup = this.initSchema();
       const ready = new Promise((resolve, reject) => {
         this.#resolveReady = resolve;
