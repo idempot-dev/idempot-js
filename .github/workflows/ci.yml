@@ -125,7 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: ["22", "24"]
+        node-version: ["22", "24", "26"]
     services:
       redis:
         image: redis:7-alpine
@@ -174,8 +174,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
-      - name: Enable pnpm
-        run: corepack enable
+      # Node.js 25 and later do not include Corepack.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Set environment variables

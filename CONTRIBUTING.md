@@ -54,7 +54,7 @@ Every PR runs the same checks as local:
 - Dead code detection
 - Spec consistency with website
 - Type check of the declarations that the adapters publish
-- Tests on Node 22, 24 with coverage verification
+- Tests on Node 22, 24, 26 with coverage verification
 - Bun runtime tests
 - Spec compliance tests (Cucumber)
 - Workflow validation
