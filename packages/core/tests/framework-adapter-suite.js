@@ -1130,8 +1130,10 @@ export function runAdapterTests(adapter) {
   test(`${adapter.name} - continues when complete fails`, async (t) => {
     const logged = t.capture(console, "error");
     const completeError = new Error("Connection failed");
+    const { promise: completeCalled, resolve } = Promise.withResolvers();
     const store = adapter.createStore();
     store.complete = async () => {
+      resolve();
       throw completeError;
     };
 
@@ -1153,7 +1155,9 @@ export function runAdapterTests(adapter) {
 
     t.equal(response.status, 200, "should return 200 even if complete fails");
     // Express and Fastify save the response after they send it.
-    await new Promise((resolve) => setImmediate(resolve));
+    await completeCalled;
+    // The adapter gets the error a few microtasks after the call.
+    await new Promise((done) => setImmediate(done));
     t.strictSame(
       logged().map(({ args }) => args),
       [["Failed to cache response:", completeError]]
