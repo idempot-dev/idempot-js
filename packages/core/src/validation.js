@@ -85,6 +85,16 @@ function validateOptional(obj, key, validator) {
   }
 }
 
+const JSON_PATH_PREFIX = "$.";
+
+/**
+ * Tells if an entry of `excludeFields` is a JSONPath. All other entries are
+ * names of fields at the root of the body.
+ * @param {string} field
+ * @returns {boolean}
+ */
+export const isJsonPath = (field) => field.startsWith(JSON_PATH_PREFIX);
+
 /**
  * @param {string[]} fields
  * @returns {asserts fields is string[]}
@@ -97,10 +107,8 @@ export function validateExcludeFields(fields) {
     if (field !== null && field !== undefined && typeof field !== "string") {
       throw new Error("excludeFields must contain only strings");
     }
-    if (typeof field === "string" && field.startsWith("$.")) {
-      if (field === "$.") {
-        throw new Error(`Invalid JSONPath: ${field}`);
-      }
+    if (field === JSON_PATH_PREFIX) {
+      throw new Error(`Invalid JSONPath: ${field}`);
     }
   }
 }
