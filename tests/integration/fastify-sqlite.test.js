@@ -15,7 +15,7 @@ function createFastifySqliteApp(store) {
     }
   );
   app.addHook("preHandler", idempotency({ store }));
-  app.post("/api", async (req, res) => {
+  app.post("/api", async (req) => {
     store.db
       .prepare("INSERT INTO orders (data) VALUES (?)")
       .run(JSON.stringify(req.body));

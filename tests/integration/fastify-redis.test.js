@@ -15,7 +15,7 @@ function createFastifyRedisApp(store, client) {
     }
   );
   app.addHook("preHandler", idempotency({ store }));
-  app.post("/api", async (req, res) => {
+  app.post("/api", async (req) => {
     await client.set(
       `orders:${req.headers["idempotency-key"]}`,
       JSON.stringify(req.body)

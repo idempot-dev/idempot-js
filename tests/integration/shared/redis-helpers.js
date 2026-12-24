@@ -7,13 +7,17 @@ export async function startRedis() {
   console.log("Starting local Redis...");
   try {
     execSync("brew services start redis", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
 }
 
 export async function stopRedis() {
   try {
     execSync("brew services stop redis", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
 }
 
 export function getRedisClient() {

@@ -81,8 +81,6 @@ test("generateFingerprint - handles arrays", async (t) => {
 test("generateFingerprint - handles JSONPath errors in callback", async (t) => {
   const body = JSON.stringify({ foo: "bar" });
 
-  const originalJSONPath = (await import("jsonpath-plus")).JSONPath;
-
   const fp = await generateFingerprint(body, ["$.foo"]);
 
   t.ok(fp, "should still produce fingerprint");
