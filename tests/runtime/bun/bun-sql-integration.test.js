@@ -215,14 +215,17 @@ function testRowCounts(getStore) {
     const store = getStore();
     await store.startProcessing("key", "old", -1000);
 
+    await store.startProcessing("key", "new", 60000);
+    expect((await store.lookup("key", "new")).byKey.fingerprint).toBe("new");
     await expect(store.startProcessing("key", "new", 60000)).rejects.toThrow(
       "Idempotency key already exists: key"
     );
-    expect((await store.lookup("key", "new")).byKey.fingerprint).toBe("new");
   });
 
   test("complete without a record", async () => {
-    await expect(getStore().complete("key", response)).resolves.toBeUndefined();
+    await expect(getStore().complete("key", response)).rejects.toThrow(
+      "No record found for key: key"
+    );
   });
 
   test("complete two times with the same response", async () => {

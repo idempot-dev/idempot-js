@@ -411,7 +411,7 @@ describe("BunSqlIdempotencyStore", () => {
         if (sql.startsWith("SHOW INDEX")) {
           throw Object.assign(new Error("no such table"), { errno: 1146 });
         }
-        return sql.startsWith("UPDATE") ? { changes: 1 } : [];
+        return sql.startsWith("UPDATE") ? { affectedRows: 1 } : [];
       });
 
       await store.lookup("key1", "fp1");
@@ -632,7 +632,7 @@ describe("BunSqlIdempotencyStore", () => {
           (sql, params) => {
             if (!sql.startsWith(statement)) return [];
             claims.push(params);
-            return { changes: 1 };
+            return { count: 1 };
           }
         );
 
@@ -651,7 +651,7 @@ describe("BunSqlIdempotencyStore", () => {
       const statements = [];
       const { store, asked, finishSetup } = createStoreWithSlowSetup((sql) => {
         statements.push(sql);
-        return { changes: 1 };
+        return { count: 1 };
       });
 
       const complete = store
