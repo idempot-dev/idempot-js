@@ -8,6 +8,7 @@ import { idempotency } from "../../../packages/frameworks/hono/index.js";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
 import { createLostRaceStore } from "../../../tests/integration/shared/lost-race-store.js";
 import { generateFingerprint } from "../../../packages/core/src/fingerprint.js";
+import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
 import mysql from "mysql2/promise";
 import { createRequire } from "module";
 import { ulid } from "ulid";
@@ -286,6 +287,13 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   });
 
   testRowCounts(() => store);
+
+  runStoreTests({
+    name: "bun-sql postgres",
+    test,
+    createStore: () =>
+      new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`)
+  });
 
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();
@@ -869,6 +877,13 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   });
 
   testRowCounts(() => store);
+
+  runStoreTests({
+    name: "bun-sql mysql",
+    test,
+    createStore: () =>
+      new BunSqlIdempotencyStore(MYSQL_URL, { allowPublicKeyRetrieval: true })
+  });
 
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();

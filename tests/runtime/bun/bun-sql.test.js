@@ -11,6 +11,7 @@ import {
   spyOn,
   test
 } from "bun:test";
+import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
 
 const POSTGRES_URL = "postgres://user:pass@localhost:5432/test";
@@ -42,6 +43,12 @@ function replaceConnections(store, unsafe) {
   });
   return setup;
 }
+
+runStoreTests({
+  name: "bun-sql sqlite",
+  test,
+  createStore: () => new BunSqlIdempotencyStore("sqlite://:memory:")
+});
 
 describe("BunSqlIdempotencyStore", () => {
   let store;
