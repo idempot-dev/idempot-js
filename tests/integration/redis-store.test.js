@@ -2,7 +2,7 @@ import { once } from "node:events";
 import t from "tap";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 import { RedisIdempotencyStore } from "../../packages/stores/redis/node-redis.js";
-import { createRedisStore } from "./shared/redis.js";
+import { cleanupRedis, createRedisStore } from "./shared/redis.js";
 import { createRedisReplyProxy } from "./shared/redis-reply-proxy.js";
 
 const recordKey = (key) => `idempotency:${key}`;
@@ -342,3 +342,15 @@ t.test(
     }
   }
 );
+
+t.test("cleanupRedis deletes only the keys of its own client", async (t) => {
+  const { client } = await setup(t);
+  const { client: otherClient } = await setup(t);
+  await client.set(recordKey("a"), "1", "EX", 60);
+  await otherClient.set(recordKey("a"), "1", "EX", 60);
+
+  await cleanupRedis(client);
+
+  t.equal(await client.exists(recordKey("a")), 0);
+  t.equal(await otherClient.exists(recordKey("a")), 1);
+});
