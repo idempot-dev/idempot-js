@@ -106,7 +106,7 @@ Provides resilience against storage backend failures using [opossum](https://nod
 
 ### interface.js
 
-Defines the `IdempotencyStore` interface that all storage backends must implement. The interface includes methods for lookup, startProcessing, and complete.
+Defines the `IdempotencyStore` interface that all storage backends must implement. It gives the methods and the rules that each store must obey.
 
 ## Framework Adapters
 
@@ -417,14 +417,14 @@ The containers use arm64 architecture (native to Apple Silicon) to avoid Rosetta
 
 ### Adding a New Storage Backend
 
-1. Copy the `IdempotencyStore` interface pattern from an existing store (e.g., `packages/stores/sqlite/index.js`)
+1. Read the rules for a store in `packages/core/src/store/interface.js`
 2. Implement all methods: `lookup`, `startProcessing`, `complete`, `close`
 3. Follow existing patterns (see `packages/stores/sqlite/` for a reference implementation)
-4. Write unit tests using the shared test patterns
+4. Run the shared tests with `runStoreTests()`, also against the real database (see `docs/testing.md`)
 5. Add to `examples/` directory
 6. Update README with backend matrix
 
-**Note:** Do not import `IdempotencyStore` from `@idempot/core`. Define the interface locally in your store implementation, matching the pattern used by existing stores.
+**Note:** Import the `IdempotencyStore` type from `@idempot/core` in JSDoc, and add `@implements {IdempotencyStore}` to the class. Do not copy the type.
 
 ### Adding a New Framework Adapter
 
