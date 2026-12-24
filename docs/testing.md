@@ -106,4 +106,5 @@ pnpm test packages/stores/postgres/postgres.test.js
 `pnpm test` excludes `tests/integration/`. The coverage commands include it,
 because the Postgres store is only fully covered by those suites, so they need
 the container stack described in `CONTRIBUTING.md`, under Running Integration
-Tests Locally.
+Tests Locally. `pnpm run test:container:exec <command>` starts the containers and
+gives their ports to the command.
