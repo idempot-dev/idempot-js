@@ -313,7 +313,7 @@ export function reconcileLookup(lookup, key) {
  * @param {Object} options
  * @param {number} [options.minKeyLength=21] - Minimum allowed key length (default: 21 for nanoid)
  * @param {number} [options.maxKeyLength=255] - Maximum allowed key length (default: 255)
- * @returns {{valid: boolean, error?: string}}
+ * @returns {{valid: true, error?: undefined} | {valid: false, error: string}}
  */
 export function validateIdempotencyKey(key, options = {}) {
   const { minKeyLength = 21, maxKeyLength = 255 } = options;
@@ -336,7 +336,7 @@ export function validateIdempotencyKey(key, options = {}) {
  * @param {{byKey: any, byFingerprint: any}} lookup
  * @param {string} key
  * @param {string} fingerprint
- * @returns {{conflict: boolean, status?: number, error?: string}}
+ * @returns {{conflict: false, status?: undefined, error?: undefined} | {conflict: true, status: number, error: string}}
  */
 export function checkLookupConflicts(lookup, key, fingerprint) {
   if (lookup.byKey && lookup.byKey.fingerprint !== fingerprint) {
