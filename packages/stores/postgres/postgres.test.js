@@ -930,7 +930,7 @@ test("PostgresIdempotencyStore - connection lost after the claim of a new key", 
   );
 
   await t.rejects(store.startProcessing("key", "fp", 60000), {
-    name: "IdempotencyKeyExistsError"
+    message: "Connection terminated unexpectedly"
   });
   t.equal(records.get("key").fingerprint, "fp");
 });
@@ -943,7 +943,7 @@ test("PostgresIdempotencyStore - connection lost after the claim of an expired k
   records.set("key", { key: "key", fingerprint: "old", expires_at: 0 });
 
   await t.rejects(store.startProcessing("key", "fp", 60000), {
-    name: "IdempotencyKeyExistsError"
+    message: "Connection terminated unexpectedly"
   });
   t.equal(records.get("key").fingerprint, "fp");
 });
@@ -954,8 +954,11 @@ test("PostgresIdempotencyStore - connection lost before the claim", async (t) =>
     { written: false }
   );
 
-  await t.resolves(store.startProcessing("key", "fp", 60000));
-  t.equal(records.size, 1);
+  // The store cannot know that the server did not run the statement.
+  await t.rejects(store.startProcessing("key", "fp", 60000), {
+    message: "Connection terminated unexpectedly"
+  });
+  t.equal(records.size, 0);
 });
 
 test("PostgresIdempotencyStore - connection lost before the response is saved", async (t) => {

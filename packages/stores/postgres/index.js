@@ -462,7 +462,8 @@ export class PostgresIdempotencyStore {
     const result = await this.#dedicated({
       name: "idempotency_lookup",
       text: this.lookupSQL,
-      values: [now, key, fingerprint]
+      values: [now, key, fingerprint],
+      repeatable: true
     });
 
     // Disambiguate OR-matched rows by value: `key` is the primary key so at
@@ -488,11 +489,13 @@ export class PostgresIdempotencyStore {
   /**
    * Run a named statement on a dedicated prepared client when one is
    * ready; fall back to the regular pool otherwise. A null from the
-   * dedicated pool means "no client available or the client failed", in
-   * which case the regular pool serves the identical SQL and surfaces any
-   * real error (e.g. the INSERT's 23505).
+   * dedicated pool means "no client available, or the client failed in a
+   * repeatable statement", in which case the regular pool serves the
+   * identical SQL and surfaces any real error (e.g. the INSERT's 23505).
+   * A claim is not repeatable: if the first run took the key, a second run
+   * reports a conflict with the row of the same request.
    *
-   * @param {{name: string, text: string, values: any[]}} statement
+   * @param {{name: string, text: string, values: any[], repeatable?: boolean}} statement
    * @returns {Promise<{rows: any[], rowCount?: number}>}
    */
   async #dedicated(statement) {
@@ -572,7 +575,8 @@ export class PostgresIdempotencyStore {
         JSON.stringify(response.headers),
         response.body,
         key
-      ]
+      ],
+      repeatable: true
     });
 
     if (result.rowCount === 0) {
