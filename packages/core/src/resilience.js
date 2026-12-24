@@ -189,22 +189,11 @@ export function withResilience(store, options = {}) {
 
   /** @type {IdempotencyStore} */
   const wrappedStore = {
-    /**
-     * @param {string} key
-     * @param {string} fingerprint
-     * @returns {Promise<{byKey: import("./store/interface.js").IdempotencyRecord | null, byFingerprint: import("./store/interface.js").IdempotencyRecord | null}>}
-     */
     async lookup(key, fingerprint) {
       // Reads are safe to retry.
       return callLookup(() => store.lookup(key, fingerprint));
     },
 
-    /**
-     * @param {string} key
-     * @param {string} fingerprint
-     * @param {number} ttlMs
-     * @returns {Promise<void>}
-     */
     async startProcessing(key, fingerprint, ttlMs) {
       if (inFlight.has(key)) {
         throw new IdempotencyKeyExistsError(
@@ -222,11 +211,6 @@ export function withResilience(store, options = {}) {
       }
     },
 
-    /**
-     * @param {string} key
-     * @param {{status: number, headers: Record<string, string>, body: string}} response
-     * @returns {Promise<void>}
-     */
     async complete(key, response) {
       // Writes are never retried: if the first attempt commits but the caller
       // never sees success, a retried write hits the unique constraint and
