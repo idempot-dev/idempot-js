@@ -93,12 +93,34 @@ test("validateIdempotencyKey - accepts key at minKeyLength boundary", (t) => {
   t.end();
 });
 
+test("validateIdempotencyKey - uses the default limits when no options are given", (t) => {
+  const error = "Idempotency-Key must be between 21-255 characters";
+  t.strictSame(validateIdempotencyKey("x".repeat(20)), { valid: false, error });
+  t.strictSame(validateIdempotencyKey("x".repeat(21)), { valid: true });
+  t.strictSame(validateIdempotencyKey("x".repeat(255)), { valid: true });
+  t.strictSame(validateIdempotencyKey("x".repeat(256)), {
+    valid: false,
+    error
+  });
+  t.end();
+});
+
 test("validateIdempotencyOptions - rejects minKeyLength below 21", (t) => {
   t.throws(() => validateIdempotencyOptions({ minKeyLength: 20 }), {
     message: "minKeyLength must be at least 21 (nanoid default)"
   });
   t.doesNotThrow(() => validateIdempotencyOptions({ minKeyLength: 21 }));
   t.doesNotThrow(() => validateIdempotencyOptions({}));
+  t.end();
+});
+
+test("validateIdempotencyOptions - rejects key length limits above 255", (t) => {
+  for (const name of ["minKeyLength", "maxKeyLength"]) {
+    t.throws(() => validateIdempotencyOptions({ [name]: 256 }), {
+      message: `${name} must be at most 255`
+    });
+    t.doesNotThrow(() => validateIdempotencyOptions({ [name]: 255 }));
+  }
   t.end();
 });
 
