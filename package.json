@@ -64,7 +64,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{js,mjs,cjs,jsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{js,mjs,cjs,jsx,json,md}\"",
-    "check": "npm run format:check && npm run lint",
+    "check": "pnpm run format:check && pnpm run lint",
     "check:spec-classification": "node scripts/check-spec-classification.js",
     "check:types": "pnpm build && tsc -p tsconfig.type-check.json && tsc -p tsconfig.source.json",
     "check:test-split": "node scripts/check-test-split.js",
