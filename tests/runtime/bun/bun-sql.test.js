@@ -235,11 +235,15 @@ describe("BunSqlIdempotencyStore", () => {
         test("the creation of the table waits for the lock before it fails", async () => {
           holdWriteLock();
 
-          // Bun continues after the locked CREATE TABLE, and reports only the
-          // error of the last statement.
+          // Before version 1.5, Bun continues after the locked CREATE TABLE and
+          // reports only the error of the last statement.
           const elapsed = await timeUntilError(
             async () => new BunSqlIdempotencyStore("locked.db"),
-            { message: "no such table: main.idempotency_records" }
+            {
+              message: expect.stringMatching(
+                /^(database is locked|no such table: main\.idempotency_records)$/
+              )
+            }
           );
 
           expect(elapsed).toBeGreaterThanOrEqual(100);
