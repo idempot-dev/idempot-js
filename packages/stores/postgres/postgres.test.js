@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import sinon from "sinon";
 import { test } from "tap";
+import { withResilience } from "@idempot/core";
 import { PostgresIdempotencyStore } from "@idempot/postgres-store";
 import { PreparedStatementPool } from "./prepared-statement-pool.js";
 import { createFakePgPool } from "./tests/pg-test-helpers.js";
@@ -526,6 +527,53 @@ test("PostgresIdempotencyStore - reports each new cause of a failed setup one ti
   );
 });
 
+/**
+ * An error with a field that a database client could add.
+ * @param {string} message
+ * @returns {Error}
+ */
+function errorWithSecret(message) {
+  return Object.assign(new Error(message), {
+    code: "XX000",
+    client: { password: "secret" }
+  });
+}
+
+test("PostgresIdempotencyStore - reports a failed setup with the full error", async (t) => {
+  const logged = t.capture(console, "error");
+  const failure = errorWithSecret("database is down");
+  const query = () => Promise.reject(failure);
+  const store = new PostgresIdempotencyStore({ pool: { query } });
+
+  await t.rejects(store.lookup("key", "fp"), failure);
+
+  const [message, error] = logged()[0].args;
+  t.equal(message, "Failed to set up the idempotency schema:");
+  t.equal(error, failure);
+});
+
+test("PostgresIdempotencyStore - the middleware reports a failed setup again", async (t) => {
+  const logged = t.capture(console, "error");
+  const query = async () => {
+    throw new Error("database is down");
+  };
+  const { store } = withResilience(
+    new PostgresIdempotencyStore({ pool: { query } }),
+    { maxRetries: 1 }
+  );
+
+  await t.rejects(store.lookup("key", "fp"), /database is down/);
+  await t.rejects(store.lookup("key", "fp"), /database is down/);
+
+  t.strictSame(
+    logged().map(({ args }) => args[0]),
+    [
+      "Failed to set up the idempotency schema:",
+      "Idempotency store lookup failed:"
+    ]
+  );
+});
+
 test("PostgresIdempotencyStore - does not report a setup that close ended", async (t) => {
   const logged = t.capture(console, "error");
   const pool = createFakePgPool();
@@ -899,6 +947,19 @@ test("PostgresIdempotencyStore - works without the indexes and reports it one ti
     /missing: idx_fingerprint, idx_expires_at/,
     { message: /lock timeout/ }
   ]);
+});
+
+test("PostgresIdempotencyStore - reports a missing index with the full error", async (t) => {
+  const logged = t.capture(console, "error");
+  const failure = errorWithSecret("canceling statement due to lock timeout");
+  const pool = createProvisionedPool(["idempotency_records"], () => {
+    throw failure;
+  });
+  const store = new PostgresIdempotencyStore({ pool });
+  await store.lookup("key", "fp");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  t.equal(logged()[0].args[1], failure);
 });
 
 test("PostgresIdempotencyStore - does not report an index that another instance created", async (t) => {
