@@ -11,10 +11,10 @@ import { toLoggable } from "./to-loggable.js";
  * @typedef {Object} ResilienceOptions
  * @property {number} [timeoutMs=500] - Limit for a full store operation. For a lookup, this includes all attempts and the delays between them
  * @property {number} [maxRetries=3] - Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt
- * @property {number} [retryDelayMs=100]
- * @property {number} [errorThresholdPercentage=50]
- * @property {number} [resetTimeoutMs=30000]
- * @property {number} [volumeThreshold=10]
+ * @property {number} [retryDelayMs=100] - Delay between lookup attempts
+ * @property {number} [errorThresholdPercentage=50] - Percentage of failed store operations that opens the circuit
+ * @property {number} [resetTimeoutMs=30000] - Time before the open circuit permits one store operation, to test for recovery
+ * @property {number} [volumeThreshold=10] - Minimum number of store operations before the circuit can open
  */
 
 /**
@@ -54,7 +54,8 @@ import { toLoggable } from "./to-loggable.js";
  * @property {CircuitListenerMethod} off - Removes a listener
  */
 
-const DEFAULT_RESILIENCE_OPTIONS = {
+/** @type {Required<ResilienceOptions>} */
+export const DEFAULT_RESILIENCE_OPTIONS = {
   timeoutMs: 500,
   maxRetries: 3,
   retryDelayMs: 100,

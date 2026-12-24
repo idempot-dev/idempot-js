@@ -1,3 +1,5 @@
+import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
+
 /**
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
  * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
@@ -38,20 +40,7 @@ const DEFAULT_OPTIONS = {
   minKeyLength: 21,
 
   /** Configuration for the circuit breaker and retry logic when interacting with the store. */
-  resilience: {
-    /** Timeout in milliseconds for a full store operation. For a lookup, this includes all attempts and the delays between them. Default is 500ms. */
-    timeoutMs: 500,
-    /** Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt. Default is 3. */
-    maxRetries: 3,
-    /** Delay in milliseconds between retry attempts. Default is 100ms. */
-    retryDelayMs: 100,
-    /** Error threshold percentage that triggers the circuit breaker. Default is 50%. */
-    errorThresholdPercentage: 50,
-    /** Time in milliseconds to wait before attempting to reset the circuit breaker. Default is 30000ms (30 seconds). */
-    resetTimeoutMs: 30000,
-    /** Minimum number of requests required before the circuit breaker can trigger. Default is 10. */
-    volumeThreshold: 10
-  }
+  resilience: { ...DEFAULT_RESILIENCE_OPTIONS }
 };
 
 export { DEFAULT_OPTIONS };
