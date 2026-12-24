@@ -34,7 +34,9 @@ async function startServer(t) {
     });
     const answer = (sql) => {
       server.queries.push(sql);
-      if (!server.replies) return;
+      if (!server.replies) {
+        return;
+      }
       if (sql.startsWith("SHOW INDEX")) {
         connection.writeError({ code: 1146, message: "No such table" });
       } else {
@@ -51,7 +53,9 @@ async function startServer(t) {
   listener.listen(0, "127.0.0.1");
   await once(listener._server, "listening");
   t.teardown(() => {
-    for (const connection of connections) connection.stream.destroy();
+    for (const connection of connections) {
+      connection.stream.destroy();
+    }
     listener.close();
   });
   server.port = listener._server.address().port;
@@ -94,7 +98,9 @@ t.test("close ends while the setup is stalled", async (t) => {
   const store = createStore(server.port);
   const claim = store.startProcessing("key", "fp", 60000);
   claim.catch(() => {});
-  while (server.queries.length === 0) await sleep(10);
+  while (server.queries.length === 0) {
+    await sleep(10);
+  }
 
   const outcome = await Promise.race([
     store.close().then(() => "closed"),
@@ -114,7 +120,9 @@ t.test("recovers from connection attempts without a reply", async (t) => {
   const proxy = net.createServer((socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
-    if (silent) return;
+    if (silent) {
+      return;
+    }
     const upstream = net.connect(options.port, options.host);
     sockets.add(upstream);
     upstream.on("error", () => {});
@@ -131,7 +139,9 @@ t.test("recovers from connection attempts without a reply", async (t) => {
   t.teardown(async () => {
     await store.pool.query(`DROP TABLE IF EXISTS \`${options.tableName}\``);
     await store.close();
-    for (const socket of sockets) socket.destroy();
+    for (const socket of sockets) {
+      socket.destroy();
+    }
     proxy.close();
   });
 
@@ -152,7 +162,9 @@ t.test("close fails when a connection attempt gets no reply", async (t) => {
   silent.listen(0, "127.0.0.1");
   await once(silent, "listening");
   t.teardown(() => {
-    for (const socket of sockets) socket.destroy();
+    for (const socket of sockets) {
+      socket.destroy();
+    }
     silent.close();
   });
   const store = new MysqlIdempotencyStore({
@@ -162,7 +174,9 @@ t.test("close fails when a connection attempt gets no reply", async (t) => {
   });
   const lookup = store.lookup("key", "fp");
   lookup.catch(() => {});
-  while (sockets.length === 0) await sleep(10);
+  while (sockets.length === 0) {
+    await sleep(10);
+  }
 
   await t.rejects(store.close(), { code: "ETIMEDOUT" });
   await t.rejects(lookup, /store is closed/);

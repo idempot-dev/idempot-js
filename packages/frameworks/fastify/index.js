@@ -94,7 +94,9 @@ function sendCachedResponse(reply, cached) {
   const { status, headers, body, text, isSentBody } =
     prepareCachedResponse(cached);
   reply.code(status).headers(headers);
-  if (!isSentBody) return reply.send(text);
+  if (!isSentBody) {
+    return reply.send(text);
+  }
 
   const { raw, send } = reply;
   const { writeHead, write, end } = raw;
@@ -118,13 +120,17 @@ function sendCachedResponse(reply, cached) {
     // A hook that changes the status without an error replaces the replay.
     if (sendCalls === 1 && reply.statusCode !== status) {
       raw.writeHead(reply.statusCode, replyHeaders);
-      for (const heldArgs of heldWrites) raw.write(...heldArgs);
+      for (const heldArgs of heldWrites) {
+        raw.write(...heldArgs);
+      }
       return raw.end(...args);
     }
     for (const name of BODY_HEADERS) {
       raw.removeHeader(name);
       delete replyHeaders[name];
-      if (headers[name] !== undefined) replyHeaders[name] = headers[name];
+      if (headers[name] !== undefined) {
+        replyHeaders[name] = headers[name];
+      }
     }
     raw.writeHead(status, replyHeaders);
     return raw.end(body);
@@ -310,7 +316,9 @@ export function idempotency(options) {
     let isSaved = false;
     const saveResponse = async () => {
       // An interrupted response closes without an end: do not save a part.
-      if (isSaved || !reply.raw.writableEnded) return;
+      if (isSaved || !reply.raw.writableEnded) {
+        return;
+      }
       isSaved = true;
       try {
         const response = readResponse();

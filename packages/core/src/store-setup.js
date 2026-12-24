@@ -82,7 +82,9 @@ export class StoreSetup {
 
       /** @param {() => void} settle */
       const end = (settle) => {
-        if (ended) return;
+        if (ended) {
+          return;
+        }
         ended = true;
         clearTimeout(timer);
         close(connection);
@@ -105,7 +107,9 @@ export class StoreSetup {
             return await attempt();
           } catch (error) {
             // Usually another instance creates the table now.
-            if (!this.#lockErrors.includes(error?.errno)) throw error;
+            if (!this.#lockErrors.includes(error?.errno)) {
+              throw error;
+            }
             lockError = error;
           }
         }
@@ -141,7 +145,9 @@ export class StoreSetup {
   #logFailure(error) {
     // Some connection errors have an empty message.
     const cause = [error.code, error.message, error.cause?.code].join();
-    if (this.#closed || cause === this.#loggedCause) return;
+    if (this.#closed || cause === this.#loggedCause) {
+      return;
+    }
     this.#loggedCause = cause;
     console.error("Failed to set up the idempotency table:", error);
   }

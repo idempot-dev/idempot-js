@@ -21,7 +21,9 @@ export function createFakeRedisClient() {
 
   /** @param {string} key */
   function read(key) {
-    if (store.expiryTimers.get(key) <= Date.now()) store.delete(key);
+    if (store.expiryTimers.get(key) <= Date.now()) {
+      store.delete(key);
+    }
     return store.get(key) ?? null;
   }
 
@@ -44,7 +46,9 @@ export function createFakeRedisClient() {
 
     ttl: sinon.fake(async (key) => {
       const expiry = store.expiryTimers.get(key);
-      if (!expiry) return -2;
+      if (!expiry) {
+        return -2;
+      }
       const remaining = Math.ceil((expiry - Date.now()) / 1000);
       return remaining > 0 ? remaining : -2;
     }),
@@ -61,7 +65,9 @@ export function createFakeRedisClient() {
         key,
         ttlSeconds
       ) => {
-        if (read(recordKey)) return "exists";
+        if (read(recordKey)) {
+          return "exists";
+        }
         const expiresAt = Date.now() + ttlSeconds * 1000;
         store.set(recordKey, record);
         store.set(indexKey, key);

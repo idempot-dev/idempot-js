@@ -59,6 +59,8 @@ export async function waitForIdempotencyRecordComplete(
       `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
       [key]
     );
-    if (records.rows[0]?.status === "complete") return;
+    if (records.rows[0]?.status === "complete") {
+      return;
+    }
   }
 }

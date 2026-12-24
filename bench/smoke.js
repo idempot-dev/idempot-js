@@ -56,7 +56,9 @@ const resultsBefore = fs.readFileSync(RESULTS_PATH, "utf8");
 function parseMetricLines(stdout) {
   const parsed = [];
   for (const line of stdout.split("\n")) {
-    if (!line.startsWith("METRIC ")) continue;
+    if (!line.startsWith("METRIC ")) {
+      continue;
+    }
     const eq = line.indexOf("=");
     if (eq === -1) {
       parsed.push({ name: "", value: "", line });

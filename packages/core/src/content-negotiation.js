@@ -70,7 +70,9 @@ export function selectResponseFormat(acceptHeader) {
     if (type.endsWith("/*")) {
       const prefix = type.slice(0, -1);
       const match = SUPPORTED_FORMATS.find((fmt) => fmt.startsWith(prefix));
-      if (match) return match;
+      if (match) {
+        return match;
+      }
     }
   }
 

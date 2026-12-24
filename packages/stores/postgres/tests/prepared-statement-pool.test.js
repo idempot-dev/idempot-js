@@ -26,7 +26,9 @@ function createFakeClient({
     },
     query: async (_config) => {
       calls.query += 1;
-      if (queryError) throw queryError;
+      if (queryError) {
+        throw queryError;
+      }
       return queryResult;
     }
   };
@@ -360,7 +362,9 @@ test("PreparedStatementPool - least-busy scan prefers the less loaded client", a
   t.equal(clients[0].calls.query, 2, "a served two queries");
   t.equal(clients[1].calls.query, 2, "b served the fourth query");
 
-  for (const release of pending) release();
+  for (const release of pending) {
+    release();
+  }
   t.same(await first, { rows: [] });
   t.same(await second, { rows: [] });
   t.same(await third, { rows: [] });

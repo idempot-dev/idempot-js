@@ -172,7 +172,9 @@ test("StoreSetup - operations share one setup until it fails", async (t) => {
   start.resolves();
 
   const first = [setup.ready(start), setup.ready(start)];
-  for (const operation of first) await t.rejects(operation, /down/);
+  for (const operation of first) {
+    await t.rejects(operation, /down/);
+  }
   t.equal(start.callCount, 1);
 
   await Promise.all([setup.ready(start), setup.ready(start)]);

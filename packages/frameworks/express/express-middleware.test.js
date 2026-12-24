@@ -370,14 +370,20 @@ runAdapterTests({
     const app = express();
     app.set("env", "test");
     app.post("/test", middleware, (_req, res) => {
-      if (error) throw new Error(error);
+      if (error) {
+        throw new Error(error);
+      }
       res.status(status);
       for (const [name, value] of Object.entries(headers)) {
         res.setHeader(name, value);
       }
-      if (chunks) Readable.from(chunks).pipe(res);
-      else if (body === null) res.end();
-      else res.send(body);
+      if (chunks) {
+        Readable.from(chunks).pipe(res);
+      } else if (body === null) {
+        res.end();
+      } else {
+        res.send(body);
+      }
     });
     return serve(app);
   },

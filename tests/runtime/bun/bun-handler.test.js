@@ -27,7 +27,9 @@ test("keeps original cookies without storing them", async () => {
       "content-type": "text/plain",
       "x-test": "sent"
     });
-    for (const cookie of TEST_COOKIES) headers.append("SeT-CoOkIe", cookie);
+    for (const cookie of TEST_COOKIES) {
+      headers.append("SeT-CoOkIe", cookie);
+    }
     return new Response("sent response", { status: 201, headers });
   });
 

@@ -89,7 +89,9 @@ export function createFakeMysqlPool() {
     __insertError: null,
 
     query: sinon.fake(async (sql, params = []) => {
-      if (pool.end.called) throw new Error("The pool is closed");
+      if (pool.end.called) {
+        throw new Error("The pool is closed");
+      }
       const parsed = parseSql(sql);
 
       if (!parsed) {

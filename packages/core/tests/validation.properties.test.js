@@ -499,11 +499,15 @@ test("validateIdempotencyOptions - store must have required methods", async (t) 
       }),
       (partialStore) => {
         const store = {};
-        if (partialStore.lookup !== null) store.lookup = partialStore.lookup;
-        if (partialStore.startProcessing !== null)
+        if (partialStore.lookup !== null) {
+          store.lookup = partialStore.lookup;
+        }
+        if (partialStore.startProcessing !== null) {
           store.startProcessing = partialStore.startProcessing;
-        if (partialStore.complete !== null)
+        }
+        if (partialStore.complete !== null) {
           store.complete = partialStore.complete;
+        }
 
         try {
           validateIdempotencyOptions({ store });

@@ -19,7 +19,9 @@ for (const [name, body, stored, marker] of [
       headers: { "x-test": "sent" },
       body
     });
-    if (stored !== null) t.equal(record.body, stored);
+    if (stored !== null) {
+      t.equal(record.body, stored);
+    }
     t.equal(record.headers[MARKER], marker);
 
     const replay = prepareCachedResponse(record);

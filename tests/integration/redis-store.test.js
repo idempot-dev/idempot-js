@@ -109,7 +109,9 @@ t.test(
       before = await redisTimeMs(observer);
       await store.startProcessing("a", "fa", 60001);
       after = await redisTimeMs(observer);
-      if (after >= before && after - before < 500) break;
+      if (after >= before && after - before < 500) {
+        break;
+      }
     }
     if (after < before || after - before >= 500) {
       t.fail(
@@ -238,7 +240,9 @@ for (const resend of [true, false]) {
       let claimCommands = 0;
       const sendCommand = client.sendCommand.bind(client);
       client.sendCommand = (command, ...args) => {
-        if (command.name === "eval") claimCommands++;
+        if (command.name === "eval") {
+          claimCommands++;
+        }
         return sendCommand(command, ...args);
       };
 

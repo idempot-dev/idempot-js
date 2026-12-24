@@ -250,7 +250,9 @@ runAdapterTests({
     const app = new Hono();
     app.onError((err, c) => c.text(err.message, 500));
     app.post("/test", middleware, (c) => {
-      if (error) throw new Error(error);
+      if (error) {
+        throw new Error(error);
+      }
       return c.body(
         chunks ? ReadableStream.from(chunks) : body,
         status,

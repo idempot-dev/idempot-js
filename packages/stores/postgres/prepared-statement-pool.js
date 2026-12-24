@@ -111,7 +111,9 @@ export class PreparedStatementPool {
       }
       // Many error codes can mean a lost connection, so the code does not
       // decide if the caller falls back.
-      if (!statement.repeatable) throw error;
+      if (!statement.repeatable) {
+        throw error;
+      }
       return null;
     }
     entry.inFlight -= 1;

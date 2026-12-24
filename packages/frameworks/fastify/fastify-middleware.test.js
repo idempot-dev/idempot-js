@@ -245,7 +245,9 @@ for (const [name, addHook] of Object.entries({
     ),
   "throws on a replay": (app) =>
     app.addHook("onSend", async (_request, reply) => {
-      if (reply.hasHeader("x-idempotent-replayed")) throw new Error("failed");
+      if (reply.hasHeader("x-idempotent-replayed")) {
+        throw new Error("failed");
+      }
     }),
   "returns a stream that fails on a replay": (app) =>
     app.addHook("onSend", async (_request, reply, payload) =>
@@ -285,7 +287,9 @@ test("fastify - an onSend hook that changes the status replaces a replay", async
   );
   const app = Fastify();
   app.addHook("onSend", async (_request, reply, payload) => {
-    if (!reply.hasHeader("x-idempotent-replayed")) return payload;
+    if (!reply.hasHeader("x-idempotent-replayed")) {
+      return payload;
+    }
     reply.code(403).removeHeader("content-length");
     return Readable.from(["not ", "allowed"]);
   });
@@ -306,7 +310,9 @@ runAdapterTests({
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = Fastify();
     app.post("/test", { preHandler: middleware }, (_request, reply) => {
-      if (error) throw new Error(error);
+      if (error) {
+        throw new Error(error);
+      }
       reply
         .code(status)
         .headers(headers)
