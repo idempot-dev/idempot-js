@@ -1,5 +1,7 @@
 import { DEFAULT_OPTIONS } from "./default-options.js";
 
+/** @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions */
+
 const KNOWN_OPTIONS = Object.keys(DEFAULT_OPTIONS);
 
 /**
@@ -184,14 +186,7 @@ function validateResilienceOptions(resilience) {
 
 /**
  * Validates idempotency options
- * @param {Object} options
- * @param {boolean} [options.required]
- * @param {number} [options.ttlMs]
- * @param {string[]} [options.excludeFields]
- * @param {Object} [options.store]
- * @param {number} [options.minKeyLength]
- * @param {number} [options.maxKeyLength]
- * @param {Object} [options.resilience]
+ * @param {Partial<Record<keyof IdempotencyOptions, unknown>>} [options]
  * @throws {Error} if any option is invalid
  */
 export function validateIdempotencyOptions(options = {}) {
