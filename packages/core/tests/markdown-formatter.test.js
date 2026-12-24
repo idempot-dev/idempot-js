@@ -1,76 +1,75 @@
-import { describe, it } from "node:test";
-import assert from "node:assert";
+import { test } from "tap";
 import { formatAsMarkdown } from "../src/markdown-formatter.js";
 
-describe("markdown-formatter", () => {
-  it("should format problem JSON as markdown with YAML frontmatter", () => {
-    const problem = {
-      type: "https://example.com/probs/out-of-credit",
-      title: "You do not have enough credit",
-      detail: "Your current balance is 30",
-      status: 403,
-      instance: "urn:uuid:test-123",
-      retryable: false
-    };
+test("markdown-formatter - format problem JSON as markdown with YAML frontmatter", (t) => {
+  const problem = {
+    type: "https://example.com/probs/out-of-credit",
+    title: "You do not have enough credit",
+    detail: "Your current balance is 30",
+    status: 403,
+    instance: "urn:uuid:test-123",
+    retryable: false
+  };
 
-    const result = formatAsMarkdown(problem);
+  const result = formatAsMarkdown(problem);
 
-    assert.ok(result.startsWith("---\n"));
-    assert.ok(
-      result.includes('type: "https://example.com/probs/out-of-credit"')
-    );
-    assert.ok(result.includes("status: 403"));
-    assert.ok(result.includes('instance: "urn:uuid:test-123"'));
-    assert.ok(result.includes("retryable: false"));
-    assert.ok(result.includes("# You do not have enough credit"));
-    assert.ok(result.includes("## What Happened"));
-    assert.ok(result.includes("Your current balance is 30"));
-  });
+  t.ok(result.startsWith("---\n"));
+  t.ok(result.includes('type: "https://example.com/probs/out-of-credit"'));
+  t.ok(result.includes("status: 403"));
+  t.ok(result.includes('instance: "urn:uuid:test-123"'));
+  t.ok(result.includes("retryable: false"));
+  t.ok(result.includes("# You do not have enough credit"));
+  t.ok(result.includes("## What Happened"));
+  t.ok(result.includes("Your current balance is 30"));
+  t.end();
+});
 
-  it("should include retryable guidance", () => {
-    const problem = {
-      type: "https://example.com/probs/rate-limited",
-      title: "Rate limited",
-      detail: "Too many requests",
-      status: 429,
-      instance: "urn:uuid:test-456",
-      retryable: true
-    };
+test("markdown-formatter - include retryable guidance", (t) => {
+  const problem = {
+    type: "https://example.com/probs/rate-limited",
+    title: "Rate limited",
+    detail: "Too many requests",
+    status: 429,
+    instance: "urn:uuid:test-456",
+    retryable: true
+  };
 
-    const result = formatAsMarkdown(problem);
+  const result = formatAsMarkdown(problem);
 
-    assert.ok(result.includes("retryable: true"));
-    assert.ok(result.includes("Wait and retry"));
-  });
+  t.ok(result.includes("retryable: true"));
+  t.ok(result.includes("Wait and retry"));
+  t.end();
+});
 
-  it("should include non-retryable guidance", () => {
-    const problem = {
-      type: "https://example.com/probs/invalid-key",
-      title: "Invalid key",
-      detail: "Key format is wrong",
-      status: 400,
-      instance: "urn:uuid:test-789",
-      retryable: false
-    };
+test("markdown-formatter - include non-retryable guidance", (t) => {
+  const problem = {
+    type: "https://example.com/probs/invalid-key",
+    title: "Invalid key",
+    detail: "Key format is wrong",
+    status: 400,
+    instance: "urn:uuid:test-789",
+    retryable: false
+  };
 
-    const result = formatAsMarkdown(problem);
+  const result = formatAsMarkdown(problem);
 
-    assert.ok(result.includes("retryable: false"));
-    assert.ok(result.includes("Correct the issue"));
-  });
+  t.ok(result.includes("retryable: false"));
+  t.ok(result.includes("Correct the issue"));
+  t.end();
+});
 
-  it("should include idempotency_key when present", () => {
-    const problem = {
-      type: "https://example.com/probs/conflict",
-      title: "Conflict",
-      status: 409,
-      instance: "urn:uuid:test-abc",
-      retryable: false,
-      idempotency_key: "my-key-123"
-    };
+test("markdown-formatter - include idempotency_key when present", (t) => {
+  const problem = {
+    type: "https://example.com/probs/conflict",
+    title: "Conflict",
+    status: 409,
+    instance: "urn:uuid:test-abc",
+    retryable: false,
+    idempotency_key: "my-key-123"
+  };
 
-    const result = formatAsMarkdown(problem);
+  const result = formatAsMarkdown(problem);
 
-    assert.ok(result.includes('idempotency_key: "my-key-123"'));
-  });
+  t.ok(result.includes('idempotency_key: "my-key-123"'));
+  t.end();
 });
