@@ -32,7 +32,7 @@ This library uses JavaScript with JSDoc comments for type information. Each pack
 TypeScript picks them up automatically via the `types` field in each `package.json`.
 
 ```typescript
-import { idempotency } from "@idempot/core";
+import type { IdempotencyStore } from "@idempot/core";
 ```
 
 The declarations are generated at publish time to ensure types match the published version.
