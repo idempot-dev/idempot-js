@@ -20,6 +20,16 @@ export function createNodeMysqlStore(tableName = "idempotency_records") {
   return store;
 }
 
+/**
+ * Drop the table of a store and close the store.
+ * @param {MysqlIdempotencyStore} store
+ * @returns {Promise<void>}
+ */
+export async function removeNodeMysqlStore(store) {
+  await store.pool.query(`DROP TABLE IF EXISTS \`${store.tableName}\``);
+  await store.close();
+}
+
 export async function waitForIdempotencyRecordComplete(
   store,
   key,

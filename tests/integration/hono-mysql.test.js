@@ -7,6 +7,7 @@ import { generateTableName } from "./shared/mysql-helpers.js";
 import { makeRequest } from "./shared/request.js";
 import {
   createNodeMysqlStore,
+  removeNodeMysqlStore,
   waitForIdempotencyRecordComplete
 } from "./shared/mysql.js";
 import { createLostRaceStore } from "./shared/lost-race-store.js";
@@ -45,7 +46,7 @@ t.beforeEach(async (t) => {
 });
 
 t.afterEach(async (t) => {
-  await t.context.store.close();
+  await removeNodeMysqlStore(t.context.store);
   t.context.server.close();
 });
 
