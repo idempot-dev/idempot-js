@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { test } from "tap";
 import { withResilience, IdempotencyKeyExistsError } from "@idempot/core";
 
@@ -852,11 +853,12 @@ test("withResilience - logs a rejection that is not an error object", async (t) 
       fail("first"),
       fail("second"),
       fail({ message: "first" }),
-      fail({ message: "second" })
+      fail({ message: "second" }),
+      fail({ reason: "third" })
     ]
   });
 
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     await lookup();
   }
 
@@ -864,9 +866,33 @@ test("withResilience - logs a rejection that is not an error object", async (t) 
     [LOOKUP_FAILED, undefined],
     [LOOKUP_FAILED, "first"],
     [LOOKUP_FAILED, "second"],
-    [LOOKUP_FAILED, { message: "first" }],
-    [LOOKUP_FAILED, { message: "second" }]
+    [LOOKUP_FAILED, new Error("first")],
+    [LOOKUP_FAILED, new Error("second")],
+    [LOOKUP_FAILED, new Error("[object Object]")]
   ]);
+});
+
+test("withResilience - logs no other fields of the error", async (t) => {
+  const command = { name: "auth", args: ["secret-password"] };
+  const denied = Object.assign(new Error("WRONGPASS"), {
+    code: "DENIED",
+    command
+  });
+  const wrapped = Object.assign(new Error("lookup failed"), { command });
+  wrapped.cause = denied;
+  denied.cause = wrapped;
+  const { lookup, logged } = loggingFixture(t, { lookup: [fail(wrapped)] });
+
+  await lookup();
+
+  const [[message, error]] = logged();
+  t.equal(message, LOOKUP_FAILED);
+  t.equal(error.stack, wrapped.stack);
+  t.equal(error.cause.message, "WRONGPASS");
+  t.equal(error.cause.code, "DENIED");
+  t.equal(error.cause.stack, denied.stack);
+  t.notMatch(inspect(error, { depth: Infinity }), "secret-password");
+  t.equal(wrapped.command, command, "the error of the store does not change");
 });
 
 test("withResilience - leaves the log of a failed complete to the adapter", async (t) => {
