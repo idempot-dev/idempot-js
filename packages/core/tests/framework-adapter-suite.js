@@ -60,6 +60,14 @@ export function runAdapterTests(adapter) {
     );
   });
 
+  test(`${adapter.name} - throws when options are not provided`, async (t) => {
+    t.throws(
+      () => adapter.createMiddleware(),
+      /IdempotencyStore must be provided/i,
+      "should throw error about store"
+    );
+  });
+
   // Test: GET pass-through
   test(`${adapter.name} - GET requests pass through without idempotency processing`, async (t) => {
     const store = adapter.createStore();
