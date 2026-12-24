@@ -252,16 +252,54 @@ async function logOfFailedLookups(t, runSetup, duration) {
   return log.args.map(([message, error]) => `${message} ${error.message}`);
 }
 
-test("StoreSetup - the store and the middleware log the same failure", async (t) => {
+test("StoreSetup - the middleware does not log a failure that the store logged", async (t) => {
   const log = await logOfFailedLookups(
     t,
     () => Promise.reject(new Error("denied")),
     0
   );
 
-  t.strictSame(log, [
-    "Failed to set up the idempotency table: denied",
-    "Idempotency store lookup failed: denied"
+  t.strictSame(log, ["Failed to set up the idempotency table: denied"]);
+});
+
+test("StoreSetup - the middleware logs a failure after the setup", async (t) => {
+  const { log, setup } = setupFixture(t);
+  const outcomes = [new Error("denied"), undefined];
+  const { store } = withResilience(
+    {
+      async lookup() {
+        await setup.ready(async () => {
+          const error = outcomes.shift();
+          if (error) {
+            throw error;
+          }
+        });
+        throw new Error("denied");
+      }
+    },
+    { maxRetries: 1 }
+  );
+
+  await t.rejects(store.lookup("key", "fp"));
+  await t.rejects(store.lookup("key", "fp"));
+
+  t.strictSame(
+    log.args.map(([message]) => message),
+    [
+      "Failed to set up the idempotency table:",
+      "Idempotency store lookup failed:"
+    ]
+  );
+});
+
+test("StoreSetup - a setup can fail with a value that is not an object", async (t) => {
+  const { log, setup } = setupFixture(t);
+
+  const failure = setup.ready(() => Promise.reject("denied"));
+
+  t.equal(await failure.catch((error) => error), "denied");
+  t.strictSame(log.args, [
+    ["Failed to set up the idempotency table:", "denied"]
   ]);
 });
 
