@@ -204,6 +204,36 @@ function createApp(store) {
   return app;
 }
 
+/**
+ * Test the operations that depend on the number of rows that a statement wrote.
+ * @param {() => BunSqlIdempotencyStore} getStore
+ */
+function testRowCounts(getStore) {
+  const response = { status: 200, headers: {}, body: "ok" };
+
+  test("claim of an expired row", async () => {
+    const store = getStore();
+    await store.startProcessing("key", "old", -1000);
+
+    await expect(store.startProcessing("key", "new", 60000)).rejects.toThrow(
+      "Idempotency key already exists: key"
+    );
+    expect((await store.lookup("key", "new")).byKey.fingerprint).toBe("new");
+  });
+
+  test("complete without a record", async () => {
+    await expect(getStore().complete("key", response)).resolves.toBeUndefined();
+  });
+
+  test("complete two times with the same response", async () => {
+    const store = getStore();
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", response);
+
+    await expect(store.complete("key", response)).resolves.toBeUndefined();
+  });
+}
+
 describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   let server;
   let port;
@@ -251,6 +281,8 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
     server.close();
   });
+
+  testRowCounts(() => store);
 
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();
@@ -832,6 +864,8 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     await mysqlConnection.end();
     server.close();
   });
+
+  testRowCounts(() => store);
 
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();
