@@ -79,13 +79,15 @@ export class PreparedStatementPool {
    * Run a named statement on the next ready client. pg prepares the
    * statement lazily on its first use per client.
    *
-   * @param {{name: string, text: string, values: any[]}} statement
+   * @param {{name: string, text: string, values: any[], repeatable?: boolean}} statement -
+   *   repeatable if a second run has the same result as one run
    * @returns {Promise<{rows: any[], rowCount?: number} | null>} the query
-   *   result, or null when no client is ready or the client failed (caller
-   *   must fall back to its regular pool)
+   *   result, or null when no client is ready or the client failed in a
+   *   repeatable statement (caller must fall back to its regular pool)
    * @throws {Error} rethrows server-class statement errors (pg rejections
    *   carrying a five-character SQLSTATE in error.code) without retiring
-   *   the client, so the caller sees the real error
+   *   the client, so the caller sees the real error. Also rethrows when the
+   *   client failed in a statement that is not repeatable
    */
   async query(statement) {
     const entry = this.#nextReady();
@@ -110,11 +112,12 @@ export class PreparedStatementPool {
       ) {
         throw error;
       }
-      // Connection-level failures retire the client; the caller falls
-      // back to its regular pool, which surfaces the real error.
+      // Connection-level failures retire the client.
       entry.ready = false;
       this.#retire(entry);
       entry.client.end().catch(() => {});
+      // The server possibly ran the statement before the connection failed.
+      if (!statement.repeatable) throw error;
       return null;
     }
     entry.inFlight -= 1;

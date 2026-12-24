@@ -116,7 +116,7 @@ test("PreparedStatementPool - round-robins across ready clients", async (t) => {
   t.end();
 });
 
-test("PreparedStatementPool - failed query retires the client and falls back", async (t) => {
+test("PreparedStatementPool - failed repeatable query retires the client and falls back", async (t) => {
   const failing = createFakeClient({ queryError: new Error("conn lost") });
   const healthy = createFakeClient();
   const clients = [failing, healthy];
@@ -126,7 +126,7 @@ test("PreparedStatementPool - failed query retires the client and falls back", a
   });
   await flush();
 
-  const result = await pool.query(STATEMENT);
+  const result = await pool.query({ ...STATEMENT, repeatable: true });
   t.equal(result, null, "failing client must signal fallback with null");
   t.equal(failing.calls.end, 1, "retired client should be closed");
   t.equal(healthy.calls.query, 0, "failure must not touch other clients");
@@ -191,8 +191,7 @@ test("PreparedStatementPool - errno-coded connection errors still retire the cli
   });
   await flush();
 
-  const result = await pool.query(STATEMENT);
-  t.equal(result, null, "connection failure must signal fallback");
+  await t.rejects(pool.query(STATEMENT), connLost);
   t.equal(failing.calls.end, 1, "connection-failed client is closed");
 
   await pool.end();
