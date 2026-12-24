@@ -1,6 +1,7 @@
 import { test } from "tap";
 import { generateFingerprint } from "../src/fingerprint.js";
 import { IdempotencyKeyExistsError } from "../src/errors.js";
+import { trackCompletion } from "./replay-test-stores.js";
 
 /**
  * Validates adapter interface
@@ -20,6 +21,88 @@ function validateAdapter(adapter) {
   if (typeof adapter.createStore !== "function") {
     throw new Error("Adapter must have a 'createStore' function");
   }
+  if (typeof adapter.createReplayApp !== "function") {
+    throw new Error("Adapter must have a 'createReplayApp' function");
+  }
+}
+
+/** The start of a PNG file. It has bytes that are not valid UTF-8, and NUL. */
+const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000dff", "hex");
+
+/**
+ * The responses that a replay must reproduce. Each adapter sends them with the
+ * native API of its framework.
+ *
+ * - `body` is one string or Buffer, or null for a response without a body.
+ * - `chunks` is a body to send as a stream.
+ * - `error` is a message to throw from the handler.
+ */
+const REPLAY_CASES = {
+  "JSON text": {
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: '{"id":"é"}'
+  },
+  "binary data": { headers: { "content-type": "image/png" }, body: PNG_BYTES },
+  "text with a NUL character": {
+    headers: { "content-type": "text/plain; charset=utf-8" },
+    body: "a\0b"
+  },
+  "text with a byte order mark": {
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: Buffer.concat([Buffer.from("efbbbf", "hex"), Buffer.from("id,name")])
+  },
+  "text without a charset": {
+    headers: { "content-type": "text/plain" },
+    chunks: [Buffer.from("plain")]
+  },
+  "a stream of text": {
+    headers: { "content-type": "text/plain; charset=utf-8" },
+    chunks: [Buffer.from("first "), Buffer.from("second")]
+  },
+  "a stream of binary data": {
+    headers: { "content-type": "image/png" },
+    chunks: [PNG_BYTES.subarray(0, 5), PNG_BYTES.subarray(5)]
+  },
+  "a stream without a content type": { chunks: [Buffer.from("untyped")] },
+  "an empty body": { body: null },
+  "status 204": { status: 204, body: null },
+  "an error from the handler": { error: "handler failed" }
+};
+
+/**
+ * Send the same request twice, the second time after the store has the
+ * response of the first.
+ * @param {Object} adapter
+ * @param {Object} response - One of REPLAY_CASES
+ * @returns {Promise<{first: Object, replay: Object}>}
+ */
+async function sendTwice(adapter, response) {
+  const sqlStore = adapter.createStore();
+  const { store, completed } = trackCompletion(sqlStore);
+  const app = await adapter.createReplayApp(
+    adapter.createMiddleware({ store }),
+    { status: 200, headers: {}, ...response }
+  );
+  try {
+    const first = await app.post("fidelity-key-123456789");
+    await completed;
+    return { first, replay: await app.post("fidelity-key-123456789") };
+  } finally {
+    await app.close();
+    await sqlStore.close();
+  }
+}
+
+/**
+ * The parts of a response that a replay must keep.
+ * @param {{status: number, headers: Object, body: Buffer}} response
+ */
+function comparable({ status, headers, body }) {
+  return {
+    status,
+    contentType: headers["content-type"],
+    body: body.toString("latin1")
+  };
 }
 
 /**
@@ -47,9 +130,27 @@ function normalizeResponse(response) {
  * @param {string} adapter.name - Framework name (e.g., "hono")
  * @param {Function} adapter.setup - Returns { mount, request, teardown }
  * @param {Function} adapter.createMiddleware - (options) => middleware
+ * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
+ *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
+ * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
+ * @param {Object} [adapter.replayDefects] - What a replay has in place of the
+ *   first response, by the name of the case
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
+
+  for (const [name, response] of Object.entries(REPLAY_CASES)) {
+    if (adapter.unsupportedReplays?.includes(name)) continue;
+
+    test(`${adapter.name} - replays ${name}`, async (t) => {
+      const { first, replay } = await sendTwice(adapter, response);
+
+      t.equal(first.headers["x-idempotent-replayed"], undefined);
+      const defect = adapter.replayDefects?.[name];
+      if (defect) t.match(comparable(replay), defect);
+      else t.same(comparable(replay), comparable(first));
+    });
+  }
 
   // Test: Store validation
   test(`${adapter.name} - throws when store is not provided`, async (t) => {

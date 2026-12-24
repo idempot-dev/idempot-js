@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { RACE_KEY } from "../../../packages/core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  trackCompletion,
   TEST_COOKIES,
   replayTestStores
 } from "../../../packages/core/tests/replay-test-stores.js";
 import { idempotency } from "../../../packages/frameworks/bun/index.js";
+import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
 
 function postRequest() {
   return new Request("http://localhost/test", {
@@ -50,5 +52,40 @@ for (const [scenario, store] of replayTestStores()) {
     expect(res.headers.get("x-test")).toBe("cached");
     expect(res.headers.get("x-idempotent-replayed")).toBe("true");
     expect(res.headers.getSetCookie()).toEqual([]);
+  });
+}
+
+for (const [name, { status, body, type }] of Object.entries({
+  "binary data": {
+    status: 200,
+    body: Buffer.from("89504e470d0a1a0a0000000dff", "hex"),
+    type: "image/png"
+  },
+  "status 204": { status: 204, body: null }
+})) {
+  test(`replays ${name}`, async () => {
+    const { store, completed } = trackCompletion(
+      new BunSqlIdempotencyStore("sqlite://:memory:")
+    );
+    const handler = idempotency({ store })(
+      async () =>
+        new Response(body, {
+          status,
+          headers: type ? { "content-type": type } : {}
+        })
+    );
+
+    const first = await handler(postRequest());
+    await completed;
+    const replay = await handler(postRequest());
+
+    expect(replay.headers.get("x-idempotent-replayed")).toBe("true");
+    expect(replay.status).toBe(status);
+    expect(replay.headers.get("content-type")).toBe(
+      first.headers.get("content-type")
+    );
+    // The adapter stores the body as text, so invalid UTF-8 becomes U+FFFD.
+    const text = await first.text();
+    expect(await replay.bytes()).toEqual(new Uint8Array(Buffer.from(text)));
   });
 }
