@@ -1037,7 +1037,14 @@ export function runAdapterTests(adapter) {
   test(`${adapter.name} - exposes circuit breaker`, async (t) => {
     const store = adapter.createStore();
     const middleware = adapter.createMiddleware({ store });
-    t.ok(middleware.circuit, "should expose circuit breaker");
+    const { circuit } = middleware;
+    t.ok(circuit, "should expose circuit breaker");
+    t.equal(circuit.closed, true, "closed should give the state");
+    t.equal(circuit.opened, false, "opened should give the state");
+    t.equal(circuit.halfOpen, false, "halfOpen should give the state");
+    t.type(circuit.status, "object", "status should not be a state name");
+    t.equal(circuit.status.stats.fires, 0, "status should contain the stats");
+    t.equal(circuit.stats.fires, 0, "stats should contain the counts");
   });
 
   // Test: String response body with caching
