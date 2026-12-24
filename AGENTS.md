@@ -33,6 +33,8 @@ Run `pnpm run test:verify-coverage` before committing. When trying to learn whic
 
 **Important:** The codebase is in JavaScript. TypeScript definitions are offered as a convenience to consumers of the library. No code should be written in TypeScript
 
+**Fix a wrong type at its source.** If a value has the wrong type, correct the JSDoc of the function that returns it. Use an inline cast (`/** @type {X} */ (value)`) only when the type is not ours to fix, for example when a third-party type is wrong or too wide.
+
 ## Containerization
 
 This project uses **apple/container** (not Docker) for containerized tests.
