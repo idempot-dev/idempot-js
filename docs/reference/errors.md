@@ -108,6 +108,8 @@ Returned when a request with the same idempotency key is already being processed
 
 One case behaves differently. If the record for the key expired before the retry arrived, the claim reclaims the expired row and the retry is processed as a new request: the response is executed again and cached under the same key. No `409` is involved. See [Record Retention](../guide/configuration.md#record-retention) for the expiry policy.
 
+If every retry returns this error, the stored record can be damaged, for example after a manual edit or a partial restore. The middleware then logs the warning `The idempotency record cannot be replayed:` with the `key`, the `status` of the record and the `instance` of the error response. The error continues until the record expires. If you delete the record, the next retry runs the handler again, so first make sure that the original request did not take effect.
+
 **Fingerprint Conflict**
 
 Returned when a different idempotency key was used for the same request payload.

@@ -740,7 +740,8 @@ export function runAdapterTests(adapter) {
     "complete status and no response": { status: "complete" }
   };
   for (const [description, fields] of Object.entries(unusableRecords)) {
-    test(`${adapter.name} - record with ${description} returns 409`, async (t) => {
+    test(`${adapter.name} - record with ${description} returns 409 and logs a warning`, async (t) => {
+      const logged = t.capture(console, "warn");
       const store = {
         lookup: async (key, fingerprint) => ({
           byKey: { key, fingerprint, ...fields },
@@ -772,10 +773,57 @@ export function runAdapterTests(adapter) {
 
       t.equal(response.status, 409, "should return a conflict");
       t.equal(callCount, 0, "handler should not be called");
+      t.match(
+        logged().map(({ args }) => args),
+        [
+          [
+            "The idempotency record cannot be replayed:",
+            {
+              key: "test-key-123456789012",
+              status: fields.status,
+              instance: response.body.instance
+            }
+          ]
+        ],
+        "should log one warning that identifies the record"
+      );
 
       await teardown();
     });
   }
+
+  // Test: The record expires between the claim and the second lookup
+  test(`${adapter.name} - lost claim without a record returns 409 and logs no warning`, async (t) => {
+    const logged = t.capture(console, "warn");
+    const store = {
+      lookup: async () => ({ byKey: null, byFingerprint: null }),
+      startProcessing: async () => {
+        throw new IdempotencyKeyExistsError();
+      },
+      complete: async () => {}
+    };
+
+    const { mount, request, teardown } = await adapter.setup();
+    const middleware = adapter.createMiddleware({ store });
+
+    mount("POST", "/test", middleware, async (req, res) => {
+      return res.send({ message: "created" });
+    });
+
+    const response = normalizeResponse(
+      await request({
+        method: "POST",
+        path: "/test",
+        headers: { "idempotency-key": "test-key-123456789012" },
+        body: { data: "test" }
+      })
+    );
+
+    t.equal(response.status, 409, "should return a conflict");
+    t.same(logged(), [], "should not log a warning");
+
+    await teardown();
+  });
 
   // Test: An unusable record that expires between the lookup and the claim
   test(`${adapter.name} - unusable record with a successful claim runs the handler`, async (t) => {
