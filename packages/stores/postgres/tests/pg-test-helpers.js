@@ -62,6 +62,7 @@ export function createFakePgPool() {
     __insertError: null,
 
     query: sinon.fake(async (statement, params = []) => {
+      if (pool.end.called) throw new Error("The pool is closed");
       const sql = statement.text ?? statement;
       const parsed = parseSql(sql);
 
