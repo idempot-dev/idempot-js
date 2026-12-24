@@ -1,6 +1,4 @@
-import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
-import net from "node:net";
 
 const require = createRequire(import.meta.url);
 const { Pool } = require("pg");
@@ -8,11 +6,9 @@ const mysql = require("mysql2/promise");
 import { Redis } from "ioredis";
 import { readPort } from "./env.js";
 import { POSTGRES_PORT } from "./postgres.js";
-import { DEFAULT_REDIS_PORT, REDIS_PORT } from "./redis.js";
+import { REDIS_PORT } from "./redis.js";
 
 const MYSQL_PORT = readPort("MYSQL_PORT", 3307);
-const MAX_RETRIES = 30;
-const RETRY_INTERVAL_MS = 1000;
 
 function log(message) {
   console.log(`[prereqs] ${message}`);
@@ -26,89 +22,8 @@ function describeError(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
-function checkContainerCommand() {
-  try {
-    execSync("command -v container", { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function checkContainerService() {
-  try {
-    const output = execSync("container system status", { encoding: "utf8" });
-    return output.includes("running");
-  } catch {
-    return false;
-  }
-}
-
-function checkPort(port, host = "127.0.0.1") {
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    socket.setTimeout(1000);
-    socket.on("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.on("timeout", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.on("error", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.connect(port, host);
-  });
-}
-
-async function checkPostgres() {
-  return checkPort(POSTGRES_PORT);
-}
-
-async function checkRedis() {
-  return checkPort(REDIS_PORT);
-}
-
-async function checkMysql() {
-  return checkPort(MYSQL_PORT);
-}
-
-async function waitForPostgres(maxRetries = MAX_RETRIES) {
-  for (let i = 0; i < maxRetries; i++) {
-    if (await checkPostgres()) {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
-  }
-  return false;
-}
-
-async function waitForRedis(maxRetries = MAX_RETRIES) {
-  for (let i = 0; i < maxRetries; i++) {
-    if (await checkRedis()) {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
-  }
-  return false;
-}
-
-async function waitForMysql(maxRetries = MAX_RETRIES) {
-  for (let i = 0; i < maxRetries; i++) {
-    if (await checkMysql()) {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, RETRY_INTERVAL_MS));
-  }
-  return false;
-}
-
-// A container can publish its port before the service accepts connections, so
-// each verifier retries. Without this the first integration run after a cold
-// start fails on a transient "starting up" error.
+// container.sh waits for its own servers. The retries are for other servers,
+// which can still be starting.
 async function verifyPostgresConnection(maxRetries = 10) {
   let lastError;
   for (let i = 0; i < maxRetries; i++) {
@@ -186,81 +101,8 @@ async function verifyMysqlConnection(maxRetries = 10) {
   return false;
 }
 
-async function startContainers() {
-  log("Attempting to start containers...");
-  try {
-    execSync("npm run test:container:start", {
-      stdio: "inherit",
-      cwd: process.cwd()
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function checkPrereqs() {
-  log("Checking prerequisites for integration tests...");
-
-  if (!checkContainerCommand()) {
-    error("apple/container is not installed.");
-    error("Please install it from: https://github.com/apple/container");
-    return false;
-  }
-  log("container command found");
-
-  if (!checkContainerService()) {
-    error("apple/container service is not running.");
-    error("Please start it with: container system start");
-    return false;
-  }
-  log("container service is running");
-
-  const postgresUp = await checkPostgres();
-  const redisUp = await checkRedis();
-  const mysqlUp = await checkMysql();
-
-  if (!redisUp && REDIS_PORT !== DEFAULT_REDIS_PORT) {
-    error(
-      `Start Redis on the configured port ${REDIS_PORT} before running integration tests.`
-    );
-    return false;
-  }
-
-  if (!postgresUp || !redisUp || !mysqlUp) {
-    log("Services not reachable. Attempting to start containers...");
-    const started = await startContainers();
-    if (!started) {
-      error("Failed to start containers");
-      return false;
-    }
-
-    const newPostgresUp = await waitForPostgres();
-    const newRedisUp = await waitForRedis();
-    const newMysqlUp = await waitForMysql();
-
-    if (!newPostgresUp) {
-      error("Postgres is not reachable after starting containers");
-      return false;
-    }
-    log("Postgres is ready");
-
-    if (!newRedisUp) {
-      error("Redis is not reachable after starting containers");
-      return false;
-    }
-    log("Redis is ready");
-
-    if (!newMysqlUp) {
-      error("MySQL is not reachable after starting containers");
-      return false;
-    }
-    log("MySQL is ready");
-  } else {
-    log("Postgres is ready");
-    log("Redis is ready");
-    log("MySQL is ready");
-  }
+  log("Checking the servers for the integration tests...");
 
   const pgConn = await verifyPostgresConnection();
   if (!pgConn) {

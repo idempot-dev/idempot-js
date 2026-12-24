@@ -3,8 +3,7 @@ import { ulid } from "ulid";
 import { RedisIdempotencyStore } from "../../../packages/stores/redis/node-redis.js";
 import { readPort } from "./env.js";
 
-export const DEFAULT_REDIS_PORT = 6379;
-export const REDIS_PORT = readPort("REDIS_PORT", DEFAULT_REDIS_PORT);
+export const REDIS_PORT = readPort("REDIS_PORT", 6379);
 
 export async function createRedisStore(options = {}) {
   const prefix = `test${ulid()}`;
