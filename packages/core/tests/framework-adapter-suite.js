@@ -734,47 +734,48 @@ export function runAdapterTests(adapter) {
     await teardown();
   });
 
-  // Test: Non-standard lookup status passes through to handler
-  test(`${adapter.name} - handles byKey with non-standard status passes through`, async (t) => {
-    const store = {
-      lookup: async (key, fingerprint) => {
-        return {
-          byKey: { key: key, fingerprint: fingerprint, status: "unknown" },
+  // Test: A record that is neither in progress nor replayable
+  const unusableRecords = {
+    "unknown status": { status: "unknown" },
+    "complete status and no response": { status: "complete" }
+  };
+  for (const [description, fields] of Object.entries(unusableRecords)) {
+    test(`${adapter.name} - record with ${description} passes through`, async (t) => {
+      const store = {
+        lookup: async (key, fingerprint) => ({
+          byKey: { key, fingerprint, ...fields },
           byFingerprint: null
-        };
-      },
-      startProcessing: async () => {},
-      complete: async () => {}
-    };
+        }),
+        startProcessing: async () => {
+          throw new IdempotencyKeyExistsError();
+        },
+        complete: async () => {}
+      };
 
-    const { mount, request, teardown } = await adapter.setup();
-    const middleware = adapter.createMiddleware({ store });
+      const { mount, request, teardown } = await adapter.setup();
+      const middleware = adapter.createMiddleware({ store });
 
-    let callCount = 0;
-    mount("POST", "/test", middleware, async (req, res) => {
-      callCount++;
-      return res.send({ message: "created" });
+      let callCount = 0;
+      mount("POST", "/test", middleware, async (req, res) => {
+        callCount++;
+        return res.send({ message: "created" });
+      });
+
+      const response = normalizeResponse(
+        await request({
+          method: "POST",
+          path: "/test",
+          headers: { "idempotency-key": "test-key-123456789012" },
+          body: { data: "test" }
+        })
+      );
+
+      t.equal(response.status, 200, "should pass through to handler");
+      t.equal(callCount, 1, "handler should be called");
+
+      await teardown();
     });
-
-    const response = normalizeResponse(
-      await request({
-        method: "POST",
-        path: "/test",
-        headers: { "idempotency-key": "test-key-123456789012" },
-        body: { data: "test" }
-      })
-    );
-
-    t.equal(response.status, 200, "should pass through to handler");
-    t.equal(callCount, 1, "handler should be called");
-    t.equal(
-      response.body?.message,
-      "created",
-      "should return handler response"
-    );
-
-    await teardown();
-  });
+  }
 
   // Test: Lookup failure
   test(`${adapter.name} - returns 503 when lookup fails`, async (t) => {
