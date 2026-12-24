@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { idempotency } from "../packages/frameworks/hono/index.js";
 import { RedisIdempotencyStore } from "../packages/stores/redis/node-redis.js";
 import { ulid } from "ulid";
@@ -89,8 +89,8 @@ serve(
 );
 
 // Graceful shutdown
-process.on("SIGINT", () => {
+process.on("SIGINT", async () => {
   console.log("\nShutting down...");
-  redis.quit();
+  await store.close();
   process.exit(0);
 });

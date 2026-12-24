@@ -82,8 +82,8 @@ serve(
 );
 
 // Graceful shutdown
-process.on("SIGINT", () => {
+process.on("SIGINT", async () => {
   console.log("\nShutting down...");
-  store.close();
+  await store.close();
   process.exit(0);
 });

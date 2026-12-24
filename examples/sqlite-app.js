@@ -51,8 +51,8 @@ serve(
 );
 
 // Graceful shutdown
-process.on("SIGINT", () => {
+process.on("SIGINT", async () => {
   console.log("Closing database...");
-  store.close();
+  await store.close();
   process.exit(0);
 });
