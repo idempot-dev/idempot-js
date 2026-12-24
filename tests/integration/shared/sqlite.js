@@ -25,5 +25,7 @@ export function createSqliteStore() {
 export async function cleanupSqlite() {
   try {
     await unlink(dbPath);
-  } catch {}
+  } catch {
+    // The file does not exist if no test opened the database.
+  }
 }

@@ -6,12 +6,16 @@ export async function startServices() {
   console.log("Starting local Postgres...");
   try {
     execSync("brew services start postgresql@14", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
 
   console.log("Starting local Redis...");
   try {
     execSync("brew services start redis", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
 
   console.log("Waiting for services...");
   await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -22,10 +26,14 @@ export async function stopServices() {
   console.log("Stopping services...");
   try {
     execSync("brew services stop postgresql@14", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
   try {
     execSync("brew services stop redis", { stdio: "inherit" });
-  } catch {}
+  } catch {
+    // Homebrew or the service is not installed.
+  }
 }
 
 export async function cleanupServices() {}
