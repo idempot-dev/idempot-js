@@ -95,8 +95,8 @@ test("generateFingerprint - a __proto__ key at the root", async (t) => {
   const fp2 = await generateFingerprint(body2, []);
   const fp3 = await generateFingerprint(body3, []);
 
-  t.equal(fp1, fp2, "the value of the key does not change the fingerprint");
-  t.equal(fp1, fp3, "the presence of the key does not change the fingerprint");
+  t.not(fp1, fp2, "the value of the key changes the fingerprint");
+  t.not(fp1, fp3, "the presence of the key changes the fingerprint");
 });
 
 test("generateFingerprint - a nested __proto__ key", async (t) => {
@@ -106,5 +106,5 @@ test("generateFingerprint - a nested __proto__ key", async (t) => {
   const fp1 = await generateFingerprint(body1, []);
   const fp2 = await generateFingerprint(body2, []);
 
-  t.equal(fp1, fp2, "the value of the key does not change the fingerprint");
+  t.not(fp1, fp2, "the value of the key changes the fingerprint");
 });
