@@ -18,5 +18,5 @@ pnpm exec lint-staged -q
 STAGED=$(git diff --cached --name-only --diff-filter=ACM)
 
 if echo "$STAGED" | grep -vE '^docs/' | grep -qE '\.(js|ts|mjs|cjs)$|\.feature$|package\.json$|pnpm-workspace\.yaml$'; then
-    npm run test:unit
+    pnpm run test:unit
 fi

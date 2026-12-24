@@ -3,4 +3,4 @@
 # Static checks only: fast enough to run on every push, and no services
 # needed. Run `pnpm test:container:exec pnpm verify` before opening a
 # pull request; CI runs the complete gate.
-npm run verify:fast
+pnpm run verify:fast
