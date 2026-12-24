@@ -16,8 +16,9 @@ import {
   reconcileLookup,
   shouldProcessRequest,
   getCachedResponse,
+  prepareStoredResponse,
   prepareCachedResponse,
-  isSetCookieHeader,
+  captureNodeResponse,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -72,6 +73,21 @@ function sendErrorResponse(res, status, problem) {
  */
 function generateInstanceId() {
   return `urn:uuid:${randomUUID()}`;
+}
+
+/**
+ * Send a stored response. `res.set` and `res.send` can add a content type or a
+ * charset that the original response did not have.
+ * @param {import("express").Response} res - Express response
+ * @param {Object} cached - Response from the store
+ */
+function sendCachedResponse(res, cached) {
+  const { status, headers, body } = prepareCachedResponse(cached);
+  res.status(status);
+  for (const [name, value] of Object.entries(headers)) {
+    res.setHeader(name, value);
+  }
+  res.end(body);
 }
 
 /**
@@ -174,12 +190,7 @@ export function idempotency(options) {
 
     const cached = getCachedResponse(lookup);
     if (cached) {
-      const response = prepareCachedResponse(cached);
-      res.status(response.status);
-      for (const [headerKey, value] of Object.entries(response.headers)) {
-        res.set(headerKey, value);
-      }
-      res.send(response.body);
+      sendCachedResponse(res, cached);
       return;
     }
 
@@ -222,12 +233,7 @@ export function idempotency(options) {
 
         const cached = getCachedResponse(recheck);
         if (cached) {
-          const response = prepareCachedResponse(cached);
-          res.status(response.status);
-          for (const [headerKey, value] of Object.entries(response.headers)) {
-            res.set(headerKey, value);
-          }
-          res.send(response.body);
+          sendCachedResponse(res, cached);
           return;
         }
 
@@ -253,27 +259,16 @@ export function idempotency(options) {
       return;
     }
 
-    const originalSend = res.send.bind(res);
-    let capturedBody = "";
-
-    res.send = (body) => {
-      capturedBody = typeof body === "string" ? body : JSON.stringify(body);
-      return originalSend(body);
-    };
+    const readResponse = captureNodeResponse(res);
 
     next();
 
     res.on("finish", async () => {
       try {
-        await resilientStore.complete(key, {
-          status: res.statusCode,
-          headers: Object.fromEntries(
-            Object.entries(res.getHeaders())
-              .filter(([name]) => !isSetCookieHeader(name))
-              .map(([k, v]) => [k, /** @type {string} */ (v)])
-          ),
-          body: capturedBody
-        });
+        await resilientStore.complete(
+          key,
+          prepareStoredResponse(readResponse())
+        );
       } catch (err) {
         console.error("Failed to cache response:", err);
       }

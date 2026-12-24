@@ -35,7 +35,11 @@ test("keeps original cookies without storing them", async () => {
   expect(res.headers.getSetCookie()).toEqual(TEST_COOKIES);
   expect(await completed).toEqual({
     status: 201,
-    headers: { "content-type": "text/plain", "x-test": "sent" },
+    headers: {
+      "content-type": "text/plain",
+      "x-idempotent-body-encoding": "utf8",
+      "x-test": "sent"
+    },
     body: "sent response"
   });
 });
@@ -84,8 +88,6 @@ for (const [name, { status, body, type }] of Object.entries({
     expect(replay.headers.get("content-type")).toBe(
       first.headers.get("content-type")
     );
-    // The adapter stores the body as text, so invalid UTF-8 becomes U+FFFD.
-    const text = await first.text();
-    expect(await replay.bytes()).toEqual(new Uint8Array(Buffer.from(text)));
+    expect(await replay.bytes()).toEqual(await first.bytes());
   });
 }

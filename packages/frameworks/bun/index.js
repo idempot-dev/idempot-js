@@ -15,8 +15,8 @@ import {
   reconcileLookup,
   shouldProcessRequest,
   getCachedResponse,
+  prepareStoredResponse,
   prepareCachedResponse,
-  isSetCookieHeader,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -266,21 +266,14 @@ export const idempotency = (options) => {
 
       const response = await handler(replayedReq);
 
-      const responseBody = await response.clone().text();
-      /** @type {Record<string, string>} */
-      const responseHeaders = {};
-      response.headers.forEach((value, headerKey) => {
-        if (!isSetCookieHeader(headerKey)) {
-          responseHeaders[headerKey] = value;
-        }
+      const storedResponse = prepareStoredResponse({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        body: await response.clone().arrayBuffer()
       });
 
       try {
-        await resilientStore.complete(key, {
-          status: response.status,
-          headers: responseHeaders,
-          body: responseBody
-        });
+        await resilientStore.complete(key, storedResponse);
       } catch (err) {
         console.error("Failed to cache response:", err);
       }

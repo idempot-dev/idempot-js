@@ -16,8 +16,9 @@ import {
   reconcileLookup,
   shouldProcessRequest,
   getCachedResponse,
+  prepareStoredResponse,
   prepareCachedResponse,
-  isSetCookieHeader,
+  captureNodeResponse,
   withResilience,
   defaultOptions,
   conflictErrorResponse,
@@ -31,6 +32,14 @@ import {
 } from "@idempot/core";
 
 const HEADER_NAME = "idempotency-key";
+
+/** The headers that describe the body of a response. */
+const BODY_HEADERS = [
+  "content-type",
+  "content-encoding",
+  "content-length",
+  "transfer-encoding"
+];
 
 /**
  * Send error response in appropriate format based on Accept header
@@ -70,6 +79,62 @@ function generateInstanceId() {
 }
 
 /**
+ * Send a stored response.
+ *
+ * The stored body is the output of the `onSend` hooks. They run again on a
+ * replay, because they can set headers such as cookies, but they must not
+ * change the body a second time. So hold back what Fastify writes, and send
+ * the stored body in its place. A record from an earlier version has the body
+ * from before the hooks, so there the output of the hooks is the replay.
+ * @param {import("fastify").FastifyReply} reply - Fastify reply
+ * @param {Object} cached - Response from the store
+ * @returns {import("fastify").FastifyReply}
+ */
+function sendCachedResponse(reply, cached) {
+  const { status, headers, body, text, isSentBody } =
+    prepareCachedResponse(cached);
+  reply.code(status).headers(headers);
+  if (!isSentBody) return reply.send(text);
+
+  const { raw, send } = reply;
+  const { writeHead, write, end } = raw;
+  const heldWrites = [];
+  let sendCalls = 0;
+
+  // If a hook fails, for example because it cannot process its own output,
+  // Fastify calls `send` again with the error.
+  reply.send = (payload) => {
+    sendCalls++;
+    return send.call(reply, payload);
+  };
+  raw.writeHead = () => raw;
+  raw.write = (...args) => {
+    heldWrites.push(args);
+    return true;
+  };
+  raw.end = (...args) => {
+    Object.assign(raw, { writeHead, write, end });
+    const replyHeaders = reply.getHeaders();
+    // A hook that changes the status without an error replaces the replay.
+    if (sendCalls === 1 && reply.statusCode !== status) {
+      raw.writeHead(reply.statusCode, replyHeaders);
+      for (const heldArgs of heldWrites) raw.write(...heldArgs);
+      return raw.end(...args);
+    }
+    for (const name of BODY_HEADERS) {
+      raw.removeHeader(name);
+      delete replyHeaders[name];
+      if (headers[name] !== undefined) replyHeaders[name] = headers[name];
+    }
+    raw.writeHead(status, replyHeaders);
+    return raw.end(body);
+  };
+
+  // Hooks can expect a string, as they get for the first response.
+  return reply.send(text ?? body);
+}
+
+/**
  * Fastify middleware for idempotency
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
  * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: IdempotencyCircuit }}
@@ -92,7 +157,6 @@ export function idempotency(options) {
   );
 
   const middleware = async (request, reply) => {
-    const requestMeta = new WeakMap();
     const method = request.method;
     if (!shouldProcessRequest(method)) {
       return;
@@ -168,12 +232,7 @@ export function idempotency(options) {
 
     const cached = getCachedResponse(lookup);
     if (cached) {
-      const response = prepareCachedResponse(cached);
-      reply.code(response.status);
-      for (const [headerKey, value] of Object.entries(response.headers)) {
-        reply.header(headerKey, /** @type {string} */ (value));
-      }
-      return reply.send(response.body);
+      return sendCachedResponse(reply, cached);
     }
 
     try {
@@ -213,12 +272,7 @@ export function idempotency(options) {
 
         const cached = getCachedResponse(recheck);
         if (cached) {
-          const response = prepareCachedResponse(cached);
-          reply.code(response.status);
-          for (const [headerKey, value] of Object.entries(response.headers)) {
-            reply.header(headerKey, /** @type {string} */ (value));
-          }
-          return reply.send(response.body);
+          return sendCachedResponse(reply, cached);
         }
 
         // No replayable record (it may have expired, or it is damaged): per
@@ -241,41 +295,33 @@ export function idempotency(options) {
       return sendErrorResponse(reply, 503, problem);
     }
 
-    requestMeta.set(request, { idempotencyKey: key });
-
-    const originalSend = reply.send.bind(reply);
-    let capturedBody = "";
-
-    reply.send = (payload) => {
-      capturedBody =
-        typeof payload === "string" ? payload : JSON.stringify(payload);
-      const meta = requestMeta.get(request);
-      meta.idempotencyBody = capturedBody;
-      requestMeta.set(request, meta);
-      return originalSend(payload);
-    };
-
-    reply.then(
-      () => {
-        const meta = requestMeta.get(request);
-        if (meta?.idempotencyKey) {
-          resilientStore
-            .complete(meta.idempotencyKey, {
-              status: reply.statusCode,
-              headers: Object.fromEntries(
-                Object.entries(reply.getHeaders())
-                  .filter(([name]) => !isSetCookieHeader(name))
-                  .map(([k, v]) => [k, String(v)])
-              ),
-              body: meta.idempotencyBody || ""
-            })
-            .catch((err) => {
-              console.error("Failed to cache response:", err);
-            });
-        }
-      },
-      () => {}
+    const readResponse = captureNodeResponse(reply.raw, () =>
+      reply.getHeaders()
     );
+
+    let isSaved = false;
+    const saveResponse = async () => {
+      // An interrupted response closes without an end: do not save a part.
+      if (isSaved || !reply.raw.writableEnded) return;
+      isSaved = true;
+      try {
+        const response = readResponse();
+        await resilientStore.complete(
+          key,
+          prepareStoredResponse({
+            ...response,
+            headers: Object.fromEntries(
+              Object.entries(response.headers).map(([k, v]) => [k, String(v)])
+            )
+          })
+        );
+      } catch (err) {
+        console.error("Failed to cache response:", err);
+      }
+    };
+    reply.raw.once("finish", saveResponse);
+    // Without `finish`, the client disconnected before it had all the bytes.
+    reply.raw.once("close", saveResponse);
   };
 
   middleware.circuit = circuit;

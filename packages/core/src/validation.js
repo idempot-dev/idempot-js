@@ -385,25 +385,3 @@ export function getCachedResponse(lookup) {
   }
   return null;
 }
-
-/**
- * @param {string} name
- * @returns {boolean}
- */
-export function isSetCookieHeader(name) {
-  return name.toLowerCase() === "set-cookie";
-}
-
-/**
- * @param {{status: number, headers?: Record<string, string>, body: string}} cached
- * @returns {{status: number, headers: Record<string, string>, body: string}}
- */
-export function prepareCachedResponse(cached) {
-  const headers = Object.fromEntries(
-    Object.entries(cached.headers || {}).filter(
-      ([name]) => !isSetCookieHeader(name)
-    )
-  );
-  headers["x-idempotent-replayed"] = "true";
-  return { ...cached, headers };
-}
