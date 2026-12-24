@@ -1,62 +1,176 @@
 ---
 title: Core API Reference - idempot-js
-description: Internal core API documentation for building custom framework integrations and storage backends. Not intended for direct use.
+description: Reference for @idempot/core, the package that framework adapters and storage backends use. Lists the store interface, its rules, and the exported functions.
 ---
 
 # Core API
 
-> **Note:** This package is not intended for direct use by library consumers. It is a transitive dependency of the framework integrations (Express, Fastify, Hono) and stores. You should install one of those instead.
+`@idempot/core` contains the idempotency logic that the framework adapters and the stores share. Applications do not use it directly. For an application, install a framework adapter and a store: see [Installation](/guide/installation).
 
-The `@idempot/core` package provides the underlying idempotency implementation. It handles:
+Use this page to write a store or a framework adapter. The package has no middleware of its own. Each adapter exports its own `idempotency()` function.
 
-- Idempotency key validation and parsing
-- Request fingerprinting (hash of method + path + body)
-- Response caching and retrieval
-- Key generation for clients
+## Store interface
 
-## IdempotencyKey
+A store is an object with these methods:
 
 ```typescript
-class IdempotencyKey {
-  constructor(options?: IdempotencyKeyOptions);
+interface IdempotencyStore {
+  lookup(
+    key: string,
+    fingerprint: string
+  ): Promise<{
+    byKey: IdempotencyRecord | null;
+    byFingerprint: IdempotencyRecord | null;
+  }>;
 
-  middleware(): (context: Context, next: Next) => Promise<Response>;
+  startProcessing(
+    key: string,
+    fingerprint: string,
+    ttlMs: number
+  ): Promise<void>;
+
+  complete(
+    key: string,
+    response: {
+      status: number;
+      headers: Record<string, string>;
+      body: string;
+    }
+  ): Promise<void>;
+
+  close(): Promise<void>;
+}
+
+interface IdempotencyRecord {
+  key: string;
+  fingerprint: string;
+  status: "processing" | "complete";
+  response?: {
+    status: number;
+    headers: Record<string, string>;
+    body: string;
+  };
+  expiresAt: number; // Unix time in milliseconds
 }
 ```
 
-### Options
+### `lookup`
 
-| Option        | Type   | Default           | Description     |
-| ------------- | ------ | ----------------- | --------------- |
-| store         | Store  | required          | Storage backend |
-| keyHeader     | string | "Idempotency-Key" | Header name     |
-| expirySeconds | number | 86400             | Response TTL    |
-| hashAlgorithm | string | "xxhash64"        | Key hashing     |
+Finds the record of a key, and a record with the same fingerprint.
 
-## Store Interface
+- It does not return a record that expired. A store can round the time to live up to the next second.
+- It rejects if it cannot read a record. A failed read must not look like a key without a record.
 
-All stores implement:
+### `startProcessing`
 
-```typescript
-interface Store {
-  get(key: string): Promise<Response | null>;
-  set(key: string, response: Response, ttl?: number): Promise<void>;
-  delete(key: string): Promise<void>;
-}
-```
+Claims a key. A key is free if it has no record, or if its record expired.
 
-## Usage
+- If many callers claim a free key at the same time, exactly one succeeds.
+- All other claims reject with `IdempotencyKeyExistsError` and change nothing.
 
-If you're building a new framework integration or store, you'll need `@idempot/core` as a peer dependency:
+### `complete`
+
+Saves the response of a claimed key.
+
+- It rejects if the key has no record.
+- A second call with the same response succeeds.
+- If the record expired, the call can succeed or reject. `lookup` does not return the response in either case.
+- It does not make sure that the caller still owns the claim. If another caller claimed the key after the record expired, a late call can replace the response of that caller.
+
+### `close`
+
+Closes the store. The adapters do not call it.
+
+### Report a claimed key
+
+`startProcessing` must reject with the error class from `@idempot/core`:
 
 ```javascript
-import { IdempotencyKey } from "@idempot/core";
+import { IdempotencyKeyExistsError } from "@idempot/core";
 
-const middleware = new IdempotencyKey({
-  store: myCustomStore,
-  keyHeader: "Idempotency-Key",
-  expirySeconds: 86400
+throw new IdempotencyKeyExistsError(`Idempotency key already exists: ${key}`, {
+  cause: error
 });
 ```
 
-For regular usage, see the [Express](/frameworks/express), [Fastify](/frameworks/fastify), or [Hono](/frameworks/hono) guides.
+The adapters find this error with `instanceof`, so the store and the adapter must load the same copy of `@idempot/core`. For all other errors from `startProcessing`, the adapter returns a `503` response.
+
+The [SQLite store](https://github.com/idempot-dev/idempot-js/blob/main/packages/stores/sqlite/index.js) is a complete example. The shared tests in [`store-adapter-suite.js`](https://github.com/idempot-dev/idempot-js/blob/main/packages/core/tests/store-adapter-suite.js) check the rules on this page.
+
+## Adapter functions
+
+The [Hono adapter](https://github.com/idempot-dev/idempot-js/blob/main/packages/frameworks/hono/index.js) shows how these functions work together.
+
+### Options
+
+| Export                                | Description                                                                             |
+| ------------------------------------- | --------------------------------------------------------------------------------------- |
+| `defaultOptions`                      | The default value of each option. The default `store` is `null`.                        |
+| `validateIdempotencyOptions(options)` | Throws if an option is unknown or invalid. It does not throw if `store` is `undefined`. |
+| `validateExcludeFields(fields)`       | Throws if `fields` is not a valid `excludeFields` value.                                |
+
+For the options and their defaults, see [Configuration](/guide/configuration#configuration-options).
+
+### Request
+
+| Export                                      | Description                                                                                                                                                                   |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shouldProcessRequest(method)`              | Returns `true` for `POST` and `PATCH`.                                                                                                                                        |
+| `validateIdempotencyKey(key, options?)`     | Checks the length of the key and rejects commas. `options` accepts `minKeyLength` and `maxKeyLength`. Returns `{ valid, error? }`.                                            |
+| `generateFingerprint(body, excludeFields?)` | Returns a promise for the xxHash64 hash of the body string. For a JSON body, it removes the excluded fields and sorts the keys first. It does not use the method or the path. |
+
+### Lookup result
+
+These functions use the result of `lookup`.
+
+| Export                                           | Description                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `reconcileLookup(lookup, key)`                   | Sets `byKey` to the `byFingerprint` record if `byKey` is empty and that record has the same key. Call it before the functions below. |
+| `checkLookupConflicts(lookup, key, fingerprint)` | Returns `{ conflict, status?, error? }`. The status is `409` or `422`.                                                               |
+| `getCachedResponse(lookup)`                      | Returns the saved response of a complete record, or `null`.                                                                          |
+| `prepareCachedResponse(cached)`                  | Returns a copy of the response without `Set-Cookie`, and with the `x-idempotent-replayed: true` header.                              |
+| `isSetCookieHeader(name)`                        | Returns `true` if the header name is `Set-Cookie`, in any letter case. Use it to remove cookies before `complete`.                   |
+| `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`             | The error text for a key that another request is processing.                                                                         |
+
+### Resilience
+
+`withResilience(store, options?)` adds a timeout, retries, and a circuit breaker to a store. It returns `{ store, circuit }`. `store` has the same interface as the original store, and `circuit` is the circuit breaker.
+
+Only `lookup` is retried. A second try of a write can report a false conflict if the first try was successful but its result was lost. For the options, see [Resilience Options](/guide/configuration#resilience-options).
+
+### Error responses
+
+These functions return an [RFC 9457](https://datatracker.ietf.org/doc/html/rfc9457) problem object. The adapter sends it. For the fields and the error types, see the [Error Reference](/reference/errors).
+
+| Export                                          | Description                                                                        |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `missingKeyResponse(options)`                   | The request has no `Idempotency-Key` header.                                       |
+| `keyValidationErrorResponse(error, options)`    | The key is invalid. `error` is the text from `validateIdempotencyKey`.             |
+| `conflictErrorResponse(status, error, options)` | The request has a conflict. `status` and `error` come from `checkLookupConflicts`. |
+| `storeUnavailableResponse(options)`             | The store failed or the circuit breaker is open.                                   |
+
+`options.instance` is a unique URI for the error. `missingKeyResponse`, `keyValidationErrorResponse` and `storeUnavailableResponse` also use `options.status`, the HTTP status code. `keyValidationErrorResponse` and `conflictErrorResponse` accept `options.idempotencyKey`.
+
+### Response format
+
+| Export                               | Description                                                                                    |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `selectResponseFormat(acceptHeader)` | Returns the media type for an error response. The default is `application/problem+json`.       |
+| `parseAcceptHeader(acceptHeader)`    | Returns a list of `{ type, q }`, with the highest `q` first.                                   |
+| `SUPPORTED_FORMATS`                  | The supported media types: `application/problem+json`, `application/json` and `text/markdown`. |
+| `formatAsMarkdown(problem)`          | Converts a problem object to Markdown with YAML frontmatter.                                   |
+
+## Types
+
+The package exports the types `IdempotencyStore`, `IdempotencyRecord`, `IdempotencyOptions` and `ResilienceOptions`. In JavaScript, import them with JSDoc:
+
+```javascript
+/** @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore */
+
+/** @implements {IdempotencyStore} */
+export class MyStore {
+  // ...
+}
+```
+
+The path `@idempot/core/store-setup` is internal. It can change in each release, so do not import it.
