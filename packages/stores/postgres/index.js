@@ -431,7 +431,8 @@ export class PostgresIdempotencyStore {
             body: row.response_body
           }
         : undefined,
-      expiresAt: row.expires_at
+      // pg returns a BIGINT as text.
+      expiresAt: Number(row.expires_at)
     };
   }
 
