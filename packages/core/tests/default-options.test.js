@@ -1,0 +1,14 @@
+import { test } from "tap";
+import { defaultOptions } from "@idempot/core";
+
+test("defaultOptions - has the default of each resilience option", (t) => {
+  t.strictSame(defaultOptions.resilience, {
+    timeoutMs: 500,
+    maxRetries: 3,
+    retryDelayMs: 100,
+    errorThresholdPercentage: 50,
+    resetTimeoutMs: 30000,
+    volumeThreshold: 10
+  });
+  t.end();
+});
