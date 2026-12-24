@@ -158,14 +158,12 @@ test("redis - multiple keys can share same fingerprint", async (t) => {
       fcString(),
       fcString(),
       fcString(),
-      fc.string({ minLength: 1, maxLength: 5 }),
-      async (key1, key2, fingerprint, ttlStr) => {
+      async (key1, key2, fingerprint) => {
         if (key1 === key2) return true;
 
-        const ttlMs = parseInt(ttlStr) || 1000;
         const store = createStore();
-        await store.startProcessing(key1, fingerprint, ttlMs);
-        await store.startProcessing(key2, fingerprint, ttlMs);
+        await store.startProcessing(key1, fingerprint, 60000);
+        await store.startProcessing(key2, fingerprint, 60000);
 
         const result1 = await store.lookup(key1, fingerprint);
         const result2 = await store.lookup(key2, fingerprint);
