@@ -519,7 +519,8 @@ export class BunSqlIdempotencyStore {
             body: row.response_body
           }
         : undefined,
-      expiresAt: row.expires_at
+      // Bun returns a BIGINT of PostgreSQL and MySQL as text.
+      expiresAt: Number(row.expires_at)
     };
   }
 

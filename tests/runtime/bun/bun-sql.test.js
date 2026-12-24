@@ -240,7 +240,7 @@ describe("BunSqlIdempotencyStore", () => {
 
   test("parseRecord reads the BIGINT text that Bun returns", () => {
     expect(store.parseRecord({ expires_at: "1766570000000" }).expiresAt).toBe(
-      "1766570000000"
+      1766570000000
     );
   });
 
