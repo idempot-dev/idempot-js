@@ -198,6 +198,32 @@ test("PreparedStatementPool - errno-coded connection errors still retire the cli
   t.end();
 });
 
+// 57P01: the server ends the session. 08P01: PgBouncer closes the connection.
+// 57014: the statement timeout, which leaves the client healthy.
+for (const [code, closed] of [
+  ["EPIPE", 1],
+  ["57P01", 1],
+  ["08P01", 1],
+  ["57014", 0]
+]) {
+  test(`PreparedStatementPool - a repeatable statement falls back after ${code}`, async (t) => {
+    const failure = Object.assign(new Error("failed"), { code });
+    const client = createFakeClient({ queryError: failure });
+    const pool = new PreparedStatementPool({
+      ...OPTIONS,
+      clientFactory: () => client,
+      size: 1
+    });
+    await flush();
+
+    const result = await pool.query({ ...STATEMENT, repeatable: true });
+    t.equal(result, null, "the caller must fall back");
+    t.equal(client.calls.end, closed);
+
+    await pool.end();
+  });
+}
+
 test("PreparedStatementPool - client error event retires the client", async (t) => {
   const client = createFakeClient();
   const pool = new PreparedStatementPool({

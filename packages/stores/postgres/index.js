@@ -489,9 +489,9 @@ export class PostgresIdempotencyStore {
   /**
    * Run a named statement on a dedicated prepared client when one is
    * ready; fall back to the regular pool otherwise. A null from the
-   * dedicated pool means "no client available, or the client failed in a
-   * repeatable statement", in which case the regular pool serves the
-   * identical SQL and surfaces any real error (e.g. the INSERT's 23505).
+   * dedicated pool means "no client available, or a repeatable statement
+   * failed", in which case the regular pool serves the identical SQL and
+   * surfaces any real error.
    * A claim is not repeatable: if the first run took the key, a second run
    * reports a conflict with the row of the same request.
    *

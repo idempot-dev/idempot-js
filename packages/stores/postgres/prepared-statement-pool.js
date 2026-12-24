@@ -82,12 +82,9 @@ export class PreparedStatementPool {
    * @param {{name: string, text: string, values: any[], repeatable?: boolean}} statement -
    *   repeatable if a second run has the same result as one run
    * @returns {Promise<{rows: any[], rowCount?: number} | null>} the query
-   *   result, or null when no client is ready or the client failed in a
-   *   repeatable statement (caller must fall back to its regular pool)
-   * @throws {Error} rethrows server-class statement errors (pg rejections
-   *   carrying a five-character SQLSTATE in error.code) without retiring
-   *   the client, so the caller sees the real error. Also rethrows when the
-   *   client failed in a statement that is not repeatable
+   *   result, or null when no client is ready or a repeatable statement
+   *   failed (caller must fall back to its regular pool)
+   * @throws {Error} rethrows each error of a statement that is not repeatable
    */
   async query(statement) {
     const entry = this.#nextReady();
@@ -102,21 +99,18 @@ export class PreparedStatementPool {
       entry.inFlight -= 1;
       // pg rejects server-class errors with a five-character SQLSTATE in
       // error.code (e.g. the INSERT's 23505) and leaves the client
-      // healthy: rethrow without retiring, so duplicate-key contention
-      // never shrinks the pool and the caller never re-executes the
-      // statement on the fallback path.
-      if (
-        error &&
-        typeof error.code === "string" &&
-        /^[0-9A-Z]{5}$/.test(error.code)
-      ) {
-        throw error;
+      // healthy, so duplicate-key contention never shrinks the pool. An
+      // SQLSTATE has a digit; the socket error EPIPE does not. Other
+      // failures retire the client, and so do the codes that end a session
+      // (57P, and 08 from PgBouncer): pg reports the end of the session
+      // later, and until then the client would get new claims.
+      if (!/^(?=.*\d)(?!57P|08)[0-9A-Z]{5}$/.test(error?.code)) {
+        entry.ready = false;
+        this.#retire(entry);
+        entry.client.end().catch(() => {});
       }
-      // Connection-level failures retire the client.
-      entry.ready = false;
-      this.#retire(entry);
-      entry.client.end().catch(() => {});
-      // The server possibly ran the statement before the connection failed.
+      // Many error codes can mean a lost connection, so the code does not
+      // decide if the caller falls back.
       if (!statement.repeatable) throw error;
       return null;
     }
