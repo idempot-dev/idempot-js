@@ -13,6 +13,22 @@ const reportedErrors = new WeakSet();
 export const isReportedSetupError = (error) => reportedErrors.has(error);
 
 /**
+ * Logs the failed setups of one store. The middleware does not log an error
+ * again that this log got. This class is internal, as is `StoreSetup`.
+ */
+export class SetupFailureLog extends FailureLog {
+  /**
+   * @param {any} error
+   */
+  report(error) {
+    super.report(error);
+    if (error instanceof Object) {
+      reportedErrors.add(error);
+    }
+  }
+}
+
+/**
  * How a store gets and ends the connection of one setup.
  * @template C
  * @typedef {Object} SetupConnection
@@ -38,7 +54,7 @@ export class StoreSetup {
   /** @type {((error: Error) => void) | undefined} */
   #fail;
 
-  #failureLog = new FailureLog("Failed to set up the idempotency table:");
+  #failureLog = new SetupFailureLog("Failed to set up the idempotency table:");
 
   #closed = false;
 
@@ -69,9 +85,6 @@ export class StoreSetup {
       this.#ready = undefined;
       if (!this.#closed) {
         this.#failureLog.report(error);
-        if (error instanceof Object) {
-          reportedErrors.add(error);
-        }
       }
       throw error;
     });
