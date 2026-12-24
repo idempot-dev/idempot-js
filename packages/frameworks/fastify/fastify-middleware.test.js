@@ -5,6 +5,7 @@ import http from "node:http";
 import { Readable } from "node:stream";
 import { gunzipSync } from "node:zlib";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
+import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import {
@@ -696,4 +697,22 @@ test("fastify - non-key-exists error from startProcessing stays 503", async (t) 
   });
 
   t.equal(response.statusCode, 503, "unrelated store error stays a 503");
+});
+
+runDisconnectTests({
+  name: "fastify",
+  createMiddleware: (options) => idempotency(options),
+  createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
+  listen: async (middleware, handler) => {
+    const app = Fastify();
+    app.post("/test", { preHandler: middleware }, (_request, reply) => {
+      handler({
+        raw: reply.raw,
+        send: (status, body) =>
+          reply.code(status).header("x-test", "sent").send(body)
+      });
+    });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    return { port: app.server.address().port, close: () => app.close() };
+  }
 });
