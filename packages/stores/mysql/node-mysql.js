@@ -3,7 +3,7 @@
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  */
 
-import { createRequire } from "module";
+import { createRequire } from "node:module";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 import { StoreSetup } from "@idempot/core/store-setup";
 

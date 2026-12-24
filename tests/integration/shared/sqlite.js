@@ -1,6 +1,6 @@
 import { SqliteIdempotencyStore } from "../../../packages/stores/sqlite/index.js";
 import { ulid } from "ulid";
-import { unlink } from "fs/promises";
+import { unlink } from "node:fs/promises";
 
 const dbPath = `/tmp/idempot-${ulid()}.db`;
 

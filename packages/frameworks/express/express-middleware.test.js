@@ -1,7 +1,7 @@
 import { test } from "tap";
 import compression from "compression";
 import express from "express";
-import http from "http";
+import http from "node:http";
 import { Readable } from "node:stream";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";

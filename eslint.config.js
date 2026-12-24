@@ -1,7 +1,10 @@
+import { globSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import js from "@eslint/js";
 import globals from "globals";
 import prettier from "eslint-config-prettier";
 import jsdoc from "eslint-plugin-jsdoc";
+import n from "eslint-plugin-n";
 import tseslint from "typescript-eslint";
 
 /** The published code of all packages, without tests and type checks. */
@@ -9,6 +12,43 @@ const packageSource = {
   files: ["packages/**/*.js"],
   ignores: ["**/tests/**", "**/*.test.js", "**/type-check.js"]
 };
+
+// n/no-extraneous-import also accepts the dependencies of the workspace root,
+// which users of a package do not get.
+const declaredImports = globSync("packages/{core,*/*}/package.json", {
+  cwd: import.meta.dirname
+}).map((manifest) => {
+  const { dependencies, peerDependencies } = JSON.parse(
+    readFileSync(new URL(manifest, import.meta.url), "utf8")
+  );
+  const declared = Object.keys({ ...dependencies, ...peerDependencies });
+  const undeclared = `^(?!\\.|node:|bun:|(bun|${declared.join("|")})(/|$))`;
+  const message =
+    "Declare it as a dependency or peer dependency of this package.";
+  // A selector cannot contain a slash in a regular expression.
+  const literal = `Literal[value=/${undeclared.replaceAll("/", "\\x2F")}/]`;
+  return {
+    files: [`${dirname(manifest)}/**/*.js`],
+    ignores: packageSource.ignores,
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [{ regex: undeclared, message }]
+        }
+      ],
+      // The stores load their drivers with require().
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: `CallExpression[callee.name="require"] > ${literal}`,
+          message
+        },
+        { selector: `ImportExpression > ${literal}`, message }
+      ]
+    }
+  };
+});
 
 export default [
   {
@@ -18,6 +58,7 @@ export default [
   js.configs.recommended,
   {
     linterOptions: { reportUnusedDisableDirectives: "error" },
+    plugins: { n },
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -51,6 +92,7 @@ export default [
       "no-useless-concat": "error",
       "no-void": ["error", { allowAsStatement: true }],
       "no-with": "error",
+      "n/prefer-node-protocol": "error",
       "prefer-const": "error",
       strict: ["error", "global"],
       yoda: "error"
@@ -73,6 +115,7 @@ export default [
     plugins: { "@typescript-eslint": tseslint.plugin },
     rules: {
       "no-console": ["error", { allow: ["warn", "error"] }],
+      "n/no-unpublished-import": "error",
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",
       "@typescript-eslint/await-thenable": "error",
@@ -83,6 +126,7 @@ export default [
       ]
     }
   },
+  ...declaredImports,
   {
     files: ["packages/*/src/**/*.js"],
     plugins: { jsdoc },

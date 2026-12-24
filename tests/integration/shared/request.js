@@ -1,4 +1,4 @@
-import http from "http";
+import http from "node:http";
 
 export async function makeRequest(port, options) {
   return new Promise((resolve, reject) => {
