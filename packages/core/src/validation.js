@@ -1,6 +1,10 @@
 import { DEFAULT_OPTIONS } from "./default-options.js";
 
-/** @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions */
+/**
+ * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
+ * @typedef {import("./store/interface.js").LookupResult} LookupResult
+ */
 
 const KNOWN_OPTIONS = Object.keys(DEFAULT_OPTIONS);
 
@@ -117,7 +121,8 @@ export function validateExcludeFields(fields) {
 }
 
 /**
- * Validates the store object has required methods
+ * Validates that the store has the methods that a request uses. A store must
+ * also have `close`, but only the application calls that method.
  * @param {*} store - expected to be non-null (null check done by caller)
  */
 function validateStore(store) {
@@ -125,6 +130,7 @@ function validateStore(store) {
     throw new Error("store must be an object");
   }
 
+  /** @type {Array<keyof IdempotencyStore>} */
   const requiredMethods = ["lookup", "startProcessing", "complete"];
   for (const method of requiredMethods) {
     if (typeof store[method] !== "function") {
@@ -303,9 +309,9 @@ export function validateIdempotencyOptions(options = {}) {
  * key, the fingerprint record *is* the key's record, so promote it. This lets
  * the normal conflict and cached-response logic see a record that a torn read
  * would otherwise hide, preventing an uncached duplicate execution.
- * @param {{byKey: any, byFingerprint: any}} lookup
+ * @param {LookupResult} lookup
  * @param {string} key - The request key
- * @returns {{byKey: any, byFingerprint: any}}
+ * @returns {LookupResult}
  */
 export function reconcileLookup(lookup, key) {
   if (
@@ -356,7 +362,7 @@ export function validateIdempotencyKey(key, options = {}) {
  *
  * A completed request with the same key and payload is not a conflict: see
  * `getCachedResponse`.
- * @param {{byKey: any, byFingerprint: any}} lookup
+ * @param {LookupResult} lookup
  * @param {string} key
  * @param {string} fingerprint
  * @returns {{conflict: false, status?: undefined, error?: undefined} | {conflict: true, status: number, error: string}}
@@ -403,7 +409,7 @@ export function shouldProcessRequest(method) {
  * Gets the stored response of the completed request with the same key. Call
  * `checkLookupConflicts` first, because this function does not compare the
  * payloads.
- * @param {{byKey: any, byFingerprint: any}} lookup
+ * @param {LookupResult} lookup
  * @returns {any | null} the response, or `null` if there is none to replay
  */
 export function getCachedResponse(lookup) {

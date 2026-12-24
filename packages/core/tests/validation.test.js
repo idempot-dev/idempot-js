@@ -331,3 +331,13 @@ test("getCachedResponse - returns null when no response", (t) => {
   t.equal(getCachedResponse(lookup), null);
   t.end();
 });
+
+test("validateIdempotencyOptions - accepts a store without close, which only the application calls", (t) => {
+  const store = {
+    lookup: async () => ({ byKey: null, byFingerprint: null }),
+    startProcessing: async () => {},
+    complete: async () => {}
+  };
+  t.doesNotThrow(() => validateIdempotencyOptions({ store }));
+  t.end();
+});

@@ -1,12 +1,20 @@
 // This file provides shared JSDoc type definitions used across store implementations
 
 /**
+ * @typedef {{status: number, headers: Record<string, string>, body: string}} StoredResponse
+ */
+
+/**
  * @typedef {Object} IdempotencyRecord
  * @property {string} key
  * @property {string} fingerprint
  * @property {"processing" | "complete"} status
- * @property {{status: number, headers: Record<string, string>, body: string}} [response]
+ * @property {StoredResponse} [response]
  * @property {number} expiresAt - Unix time in milliseconds
+ */
+
+/**
+ * @typedef {{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}} LookupResult
  */
 
 /**
@@ -20,7 +28,7 @@
  * @callback Lookup
  * @param {string} key
  * @param {string} fingerprint
- * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
+ * @returns {Promise<LookupResult>}
  */
 
 /**
@@ -51,7 +59,7 @@
  *
  * @callback Complete
  * @param {string} key
- * @param {{status: number, headers: Record<string, string>, body: string}} response
+ * @param {StoredResponse} response
  * @returns {Promise<void>}
  */
 
