@@ -1,6 +1,7 @@
 import { test } from "tap";
 import { generateFingerprint } from "../src/fingerprint.js";
 import { IdempotencyKeyExistsError } from "../src/errors.js";
+import { createRaceStubStore } from "./race-store-helper.js";
 import { trackCompletion } from "./replay-test-stores.js";
 
 /**
@@ -1055,67 +1056,78 @@ export function runAdapterTests(adapter) {
     await teardown();
   });
 
-  // Test: Lookup failure
-  test(`${adapter.name} - returns 503 when lookup fails`, async (t) => {
-    const store = adapter.createStore();
-    store.lookup = async () => {
-      throw new Error("Store unavailable");
-    };
+  // Test: Store failures before the handler
+  const storeError = new Error("connect ECONNREFUSED");
+  const failingStores = {
+    lookup: {
+      lookup: async () => {
+        throw storeError;
+      }
+    },
+    startProcessing: {
+      startProcessing: async () => {
+        throw storeError;
+      }
+    },
+    "the lookup after a lost claim": createRaceStubStore({
+      secondLookup: null,
+      relookupError: storeError
+    })
+  };
+  for (const [operation, methods] of Object.entries(failingStores)) {
+    test(`${adapter.name} - returns 503 when ${operation} fails`, async (t) => {
+      const logged = t.capture(console, "error");
+      const store = Object.assign(adapter.createStore(), methods);
 
-    const { mount, request, teardown } = await adapter.setup();
-    const middleware = adapter.createMiddleware({ store });
+      const { mount, request, teardown } = await adapter.setup();
+      const middleware = adapter.createMiddleware({ store });
 
-    mount("POST", "/test", middleware, async (req, res) => {
-      return res.send({ ok: true });
+      let callCount = 0;
+      mount("POST", "/test", middleware, async (req, res) => {
+        callCount++;
+        return res.send({ ok: true });
+      });
+
+      const response = normalizeResponse(
+        await request({
+          method: "POST",
+          path: "/test",
+          headers: { "idempotency-key": "test-key-123456789012" },
+          body: { foo: "bar" }
+        })
+      );
+
+      t.equal(response.status, 503);
+      t.strictSame(
+        response.body,
+        {
+          type: "https://js.idempot.dev/problems#store-unavailable",
+          title: "Service temporarily unavailable",
+          detail:
+            "The idempotency store is temporarily unavailable. Please retry.",
+          status: 503,
+          instance: response.body.instance,
+          retryable: true
+        },
+        "should not contain the cause"
+      );
+      t.equal(callCount, 0, "handler should not be called");
+      t.strictSame(
+        logged().map(({ args }) => args),
+        []
+      );
+
+      await teardown();
     });
-
-    const response = normalizeResponse(
-      await request({
-        method: "POST",
-        path: "/test",
-        headers: { "idempotency-key": "test-key-123456789012" },
-        body: { foo: "bar" }
-      })
-    );
-
-    t.equal(response.status, 503);
-
-    await teardown();
-  });
-
-  // Test: startProcessing failure
-  test(`${adapter.name} - returns 503 when startProcessing fails`, async (t) => {
-    const store = adapter.createStore();
-    store.startProcessing = async () => {
-      throw new Error("Store unavailable");
-    };
-
-    const { mount, request, teardown } = await adapter.setup();
-    const middleware = adapter.createMiddleware({ store });
-
-    mount("POST", "/test", middleware, async (req, res) => {
-      return res.send({ ok: true });
-    });
-
-    const response = normalizeResponse(
-      await request({
-        method: "POST",
-        path: "/test",
-        headers: { "idempotency-key": "test-key-123456789012" },
-        body: { foo: "bar" }
-      })
-    );
-
-    t.equal(response.status, 503);
-
-    await teardown();
-  });
+  }
 
   // Test: complete failure (should not fail request)
   test(`${adapter.name} - continues when complete fails`, async (t) => {
+    const logged = t.capture(console, "error");
+    const completeError = new Error("Connection failed");
     const store = adapter.createStore();
     store.complete = async () => {
-      throw new Error("Connection failed");
+      throw completeError;
     };
 
     const { mount, request, teardown } = await adapter.setup();
@@ -1135,6 +1147,12 @@ export function runAdapterTests(adapter) {
     );
 
     t.equal(response.status, 200, "should return 200 even if complete fails");
+    // Express and Fastify save the response after they send it.
+    await new Promise((resolve) => setImmediate(resolve));
+    t.strictSame(
+      logged().map(({ args }) => args),
+      [["Failed to cache response:", completeError]]
+    );
 
     await teardown();
   });
