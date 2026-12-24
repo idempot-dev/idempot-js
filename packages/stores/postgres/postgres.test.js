@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import sinon from "sinon";
 import { test } from "tap";
 import { PostgresIdempotencyStore } from "@idempot/postgres-store";
+import { PreparedStatementPool } from "./prepared-statement-pool.js";
 import { createFakePgPool } from "./tests/pg-test-helpers.js";
 import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
 
@@ -892,4 +893,87 @@ test("PostgresIdempotencyStore - a connection lost while the indexes are created
   // tap fails the test on an unhandled rejection.
   await t.resolves(store.initSchema());
   await new Promise((resolve) => setImmediate(resolve));
+});
+
+/**
+ * A store with a dedicated client that loses its connection in one statement.
+ * @param {string} name - of the statement
+ * @param {{written: boolean}} options - whether the server ran the statement
+ */
+async function createStoreWithLostConnection(name, { written }) {
+  const pool = createFakePgPool();
+  const store = new PostgresIdempotencyStore({ pool });
+  const client = {
+    on: () => {},
+    connect: async () => {},
+    end: async () => {},
+    query: async (statement) => {
+      const run = () => pool.query(statement, statement.values);
+      if (statement.name !== name) return run();
+      if (written) await run();
+      throw new Error("Connection terminated unexpectedly");
+    }
+  };
+  store.preparedPool = new PreparedStatementPool({
+    clientFactory: () => client,
+    size: 1
+  });
+  // The client becomes ready.
+  await new Promise((resolve) => setImmediate(resolve));
+  return { store, records: pool.__store };
+}
+
+test("PostgresIdempotencyStore - connection lost after the claim of a new key", async (t) => {
+  const { store, records } = await createStoreWithLostConnection(
+    "idempotency_insert",
+    { written: true }
+  );
+
+  await t.rejects(store.startProcessing("key", "fp", 60000), {
+    name: "IdempotencyKeyExistsError"
+  });
+  t.equal(records.get("key").fingerprint, "fp");
+});
+
+test("PostgresIdempotencyStore - connection lost after the claim of an expired key", async (t) => {
+  const { store, records } = await createStoreWithLostConnection(
+    "idempotency_reclaim",
+    { written: true }
+  );
+  records.set("key", { key: "key", fingerprint: "old", expires_at: 0 });
+
+  await t.rejects(store.startProcessing("key", "fp", 60000), {
+    name: "IdempotencyKeyExistsError"
+  });
+  t.equal(records.get("key").fingerprint, "fp");
+});
+
+test("PostgresIdempotencyStore - connection lost before the claim", async (t) => {
+  const { store, records } = await createStoreWithLostConnection(
+    "idempotency_insert",
+    { written: false }
+  );
+
+  await t.resolves(store.startProcessing("key", "fp", 60000));
+  t.equal(records.size, 1);
+});
+
+test("PostgresIdempotencyStore - connection lost before the response is saved", async (t) => {
+  const { store, records } = await createStoreWithLostConnection(
+    "idempotency_update",
+    { written: false }
+  );
+  await store.startProcessing("key", "fp", 60000);
+
+  await store.complete("key", { status: 200, headers: {}, body: "ok" });
+  t.equal(records.get("key").status, "complete");
+});
+
+test("PostgresIdempotencyStore - connection lost during a lookup", async (t) => {
+  const { store } = await createStoreWithLostConnection("idempotency_lookup", {
+    written: false
+  });
+  await store.startProcessing("key", "fp", 60000);
+
+  t.equal((await store.lookup("key", "fp")).byKey.key, "key");
 });
