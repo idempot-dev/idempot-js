@@ -76,7 +76,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check the types that the adapters publish
+      - name: Check the types of the source and of the published adapters
         run: pnpm run check:types
 
   fallow:

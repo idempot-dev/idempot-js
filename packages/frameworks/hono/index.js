@@ -42,14 +42,18 @@ const HEADER_NAME = "idempotency-key";
  * @param {import("hono").Context} c - Hono context
  * @param {number} status - HTTP status code
  * @param {Object} problem - RFC 9457 problem details
- * @returns {import("hono").Response}
+ * @returns {Response}
  */
 function sendErrorResponse(c, status, problem) {
+  const contentfulStatus =
+    /** @type {import("hono/utils/http-status").ContentfulStatusCode} */ (
+      status
+    );
   const acceptHeader = c.req.header("accept") || "";
   const format = selectResponseFormat(acceptHeader);
 
   if (format === "text/markdown") {
-    return c.text(formatAsMarkdown(problem), status, {
+    return c.text(formatAsMarkdown(problem), contentfulStatus, {
       "Content-Type": "text/markdown; charset=utf-8"
     });
   } else {
@@ -58,7 +62,7 @@ function sendErrorResponse(c, status, problem) {
         ? "application/problem+json"
         : "application/json";
 
-    return c.json(problem, status, {
+    return c.json(problem, contentfulStatus, {
       "Content-Type": `${contentType}; charset=utf-8`
     });
   }

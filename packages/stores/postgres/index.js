@@ -199,6 +199,7 @@ export class PostgresIdempotencyStore {
   #ensureSchema() {
     if (this.#schemaReady === null) {
       const setup = this.initSchema();
+      /** @type {Promise<void>} */
       const ready = new Promise((resolve, reject) => {
         this.#resolveReady = resolve;
         const fail = (error) => {

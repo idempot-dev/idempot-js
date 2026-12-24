@@ -1,9 +1,25 @@
 /**
- * @template C
+ * The part of the pg.Client API that the pool uses.
+ *
+ * @typedef {Object} PreparedStatementClient
+ * @property {() => any} connect
+ * @property {(config: {name: string, text: string, values: any[]}) => Promise<{rows: any[], rowCount?: number}>} query
+ * @property {() => Promise<void>} end
+ * @property {(event: "error", listener: (error: Error) => void) => any} on
+ */
+
+/**
+ * @template {PreparedStatementClient} C
+ * @typedef {Object} PreparedStatementPoolEntry
+ * @property {C} client
+ * @property {boolean} ready - false until the client connects, and after an error
+ * @property {number} inFlight - number of queries that wait for a result
+ */
+
+/**
+ * @template {PreparedStatementClient} C
  * @typedef {Object} PreparedStatementPoolOptions
  * @property {() => C} clientFactory - creates one fresh client per slot
- * @property {string} statementName - server-side prepared statement name
- * @property {string} statementText - SQL text of the statement
  * @property {number} size - number of dedicated clients to hold (0 keeps
  *   the pool empty; every query then reports fallback)
  */
@@ -18,11 +34,11 @@
  * prepared it. Owning a few dedicated clients lets every store statement
  * skip statement planning and pool client acquisition on every call.
  *
- * @template C - client object with connect(), query(config), end(), on()
+ * @template {PreparedStatementClient} C
  */
 export class PreparedStatementPool {
   /**
-   * @type {Array<{client: C, ready: boolean}>}
+   * @type {Array<PreparedStatementPoolEntry<C>>}
    */
   #entries = [];
 
@@ -51,7 +67,7 @@ export class PreparedStatementPool {
    * @returns {void}
    */
   #spawn(clientFactory) {
-    const client = /** @type {C} */ (clientFactory());
+    const client = clientFactory();
     const entry = { client, ready: false, inFlight: 0 };
     this.#entries.push(entry);
     client.on("error", () => {
@@ -68,7 +84,7 @@ export class PreparedStatementPool {
   }
 
   /**
-   * @param {{client: C, ready: boolean}} entry
+   * @param {PreparedStatementPoolEntry<C>} entry
    * @returns {void}
    */
   #retire(entry) {
@@ -125,7 +141,7 @@ export class PreparedStatementPool {
    * connection (pg deprecates query() on an executing client); fall back
    * to the least busy ready client when all are busy.
    *
-   * @returns {{client: C, ready: boolean, inFlight: number} | null}
+   * @returns {PreparedStatementPoolEntry<C> | null}
    */
   #nextReady() {
     const ready = this.#entries.filter((entry) => entry.ready);
@@ -154,8 +170,6 @@ export class PreparedStatementPool {
   async end() {
     const entries = this.#entries;
     this.#entries = [];
-    await Promise.allSettled(
-      entries.map((entry) => /** @type {any} */ (entry.client).end())
-    );
+    await Promise.allSettled(entries.map((entry) => entry.client.end()));
   }
 }

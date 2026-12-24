@@ -276,7 +276,7 @@ export class MysqlIdempotencyStore {
         `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)`,
         [key, now, fingerprint, now]
       );
-      rows = result[0];
+      rows = /** @type {any[]} */ (result[0]);
     }
 
     /** @type {IdempotencyRecord | null} */
