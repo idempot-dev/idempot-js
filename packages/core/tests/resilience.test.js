@@ -81,7 +81,7 @@ test("withResilience - maxRetries counts lookup attempts", async (t) => {
   const storeError = new Error("Store failure");
 
   for (const { maxRetries, expectedCalls, expectedError } of [
-    { maxRetries: 0, expectedCalls: 0, expectedError: undefined },
+    { maxRetries: 0, expectedCalls: 1, expectedError: storeError },
     { maxRetries: 1, expectedCalls: 1, expectedError: storeError },
     { maxRetries: 2, expectedCalls: 2, expectedError: storeError }
   ]) {
@@ -127,8 +127,12 @@ test("withResilience - maxRetries: 0 with a healthy store", async (t) => {
     (error) => ({ error })
   );
 
-  t.strictSame(outcome, { error: undefined }, "lookup outcome");
-  t.equal(calls, 0, "store calls");
+  t.strictSame(
+    outcome,
+    { result: { byKey: null, byFingerprint: null } },
+    "lookup outcome"
+  );
+  t.equal(calls, 1, "store calls");
 });
 
 test("withResilience - waits retryDelayMs only between attempts", async (t) => {

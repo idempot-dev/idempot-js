@@ -136,14 +136,14 @@ The middleware accepts an options object with the following properties:
 
 **Resilience options:**
 
-| Option                     | Type     | Default | Description                              |
-| -------------------------- | -------- | ------- | ---------------------------------------- |
-| `timeoutMs`                | `number` | `500`   | Timeout per store operation              |
-| `maxRetries`               | `number` | `3`     | Retry attempts for failed operations     |
-| `retryDelayMs`             | `number` | `100`   | Delay between retries                    |
-| `errorThresholdPercentage` | `number` | `50`    | Error rate to trigger circuit breaker    |
-| `resetTimeoutMs`           | `number` | `30000` | Time before testing recovery             |
-| `volumeThreshold`          | `number` | `10`    | Minimum requests before circuit can open |
+| Option                     | Type     | Default | Description                                                                 |
+| -------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `timeoutMs`                | `number` | `500`   | Timeout per store operation                                                 |
+| `maxRetries`               | `number` | `3`     | Maximum lookup attempts, including the first. 0 and 1 both give one attempt |
+| `retryDelayMs`             | `number` | `100`   | Delay between retries                                                       |
+| `errorThresholdPercentage` | `number` | `50`    | Error rate to trigger circuit breaker                                       |
+| `resetTimeoutMs`           | `number` | `30000` | Time before testing recovery                                                |
+| `volumeThreshold`          | `number` | `10`    | Minimum requests before circuit can open                                    |
 
 **Example with custom configuration:**
 

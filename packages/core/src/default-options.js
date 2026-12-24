@@ -41,7 +41,7 @@ const DEFAULT_OPTIONS = {
   resilience: {
     /** Timeout in milliseconds for each store operation. Default is 500ms. */
     timeoutMs: 500,
-    /** Maximum number of retry attempts for failed operations. Default is 3. */
+    /** Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt. Default is 3. */
     maxRetries: 3,
     /** Delay in milliseconds between retry attempts. Default is 100ms. */
     retryDelayMs: 100,

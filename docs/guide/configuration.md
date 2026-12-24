@@ -27,14 +27,14 @@ The library enforces sensible defaults that prioritize security and reliability.
 
 ### Resilience Options
 
-| Option                     | Type     | Default              | Description                                                   |
-| -------------------------- | -------- | -------------------- | ------------------------------------------------------------- |
-| `timeoutMs`                | `number` | `500`                | Timeout in milliseconds for each store operation              |
-| `maxRetries`               | `number` | `3`                  | Maximum retry attempts for failed operations                  |
-| `retryDelayMs`             | `number` | `100`                | Delay in milliseconds between retry attempts                  |
-| `errorThresholdPercentage` | `number` | `50`                 | Error threshold percentage that triggers circuit breaker      |
-| `resetTimeoutMs`           | `number` | `30000` (30 seconds) | Time to wait before attempting to reset the circuit breaker   |
-| `volumeThreshold`          | `number` | `10`                 | Minimum number of requests before circuit breaker can trigger |
+| Option                     | Type     | Default              | Description                                                                 |
+| -------------------------- | -------- | -------------------- | --------------------------------------------------------------------------- |
+| `timeoutMs`                | `number` | `500`                | Timeout in milliseconds for each store operation                            |
+| `maxRetries`               | `number` | `3`                  | Maximum lookup attempts, including the first. 0 and 1 both give one attempt |
+| `retryDelayMs`             | `number` | `100`                | Delay in milliseconds between retry attempts                                |
+| `errorThresholdPercentage` | `number` | `50`                 | Error threshold percentage that triggers circuit breaker                    |
+| `resetTimeoutMs`           | `number` | `30000` (30 seconds) | Time to wait before attempting to reset the circuit breaker                 |
+| `volumeThreshold`          | `number` | `10`                 | Minimum number of requests before circuit breaker can trigger               |
 
 ## Required Idempotency Keys
 
@@ -137,7 +137,7 @@ idempotency({
   store,
   resilience: {
     timeoutMs: 1000, // 1 second per operation
-    maxRetries: 5, // More retries for flaky networks
+    maxRetries: 5, // Up to 5 lookup attempts for flaky networks
     errorThresholdPercentage: 30, // Trip circuit at 30% errors
     resetTimeoutMs: 60000 // 1 minute recovery time
   }
@@ -180,7 +180,7 @@ middleware.circuit.on("open", () => {
 
 ### Failure Behavior
 
-When the circuit breaker is open or all retries are exhausted:
+When the circuit breaker is open or all attempts fail:
 
 - Requests return HTTP 503 with `{ "error": "Service temporarily unavailable" }`
 - Your application can continue serving read-only operations
@@ -219,7 +219,7 @@ app.post(
     ttlMs: 60 * 60 * 1000, // 1 hour - webhooks retry quickly
     resilience: {
       timeoutMs: 200, // Fast timeout for high throughput
-      maxRetries: 2 // Fewer retries, fail fast
+      maxRetries: 2 // At most 2 lookup attempts, fail fast
     }
   }),
   async (c) => {
@@ -249,7 +249,7 @@ fastify.post(
       excludeFields: ["timestamp", "$.audit.clientTimestamp"],
       resilience: {
         timeoutMs: 2000, // Allow slower database operations
-        maxRetries: 5, // More retries for critical operations
+        maxRetries: 5, // Up to 5 lookup attempts for critical operations
         resetTimeoutMs: 60000 // 1 minute recovery window
       }
     })
