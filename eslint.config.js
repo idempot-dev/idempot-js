@@ -128,7 +128,7 @@ export default [
   },
   ...declaredImports,
   {
-    files: ["packages/*/src/**/*.js"],
+    ...packageSource,
     plugins: { jsdoc },
     rules: {
       "jsdoc/require-jsdoc": [
@@ -144,6 +144,8 @@ export default [
           checkGetters: false
         }
       ],
+      "jsdoc/check-param-names": "error",
+      "jsdoc/no-undefined-types": "error",
       "jsdoc/require-param": ["error", { checkConstructors: false }],
       "jsdoc/require-returns": ["error", { checkConstructors: false }]
     }
