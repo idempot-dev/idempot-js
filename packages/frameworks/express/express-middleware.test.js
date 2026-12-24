@@ -3,6 +3,7 @@ import compression from "compression";
 import express from "express";
 import http from "node:http";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
@@ -467,13 +468,19 @@ runDisconnectTests({
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
   listen: async (middleware, handler) => {
     const app = express();
-    app.post("/test", middleware, (_req, res) =>
+    app.set("env", "test");
+    app.post("/test", middleware, express.json(), (_req, res) =>
       handler({
         raw: res,
         send: (status, body) =>
-          res.status(status).set("x-test", "sent").send(body)
+          res.status(status).set("x-test", "sent").send(body),
+        sendStream: (status, stream) => pipeline(stream, res.status(status))
       })
     );
+    // Without a delay: the error can come before Node closes the response.
+    app.use((error, _req, res, _next) => {
+      res.status(error.status ?? 500).send(error.message);
+    });
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     return {

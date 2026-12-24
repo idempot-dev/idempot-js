@@ -1,7 +1,6 @@
 import { test } from "tap";
 import compress from "@fastify/compress";
 import Fastify from "fastify";
-import http from "node:http";
 import { Readable } from "node:stream";
 import { gunzipSync } from "node:zlib";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
@@ -192,35 +191,6 @@ test("fastify - replays the bytes that were sent with a preSerialization hook", 
   });
   t.equal(first.body.toString(), '{"id":1}');
   t.equal(stored.body, '{"id":1}');
-});
-
-test("fastify - stores a complete response if the client disconnects", async (t) => {
-  const { store, completed } = createCaptureTestStore();
-  const body = "x".repeat(50_000_000);
-  const app = Fastify();
-  app.post("/test", { preHandler: idempotency({ store }) }, async () => body);
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  t.teardown(() => app.close());
-
-  const req = http.request({
-    port: app.server.address().port,
-    host: "127.0.0.1",
-    path: "/test",
-    method: "POST",
-    headers: { "idempotency-key": RACE_KEY }
-  });
-  req.on("error", () => {});
-  req.on("response", (res) => {
-    res.on("error", () => {});
-    res.once("data", () => req.destroy());
-  });
-  req.end();
-
-  const stored = await Promise.race([
-    completed,
-    new Promise((resolve) => setTimeout(resolve, 3000, null).unref())
-  ]);
-  t.equal(stored?.body.length, body.length);
 });
 
 const failingStream = () =>
@@ -705,12 +675,17 @@ runDisconnectTests({
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
   listen: async (middleware, handler) => {
     const app = Fastify();
-    app.post("/test", { preHandler: middleware }, (_request, reply) => {
-      handler({
+    app.post("/test", { onRequest: middleware }, async (_request, reply) => {
+      await handler({
         raw: reply.raw,
         send: (status, body) =>
-          reply.code(status).header("x-test", "sent").send(body)
+          reply.code(status).header("x-test", "sent").send(body),
+        // A returned reply is a promise that waits for the client.
+        sendStream: (status, stream) => {
+          reply.code(status).send(stream);
+        }
       });
+      return reply;
     });
     await app.listen({ port: 0, host: "127.0.0.1" });
     return { port: app.server.address().port, close: () => app.close() };

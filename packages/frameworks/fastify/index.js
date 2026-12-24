@@ -298,19 +298,8 @@ export function idempotency(options) {
       return sendErrorResponse(reply, 503, problem);
     }
 
-    const readResponse = captureNodeResponse(reply.raw, () =>
-      reply.getHeaders()
-    );
-
-    let isSaved = false;
-    const saveResponse = async () => {
-      // An interrupted response closes without an end: do not save a part.
-      if (isSaved || !reply.raw.writableEnded) {
-        return;
-      }
-      isSaved = true;
+    const saveResponse = async (response) => {
       try {
-        const response = readResponse();
         await resilientStore.complete(
           key,
           prepareStoredResponse({
@@ -324,9 +313,7 @@ export function idempotency(options) {
         console.error("Failed to cache response:", toLoggable(err));
       }
     };
-    reply.raw.once("finish", saveResponse);
-    // Without `finish`, the client disconnected before it had all the bytes.
-    reply.raw.once("close", saveResponse);
+    captureNodeResponse(reply.raw, () => reply.getHeaders(), saveResponse);
   };
 
   middleware.circuit = circuit;
