@@ -9,7 +9,7 @@ import { toLoggable } from "./to-loggable.js";
 
 /**
  * @typedef {Object} ResilienceOptions
- * @property {number} [timeoutMs=500]
+ * @property {number} [timeoutMs=500] - Limit for a full store operation. For a lookup, this includes all attempts and the delays between them
  * @property {number} [maxRetries=3] - Maximum number of lookup attempts, including the first. The values 0 and 1 both give one attempt
  * @property {number} [retryDelayMs=100]
  * @property {number} [errorThresholdPercentage=50]
@@ -95,9 +95,10 @@ export function withResilience(store, options = {}) {
   /**
    * Runs the operation at least one time, and rejects with its last error.
    * @param {() => Promise<any>} operation
+   * @param {() => boolean} isAbandoned - Tells that the caller no longer waits, so no new attempt starts
    * @returns {Promise<any>}
    */
-  const withRetry = async (operation) => {
+  const withRetry = async (operation, isAbandoned) => {
     for (let attempt = 1; ; attempt++) {
       try {
         return await operation();
@@ -105,22 +106,22 @@ export function withResilience(store, options = {}) {
         const canRetry =
           attempt < opts.maxRetries &&
           !(error instanceof IdempotencyKeyExistsError);
-        if (!canRetry) {
+        if (canRetry) {
+          await new Promise((r) => setTimeout(r, opts.retryDelayMs));
+        }
+        if (!canRetry || isAbandoned()) {
           throw error;
         }
       }
-      await new Promise((r) => setTimeout(r, opts.retryDelayMs));
     }
   };
 
   const breaker = new CircuitBreaker(
     /**
      * @param {() => Promise<any>} operation
-     * @param {boolean} shouldRetry
      * @returns {Promise<any>}
      */
-    async (operation, shouldRetry) =>
-      shouldRetry ? withRetry(operation) : operation(),
+    async (operation) => operation(),
     breakerOptions
   );
 
@@ -148,6 +149,7 @@ export function withResilience(store, options = {}) {
 
     return async (operation) => {
       let reachedStore = false;
+      let abandoned = false;
       /** @type {any} */
       let attemptError;
       const attempt = async () => {
@@ -161,10 +163,14 @@ export function withResilience(store, options = {}) {
       };
 
       try {
-        const result = await breaker.fire(attempt, shouldRetry);
+        const result = await breaker.fire(
+          shouldRetry ? () => withRetry(attempt, () => abandoned) : attempt
+        );
         loggedCause = undefined;
         return result;
       } catch (error) {
+        // After a timeout, the circuit breaker does not stop the retry loop.
+        abandoned = true;
         if (error instanceof IdempotencyKeyExistsError) {
           // The store works: it found the record of another request.
           loggedCause = undefined;
@@ -238,7 +244,7 @@ export function withResilience(store, options = {}) {
       // never sees success, a retried write hits the unique constraint and
       // turns the indeterminate commit into a false 409 conflict (issue #185).
       // The adapters log a failure.
-      return breaker.fire(() => store.complete(key, response), false);
+      return breaker.fire(() => store.complete(key, response));
     },
 
     async close() {

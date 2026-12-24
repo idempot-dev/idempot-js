@@ -24,7 +24,7 @@ Every store operation includes:
 
 - **Circuit breaker** - Trips after 50% error rate, recovers after 30 seconds
 - **Automatic retries** - Up to 3 attempts with 100ms backoff
-- **Operation timeout** - 500ms limit per store call
+- **Operation timeout** - 500ms limit per store operation. For a lookup, this includes all attempts and the delays between them
 
 These defaults protect your application from cascading failures when the backing store experiences issues.
 
