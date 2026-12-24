@@ -1,3 +1,5 @@
+import { FailureLog } from "./failure-log.js";
+
 const SETUP_TIMEOUT_MS = 5000;
 
 /**
@@ -26,8 +28,7 @@ export class StoreSetup {
   /** @type {((error: Error) => void) | undefined} */
   #fail;
 
-  /** @type {string | undefined} */
-  #loggedCause;
+  #failureLog = new FailureLog("Failed to set up the idempotency table:");
 
   #closed = false;
 
@@ -55,7 +56,9 @@ export class StoreSetup {
   ready(setup) {
     this.#ready ??= setup().catch((error) => {
       this.#ready = undefined;
-      this.#logFailure(error);
+      if (!this.#closed) {
+        this.#failureLog.report(error);
+      }
       throw error;
     });
     return this.#ready;
@@ -136,19 +139,5 @@ export class StoreSetup {
   close() {
     this.#closed = true;
     this.#fail?.(new Error("The idempotency store is closed"));
-  }
-
-  /**
-   * Log a failed setup, but not the same cause again and again.
-   * @param {any} error
-   */
-  #logFailure(error) {
-    // Some connection errors have an empty message.
-    const cause = [error.code, error.message, error.cause?.code].join();
-    if (this.#closed || cause === this.#loggedCause) {
-      return;
-    }
-    this.#loggedCause = cause;
-    console.error("Failed to set up the idempotency table:", error);
   }
 }

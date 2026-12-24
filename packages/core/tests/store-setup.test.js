@@ -211,7 +211,7 @@ test("StoreSetup - logs each new cause of a failure once", async (t) => {
   );
 });
 
-test("StoreSetup - the log of a failure contains the error of the database client", async (t) => {
+test("StoreSetup - the log of a failure contains only the safe fields", async (t) => {
   const { log, setup } = setupFixture(t);
   const denied = Object.assign(new Error("denied"), {
     code: "ER_ACCESS_DENIED",
@@ -223,7 +223,11 @@ test("StoreSetup - the log of a failure contains the error of the database clien
     denied
   );
 
-  t.equal(log.args[0][1], denied);
+  const [, error] = log.args[0];
+  t.equal(error.message, "denied");
+  t.equal(error.code, "ER_ACCESS_DENIED");
+  t.equal(error.stack, denied.stack);
+  t.equal(error.config, undefined);
 });
 
 /**

@@ -1,7 +1,7 @@
 import CircuitBreaker from "opossum";
 import { applyDefaults } from "./apply-defaults.js";
 import { IdempotencyKeyExistsError } from "./errors.js";
-import { toLoggable } from "./to-loggable.js";
+import { FailureLog } from "./failure-log.js";
 
 /**
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
@@ -65,18 +65,6 @@ export const DEFAULT_RESILIENCE_OPTIONS = {
 };
 
 /**
- * Identifies the cause of a failure, to find a repeated one. Some connection
- * errors have an empty message, and a store can reject with any value.
- * @param {any} error
- * @returns {string}
- */
-const describeCause = (error) =>
-  [error, error?.cause]
-    .flatMap((value) => [value?.message ?? value, value?.code])
-    .map(String)
-    .join();
-
-/**
  * Wrap store operations with resilience
  * @param {IdempotencyStore} store
  * @param {ResilienceOptions} [options]
@@ -136,17 +124,7 @@ export function withResilience(store, options = {}) {
    * @returns {(operation: () => Promise<any>) => Promise<any>}
    */
   const createLoggedCall = (name, shouldRetry) => {
-    /** @type {string | undefined} */
-    let loggedCause;
-
-    /** @param {any} error */
-    const logFailure = (error) => {
-      const cause = describeCause(error);
-      if (cause !== loggedCause) {
-        loggedCause = cause;
-        console.error(`Idempotency store ${name} failed:`, toLoggable(error));
-      }
-    };
+    const failureLog = new FailureLog(`Idempotency store ${name} failed:`);
 
     return async (operation) => {
       let reachedStore = false;
@@ -167,20 +145,20 @@ export function withResilience(store, options = {}) {
         const result = await breaker.fire(
           shouldRetry ? () => withRetry(attempt, () => abandoned) : attempt
         );
-        loggedCause = undefined;
+        failureLog.reset();
         return result;
       } catch (error) {
         // After a timeout, the circuit breaker does not stop the retry loop.
         abandoned = true;
         if (error instanceof IdempotencyKeyExistsError) {
           // The store works: it found the record of another request.
-          loggedCause = undefined;
+          failureLog.reset();
         } else if (reachedStore) {
           if (attemptError && error !== attemptError) {
             // The circuit breaker stopped the retries with its timeout error.
             error.cause = attemptError;
           }
-          logFailure(error);
+          failureLog.report(error);
         }
         throw error;
       }
