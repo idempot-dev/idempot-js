@@ -1,0 +1,3 @@
+# TypeScript permits comments in these files, but GitHub knows only the name
+# tsconfig.json.
+tsconfig.*.json linguist-language=JSON-with-Comments
