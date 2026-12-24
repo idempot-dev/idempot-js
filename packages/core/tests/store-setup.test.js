@@ -1,5 +1,6 @@
 import sinon from "sinon";
 import { test } from "tap";
+import { withResilience } from "@idempot/core";
 import { StoreSetup } from "@idempot/core/store-setup";
 
 const LOCKED = 1205;
@@ -208,6 +209,85 @@ test("StoreSetup - logs each new cause of a failure once", async (t) => {
       error
     ])
   );
+});
+
+test("StoreSetup - the log of a failure contains the error of the database client", async (t) => {
+  const { log, setup } = setupFixture(t);
+  const denied = Object.assign(new Error("denied"), {
+    code: "ER_ACCESS_DENIED",
+    config: { password: "secret" }
+  });
+
+  await t.rejects(
+    setup.ready(() => Promise.reject(denied)),
+    denied
+  );
+
+  t.equal(log.args[0][1], denied);
+});
+
+/**
+ * The messages that the store and the middleware log for two failed lookups.
+ * @param {object} t
+ * @param {(setup: StoreSetup) => Promise<void>} runSetup
+ * @param {number} duration - Time in milliseconds until each lookup ends
+ * @returns {Promise<string[]>}
+ */
+async function logOfFailedLookups(t, runSetup, duration) {
+  const { clock, log, setup } = setupFixture(t);
+  const { store } = withResilience(
+    { lookup: () => setup.ready(() => runSetup(setup)) },
+    { maxRetries: 1, timeoutMs: 500 }
+  );
+  for (let i = 0; i < 2; i++) {
+    const lookup = store.lookup("key", "fp");
+    lookup.catch(() => {});
+    await clock.tickAsync(duration);
+    await t.rejects(lookup);
+  }
+  return log.args.map(([message, error]) => `${message} ${error.message}`);
+}
+
+test("StoreSetup - the store and the middleware log the same failure", async (t) => {
+  const log = await logOfFailedLookups(
+    t,
+    () => Promise.reject(new Error("denied")),
+    0
+  );
+
+  t.strictSame(log, [
+    "Failed to set up the idempotency table: denied",
+    "Idempotency store lookup failed: denied"
+  ]);
+});
+
+test("StoreSetup - the middleware logs a timeout, and the store logs its cause", async (t) => {
+  const log = await logOfFailedLookups(
+    t,
+    () =>
+      new Promise((resolve, reject) => {
+        setTimeout(() => reject(new Error("denied")), 1000);
+      }),
+    1000
+  );
+
+  t.strictSame(log, [
+    "Idempotency store lookup failed: Timed out after 500ms",
+    "Failed to set up the idempotency table: denied"
+  ]);
+});
+
+test("StoreSetup - the middleware logs a call after close", async (t) => {
+  const log = await logOfFailedLookups(
+    t,
+    (setup) => {
+      setup.close();
+      return Promise.reject(new Error("The pool is closed"));
+    },
+    0
+  );
+
+  t.strictSame(log, ["Idempotency store lookup failed: The pool is closed"]);
 });
 
 test("StoreSetup - close ends the work in progress without a log", async (t) => {
