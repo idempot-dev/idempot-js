@@ -52,7 +52,7 @@ function validateInteger(value, name) {
  * @param {number} min
  * @param {string} minError
  */
-function validatePositiveInteger(value, name, min, minError) {
+function validateIntegerAtLeast(value, name, min, minError) {
   validateInteger(value, name);
   if (value < min) {
     throw new Error(minError);
@@ -150,7 +150,7 @@ function validateResilienceOptions(resilience) {
 
   // Validate positive integer options
   validateOptional(resilience, "timeoutMs", (v) =>
-    validatePositiveInteger(
+    validateIntegerAtLeast(
       v,
       "resilience.timeoutMs",
       1,
@@ -159,7 +159,7 @@ function validateResilienceOptions(resilience) {
   );
 
   validateOptional(resilience, "resetTimeoutMs", (v) =>
-    validatePositiveInteger(
+    validateIntegerAtLeast(
       v,
       "resilience.resetTimeoutMs",
       1,
@@ -168,7 +168,7 @@ function validateResilienceOptions(resilience) {
   );
 
   validateOptional(resilience, "volumeThreshold", (v) =>
-    validatePositiveInteger(
+    validateIntegerAtLeast(
       v,
       "resilience.volumeThreshold",
       1,
@@ -178,7 +178,7 @@ function validateResilienceOptions(resilience) {
 
   // Validate non-negative integer options
   validateOptional(resilience, "maxRetries", (v) =>
-    validatePositiveInteger(
+    validateIntegerAtLeast(
       v,
       "resilience.maxRetries",
       0,
@@ -187,7 +187,7 @@ function validateResilienceOptions(resilience) {
   );
 
   validateOptional(resilience, "retryDelayMs", (v) =>
-    validatePositiveInteger(
+    validateIntegerAtLeast(
       v,
       "resilience.retryDelayMs",
       0,
