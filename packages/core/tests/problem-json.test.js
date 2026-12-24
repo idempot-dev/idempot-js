@@ -1,5 +1,4 @@
-import { describe, it } from "node:test";
-import assert from "node:assert";
+import { test } from "tap";
 import {
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -7,87 +6,81 @@ import {
   storeUnavailableResponse
 } from "../src/problem-json.js";
 
-describe("problem-json", () => {
-  describe("missingKeyResponse", () => {
-    it("should include RFC 9457 fields", () => {
-      const result = missingKeyResponse({
-        status: 400,
-        instance: "urn:uuid:test-123"
-      });
-
-      assert.strictEqual(result.status, 400);
-      assert.strictEqual(result.instance, "urn:uuid:test-123");
-      assert.strictEqual(result.retryable, false);
-      assert.ok(result.type.includes("section-2.1"));
-    });
+test("missingKeyResponse - include RFC 9457 fields", (t) => {
+  const result = missingKeyResponse({
+    status: 400,
+    instance: "urn:uuid:test-123"
   });
 
-  describe("keyValidationErrorResponse", () => {
-    it("should include idempotency_key when provided", () => {
-      const result = keyValidationErrorResponse("Key too short", {
-        status: 400,
-        instance: "urn:uuid:test-456",
-        idempotencyKey: "short"
-      });
+  t.equal(result.status, 400);
+  t.equal(result.instance, "urn:uuid:test-123");
+  t.equal(result.retryable, false);
+  t.ok(result.type.includes("section-2.1"));
+  t.end();
+});
 
-      assert.strictEqual(result.idempotency_key, "short");
-      assert.strictEqual(result.retryable, false);
-    });
+test("keyValidationErrorResponse - include idempotency_key when provided", (t) => {
+  const result = keyValidationErrorResponse("Key too short", {
+    status: 400,
+    instance: "urn:uuid:test-456",
+    idempotencyKey: "short"
   });
 
-  describe("conflictErrorResponse", () => {
-    it("should mark concurrent requests as retryable", () => {
-      const result = conflictErrorResponse(
-        409,
-        "A request with this idempotency key is already being processed",
-        { instance: "urn:uuid:test-789" }
-      );
+  t.equal(result.idempotency_key, "short");
+  t.equal(result.retryable, false);
+  t.end();
+});
 
-      assert.strictEqual(result.retryable, true);
-      assert.strictEqual(result.status, 409);
-    });
+test("conflictErrorResponse - mark concurrent requests as retryable", (t) => {
+  const result = conflictErrorResponse(
+    409,
+    "A request with this idempotency key is already being processed",
+    { instance: "urn:uuid:test-789" }
+  );
 
-    it("should mark fingerprint conflict as not retryable", () => {
-      const result = conflictErrorResponse(
-        409,
-        "This request was already processed with a different idempotency key",
-        { instance: "urn:uuid:test-abc" }
-      );
+  t.equal(result.retryable, true);
+  t.equal(result.status, 409);
+  t.end();
+});
 
-      assert.strictEqual(result.retryable, false);
-    });
+test("conflictErrorResponse - mark fingerprint conflict as not retryable", (t) => {
+  const result = conflictErrorResponse(
+    409,
+    "This request was already processed with a different idempotency key",
+    { instance: "urn:uuid:test-abc" }
+  );
 
-    it("should mark 422 as not retryable", () => {
-      const result = conflictErrorResponse(422, "Idempotency key reused", {
-        instance: "urn:uuid:test-def"
-      });
+  t.equal(result.retryable, false);
+  t.end();
+});
 
-      assert.strictEqual(result.retryable, false);
-      assert.strictEqual(result.status, 422);
-    });
-
-    it("should include idempotency_key when provided", () => {
-      const result = conflictErrorResponse(409, "Fingerprint conflict", {
-        instance: "urn:uuid:test-key",
-        idempotencyKey: "my-key"
-      });
-
-      assert.strictEqual(result.idempotency_key, "my-key");
-    });
+test("conflictErrorResponse - mark 422 as not retryable", (t) => {
+  const result = conflictErrorResponse(422, "Idempotency key reused", {
+    instance: "urn:uuid:test-def"
   });
 
-  describe("storeUnavailableResponse", () => {
-    it("should use custom type URI and be retryable", () => {
-      const result = storeUnavailableResponse({
-        status: 503,
-        instance: "urn:uuid:test-503"
-      });
+  t.equal(result.retryable, false);
+  t.equal(result.status, 422);
+  t.end();
+});
 
-      assert.strictEqual(
-        result.type,
-        "https://js.idempot.dev/problems#store-unavailable"
-      );
-      assert.strictEqual(result.retryable, true);
-    });
+test("conflictErrorResponse - include idempotency_key when provided", (t) => {
+  const result = conflictErrorResponse(409, "Fingerprint conflict", {
+    instance: "urn:uuid:test-key",
+    idempotencyKey: "my-key"
   });
+
+  t.equal(result.idempotency_key, "my-key");
+  t.end();
+});
+
+test("storeUnavailableResponse - use custom type URI and be retryable", (t) => {
+  const result = storeUnavailableResponse({
+    status: 503,
+    instance: "urn:uuid:test-503"
+  });
+
+  t.equal(result.type, "https://js.idempot.dev/problems#store-unavailable");
+  t.equal(result.retryable, true);
+  t.end();
 });
