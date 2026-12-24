@@ -11,6 +11,7 @@ import path from "path";
 
 runStoreTests({
   name: "sqlite",
+  test,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" })
 });
 

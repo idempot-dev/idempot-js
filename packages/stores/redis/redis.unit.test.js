@@ -52,6 +52,7 @@ test("RedisIdempotencyStore - loser does not overwrite winner's record", async (
 
 runStoreTests({
   name: "redis-unit",
+  test,
   createStore: () => {
     const client = createFakeRedisClient();
     return new RedisIdempotencyStore({ client });
