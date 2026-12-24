@@ -100,6 +100,7 @@ function sendCachedResponse(reply, cached) {
 
   const { raw, send } = reply;
   const { writeHead, write, end } = raw;
+  /** @type {[any, any][]} */
   const heldWrites = [];
   let sendCalls = 0;
 
@@ -110,12 +111,13 @@ function sendCachedResponse(reply, cached) {
     return send.call(reply, payload);
   };
   raw.writeHead = () => raw;
-  raw.write = (...args) => {
+  raw.write = (/** @type {[any, any]} */ ...args) => {
     heldWrites.push(args);
     return true;
   };
   raw.end = (...args) => {
     Object.assign(raw, { writeHead, write, end });
+    /** @type {Record<string, any>} */
     const replyHeaders = reply.getHeaders();
     // A hook that changes the status without an error replaces the replay.
     if (sendCalls === 1 && reply.statusCode !== status) {

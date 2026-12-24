@@ -75,7 +75,10 @@ export function captureNodeResponse(res, getHeaders = () => res.getHeaders()) {
     const recorded = chunks.length;
     if (typeof chunk === "string") {
       chunks.push(
-        Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8")
+        Buffer.from(
+          chunk,
+          typeof encoding === "string" ? /** @type {any} */ (encoding) : "utf8"
+        )
       );
     } else if (chunk instanceof Uint8Array) {
       chunks.push(Buffer.from(chunk));

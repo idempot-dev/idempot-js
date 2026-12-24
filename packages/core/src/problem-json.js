@@ -14,7 +14,11 @@ const SPEC_URL =
  * @param {string} [options.idempotencyKey] - The idempotency key from request
  * @returns {Object} RFC 9457 problem response
  */
-export function conflictErrorResponse(status, error, options = {}) {
+export function conflictErrorResponse(
+  status,
+  error,
+  options = /** @type {any} */ ({})
+) {
   const { instance, idempotencyKey } = options;
   const isConcurrent = error.includes("already being processed");
 
@@ -44,7 +48,7 @@ export function conflictErrorResponse(status, error, options = {}) {
  * @param {string} options.instance - Unique error instance URI
  * @returns {Object} RFC 9457 problem response
  */
-export function missingKeyResponse(options = {}) {
+export function missingKeyResponse(options = /** @type {any} */ ({})) {
   const { status, instance } = options;
 
   return {
@@ -66,7 +70,10 @@ export function missingKeyResponse(options = {}) {
  * @param {string} [options.idempotencyKey] - The idempotency key from request
  * @returns {Object} RFC 9457 problem response
  */
-export function keyValidationErrorResponse(error, options = {}) {
+export function keyValidationErrorResponse(
+  error,
+  options = /** @type {any} */ ({})
+) {
   const { status, instance, idempotencyKey } = options;
 
   const response = {
@@ -92,7 +99,7 @@ export function keyValidationErrorResponse(error, options = {}) {
  * @param {string} options.instance - Unique error instance URI
  * @returns {Object} RFC 9457 problem response
  */
-export function storeUnavailableResponse(options = {}) {
+export function storeUnavailableResponse(options = /** @type {any} */ ({})) {
   const { status, instance } = options;
 
   return {
