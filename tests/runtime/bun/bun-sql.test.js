@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sleep } from "bun";
+import { Database } from "bun:sqlite";
 import {
   afterEach,
   beforeEach,
@@ -193,6 +194,55 @@ describe("BunSqlIdempotencyStore", () => {
         await instance.close();
 
         expect(existsSync("idempotency.db")).toBe(true);
+      });
+
+      describe("while another connection holds the write lock", () => {
+        let lockHolder;
+
+        afterEach(() => {
+          lockHolder.close();
+        });
+
+        const holdWriteLock = () => {
+          lockHolder = new Database("locked.db");
+          lockHolder.run("BEGIN IMMEDIATE");
+        };
+
+        const timeUntilError = async (operation, expected) => {
+          const start = performance.now();
+          await expect(operation()).rejects.toMatchObject(expected);
+          return performance.now() - start;
+        };
+
+        test.each([
+          ["lookup", ["key", "fp"]],
+          ["startProcessing", ["key", "fp", 60000]],
+          ["complete", ["key", { status: 200, headers: {}, body: "" }]]
+        ])("%s fails immediately", async (method, args) => {
+          const instance = new BunSqlIdempotencyStore("locked.db");
+          holdWriteLock();
+
+          const elapsed = await timeUntilError(
+            () => instance[method](...args),
+            { code: "SQLITE_BUSY" }
+          );
+          await instance.close();
+
+          expect(elapsed).toBeLessThan(50);
+        });
+
+        test("the creation of the table fails immediately", async () => {
+          holdWriteLock();
+
+          // Bun continues after the locked CREATE TABLE, and reports only the
+          // error of the last statement.
+          const elapsed = await timeUntilError(
+            async () => new BunSqlIdempotencyStore("locked.db"),
+            { message: "no such table: main.idempotency_records" }
+          );
+
+          expect(elapsed).toBeLessThan(50);
+        });
       });
 
       test("mysql:3306/app does not open a server connection", () => {
