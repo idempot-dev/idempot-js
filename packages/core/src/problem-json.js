@@ -3,12 +3,17 @@
  * @module problem-json
  */
 
+import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "./validation.js";
+
 const SPEC_URL =
   "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
 
 /**
+ * Build the problem response for a conflict. Only the error
+ * `IDEMPOTENCY_KEY_PROCESSING_MESSAGE` gives a retryable response.
  * @param {number} status - HTTP status code (409 or 422)
- * @param {string} error - Error message
+ * @param {string} error - Error message from `checkLookupConflicts`, or
+ *   `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`
  * @param {Object} options
  * @param {string} options.instance - Unique error instance URI
  * @param {string} [options.idempotencyKey] - The idempotency key from request
@@ -20,7 +25,7 @@ export function conflictErrorResponse(
   options = /** @type {any} */ ({})
 ) {
   const { instance, idempotencyKey } = options;
-  const isConcurrent = error.includes("already being processed");
+  const isConcurrent = error === IDEMPOTENCY_KEY_PROCESSING_MESSAGE;
 
   const response = {
     type: `${SPEC_URL}#section-${status === 409 && isConcurrent ? "2.6" : "2.2"}`,

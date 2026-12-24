@@ -2,6 +2,7 @@
  * Message returned when an idempotency key is already being processed by a
  * concurrent request. Exposed as a constant so the fallback path in framework
  * middlewares can reuse the same text as `checkLookupConflicts`.
+ * `conflictErrorResponse` recognizes a concurrent request by this value.
  */
 export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =
   "A request with this idempotency key is already being processed";

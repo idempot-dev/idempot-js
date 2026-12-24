@@ -60,15 +60,15 @@ test("conflictErrorResponse - mark fingerprint conflict as not retryable", (t) =
   t.end();
 });
 
-test("conflictErrorResponse - infer a concurrent request from similar text", (t) => {
+test("conflictErrorResponse - do not infer a concurrent request from similar text", (t) => {
   const result = conflictErrorResponse(
     409,
     "The payload is already being processed with a different key",
     { instance: "urn:uuid:test-similar" }
   );
 
-  t.equal(result.retryable, true);
-  t.match(result.type, /#section-2\.6$/);
+  t.equal(result.retryable, false);
+  t.match(result.type, /#section-2\.2$/);
   t.end();
 });
 
