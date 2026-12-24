@@ -106,6 +106,7 @@ The [Hono adapter](https://github.com/idempot-dev/idempot-js/blob/main/packages/
 | Export                                | Description                                                                             |
 | ------------------------------------- | --------------------------------------------------------------------------------------- |
 | `defaultOptions`                      | The default value of each option. The default `store` is `null`.                        |
+| `applyDefaults(defaults, options)`    | Returns the options, with the default for each option that is missing or `undefined`.   |
 | `validateIdempotencyOptions(options)` | Throws if an option is unknown or invalid. It does not throw if `store` is `undefined`. |
 | `validateExcludeFields(fields)`       | Throws if `fields` is not a valid `excludeFields` value.                                |
 

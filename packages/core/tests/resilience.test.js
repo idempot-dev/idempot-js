@@ -634,32 +634,34 @@ for (const { name, options, behavior, expected } of [
     name: "timeoutMs",
     options: {},
     behavior: { delayMs: 700 },
-    expected: { message: "found", calls: 1, opened: false }
+    expected: { message: "Timed out after 500ms", calls: 1, opened: false }
   },
   {
     name: "maxRetries",
-    options: {},
+    options: { retryDelayMs: 1 },
     behavior: { error: storeError },
-    expected: { message: "Store failure", calls: 1, opened: false }
+    expected: { message: "Store failure", calls: 3, opened: false }
   },
   {
     // The default delay is longer than the timeout, so a wait shows as a timeout.
     name: "retryDelayMs",
     options: { timeoutMs: 50 },
     behavior: { error: storeError },
-    expected: { message: "Store failure", calls: 3, opened: false }
+    expected: { message: "Timed out after 50ms", calls: 1, opened: false }
   },
   {
     name: "volumeThreshold",
     options: { maxRetries: 1 },
     behavior: { error: storeError },
-    expected: { message: "Store failure", calls: 1, opened: true }
+    expected: { message: "Store failure", calls: 1, opened: false }
   }
 ]) {
-  test(`withResilience - ${name}: undefined`, async (t) => {
+  test(`withResilience - ${name}: undefined gives the default`, async (t) => {
+    t.strictSame(await observeLookup(options, behavior), expected, "omitted");
     t.strictSame(
       await observeLookup({ ...options, [name]: undefined }, behavior),
-      expected
+      expected,
+      "undefined"
     );
   });
 }

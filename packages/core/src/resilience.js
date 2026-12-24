@@ -1,4 +1,5 @@
 import CircuitBreaker from "opossum";
+import { applyDefaults } from "./apply-defaults.js";
 import { IdempotencyKeyExistsError } from "./errors.js";
 
 /**
@@ -68,7 +69,7 @@ const DEFAULT_RESILIENCE_OPTIONS = {
  * @returns {{store: IdempotencyStore, circuit: IdempotencyCircuit}}
  */
 export function withResilience(store, options = {}) {
-  const opts = { ...DEFAULT_RESILIENCE_OPTIONS, ...options };
+  const opts = applyDefaults(DEFAULT_RESILIENCE_OPTIONS, options);
 
   const breakerOptions = {
     timeout: opts.timeoutMs,

@@ -18,6 +18,7 @@ import {
   prepareStoredResponse,
   prepareCachedResponse,
   withResilience,
+  applyDefaults,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -87,7 +88,7 @@ const generateInstanceId = () => {
  * @returns {((handler: (req: Request) => Response | Promise<Response>) => (req: Request) => Response | Promise<Response>) & { circuit: IdempotencyCircuit }}
  */
 export const idempotency = (options) => {
-  const opts = { ...defaultOptions, ...options };
+  const opts = applyDefaults(defaultOptions, options);
   if (!opts.store) {
     throw new Error(
       "IdempotencyStore must be provided. " +

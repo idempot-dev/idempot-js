@@ -18,6 +18,7 @@ import {
   prepareStoredResponse,
   prepareCachedResponse,
   withResilience,
+  applyDefaults,
   defaultOptions,
   conflictErrorResponse,
   keyValidationErrorResponse,
@@ -82,7 +83,7 @@ function generateInstanceId() {
  * @returns {((c: import("hono").Context, next: () => Promise<void>) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
-  const opts = { ...defaultOptions, ...options };
+  const opts = applyDefaults(defaultOptions, options);
   if (!opts.store) {
     throw new Error(
       "IdempotencyStore must be provided. " +
