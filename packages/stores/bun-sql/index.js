@@ -4,6 +4,7 @@
  */
 
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
+/* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 import { StoreSetup } from "@idempot/core/store-setup";

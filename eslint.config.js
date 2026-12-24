@@ -63,7 +63,7 @@ export default [
       ecmaVersion: "latest",
       sourceType: "module",
       globals: {
-        ...globals.node,
+        ...globals.nodeBuiltin,
         ...globals.es2021
       }
     },
@@ -97,6 +97,10 @@ export default [
       strict: ["error", "global"],
       yoda: "error"
     }
+  },
+  {
+    files: ["**/*.cjs"],
+    languageOptions: { globals: globals.node }
   },
   prettier,
   {
