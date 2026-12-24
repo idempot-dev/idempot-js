@@ -1,4 +1,4 @@
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { ulid } from "ulid";
 import { RedisIdempotencyStore } from "../../../packages/stores/redis/node-redis.js";
 import { readPort } from "./env.js";

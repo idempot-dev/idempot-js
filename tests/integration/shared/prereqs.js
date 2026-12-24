@@ -5,7 +5,7 @@ import net from "node:net";
 const require = createRequire(import.meta.url);
 const { Pool } = require("pg");
 const mysql = require("mysql2/promise");
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { readPort } from "./env.js";
 import { POSTGRES_PORT } from "./postgres.js";
 import { DEFAULT_REDIS_PORT, REDIS_PORT } from "./redis.js";

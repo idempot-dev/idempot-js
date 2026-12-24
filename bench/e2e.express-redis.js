@@ -1,4 +1,4 @@
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { RedisIdempotencyStore } from "../packages/stores/redis/node-redis.js";
 import {
   createExpressApp,

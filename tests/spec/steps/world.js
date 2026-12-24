@@ -12,6 +12,7 @@ class IdempotencyWorld {
     this.lastResponseIndex = null;
     this.responseIndex = 0;
     this.responseDelay = 0;
+    /** @type {SqliteIdempotencyStore | null} */
     this.store = null;
   }
 
@@ -81,9 +82,9 @@ class IdempotencyWorld {
     `);
   }
 
-  closeStore() {
+  async closeStore() {
     if (this.store) {
-      this.store.close();
+      await this.store.close();
       this.store = null;
     }
   }
@@ -177,5 +178,5 @@ Before(function () {
 
 After(async function () {
   await this.stopServer();
-  this.closeStore();
+  await this.closeStore();
 });
