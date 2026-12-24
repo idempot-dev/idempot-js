@@ -18,6 +18,8 @@ export const isReportedSetupError = (error) => reportedErrors.has(error);
  */
 export class SetupFailureLog extends FailureLog {
   /**
+   * Log a failure as `FailureLog` does, and mark the error as reported. This
+   * also marks an error that is not logged because its cause repeats.
    * @param {any} error
    */
   report(error) {
