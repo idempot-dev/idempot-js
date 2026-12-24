@@ -42,6 +42,23 @@ The address of a server thus always needs a scheme. For example, the store does 
 
 > **MySQL on Bun >= 1.4:** Bun's MySQL client refuses the `caching_sha2_password` RSA public-key handshake over insecure connections by default. Either pass `allowPublicKeyRetrieval: true` in the store options, or enable TLS on the connection. Bun <= 1.3 and TLS connections are unaffected.
 
+## SQLite files with more than one process
+
+If another process holds the write lock of the SQLite file, an operation waits for at most 100 ms for the lock. It then fails with `SQLITE_BUSY`.
+
+The wait blocks the event loop, because `bun:sqlite` is synchronous. Concurrent operations wait one after another, so the waits add up. For example, 20 concurrent lookups can block all routes of the application for 2 seconds. The middleware can then report a store timeout and not `SQLITE_BUSY`.
+
+Keep the write transactions of other processes short. If they are frequently longer than 100 ms, use PostgreSQL or MySQL.
+
+You can set a different limit after you create the store. A higher limit also blocks the event loop for longer:
+
+```javascript
+const store = new BunSqlIdempotencyStore("sqlite://app.db");
+store.db.run("PRAGMA busy_timeout = 250");
+```
+
+If you increase the limit, also increase `resilience.timeoutMs` of the middleware. A lookup has three attempts by default, with a delay of 100 ms between them. For a limit of 250 ms, set `timeoutMs` to more than 950 ms. Otherwise, a blocked lookup reaches the store timeout before its last attempt ends.
+
 ## Schema setup
 
 On PostgreSQL and MySQL, the first operation creates the `idempotency_records` table if it does not exist. Operations wait for this setup, for at most 5 seconds. If the setup fails, the store logs the cause, and the next operation starts the setup again. On SQLite, the constructor creates the table.

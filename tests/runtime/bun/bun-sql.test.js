@@ -218,7 +218,7 @@ describe("BunSqlIdempotencyStore", () => {
           ["lookup", ["key", "fp"]],
           ["startProcessing", ["key", "fp", 60000]],
           ["complete", ["key", { status: 200, headers: {}, body: "" }]]
-        ])("%s fails immediately", async (method, args) => {
+        ])("%s waits for the lock before it fails", async (method, args) => {
           const instance = new BunSqlIdempotencyStore("locked.db");
           holdWriteLock();
 
@@ -228,10 +228,11 @@ describe("BunSqlIdempotencyStore", () => {
           );
           await instance.close();
 
-          expect(elapsed).toBeLessThan(50);
+          expect(elapsed).toBeGreaterThanOrEqual(100);
+          expect(elapsed).toBeLessThan(500);
         });
 
-        test("the creation of the table fails immediately", async () => {
+        test("the creation of the table waits for the lock before it fails", async () => {
           holdWriteLock();
 
           // Bun continues after the locked CREATE TABLE, and reports only the
@@ -241,7 +242,8 @@ describe("BunSqlIdempotencyStore", () => {
             { message: "no such table: main.idempotency_records" }
           );
 
-          expect(elapsed).toBeLessThan(50);
+          expect(elapsed).toBeGreaterThanOrEqual(100);
+          expect(elapsed).toBeLessThan(500);
         });
       });
 
