@@ -22,6 +22,27 @@ export function createCaptureTestStore() {
   };
 }
 
+/**
+ * Make it possible to wait until a store has the response. A client can get
+ * the response before that.
+ * @param {Object} store
+ * @returns {{store: Object, completed: Promise<void>}}
+ */
+export function trackCompletion(store) {
+  const { promise: completed, resolve } = Promise.withResolvers();
+  return {
+    completed,
+    store: {
+      lookup: (...args) => store.lookup(...args),
+      startProcessing: (...args) => store.startProcessing(...args),
+      complete: async (...args) => {
+        await store.complete(...args);
+        resolve();
+      }
+    }
+  };
+}
+
 export function replayTestStores() {
   const record = {
     status: "complete",

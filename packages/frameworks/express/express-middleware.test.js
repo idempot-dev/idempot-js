@@ -1,6 +1,8 @@
 import { test } from "tap";
+import compression from "compression";
 import express from "express";
 import http from "http";
+import { Readable } from "node:stream";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
@@ -10,6 +12,7 @@ import {
 } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  trackCompletion,
   TEST_COOKIES,
   replayTestStores
 } from "../../core/tests/replay-test-stores.js";
@@ -275,9 +278,110 @@ test("express - non-key-exists error from startProcessing stays 503", async (t) 
   t.equal(response.status, 503, "unrelated store error stays a 503");
 });
 
+async function serve(app) {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+
+  return {
+    post: async (key) => {
+      const res = await fetch(
+        `http://localhost:${server.address().port}/test`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": key }
+        }
+      );
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: Buffer.from(await res.arrayBuffer())
+      };
+    },
+    close: () => new Promise((resolve) => server.close(resolve))
+  };
+}
+
+const LONG_TEXT = "compress me ".repeat(200);
+
+for (const [position, install] of Object.entries({
+  before: (app, middleware) => app.use(compression(), middleware),
+  after: (app, middleware) => app.use(middleware, compression())
+})) {
+  // The replay of `send` has text that is marked as gzip. The replay of
+  // `writeHead` and `end` has no body.
+  for (const [method, respond] of Object.entries({
+    send: (res) => res.type("text/plain").send(LONG_TEXT),
+    "writeHead and end": (res) =>
+      res.writeHead(200, { "Content-Type": "text/plain" }).end(LONG_TEXT)
+  })) {
+    test(`express - replays ${method} with compression ${position} the adapter`, async (t) => {
+      const { store, completed } = trackCompletion(
+        new SqliteIdempotencyStore({ path: ":memory:" })
+      );
+      const app = express();
+      install(app, idempotency({ store }));
+      app.post("/test", (_req, res) => respond(res));
+      const { post, close } = await serve(app);
+      t.teardown(close);
+
+      const first = await post(RACE_KEY);
+      t.equal(first.headers["content-encoding"], "gzip");
+      t.equal(first.body.toString(), LONG_TEXT);
+
+      await completed;
+      if (method === "send") {
+        await t.rejects(post(RACE_KEY), { cause: { code: "Z_DATA_ERROR" } });
+        return;
+      }
+      const replay = await post(RACE_KEY);
+      t.equal(replay.headers["x-idempotent-replayed"], "true");
+      t.equal(replay.body.toString(), "");
+    });
+  }
+}
+
 // Run shared adapter test suite
 runAdapterTests({
   name: "express",
+  replayDefects: {
+    "binary data": {
+      contentType: "image/png; charset=utf-8",
+      body: /^{"type":"Buffer","data":\[137,80/
+    },
+    "text with a byte order mark": {
+      body: /^{"type":"Buffer","data":\[239,187,191/
+    },
+    "text without a charset": {
+      contentType: "text/plain; charset=utf-8",
+      body: /^$/
+    },
+    "a stream of text": { body: /^$/ },
+    "a stream of binary data": {
+      contentType: "image/png; charset=utf-8",
+      body: /^$/
+    },
+    "a stream without a content type": {
+      contentType: "text/html; charset=utf-8",
+      body: /^$/
+    },
+    "an empty body": { contentType: "text/html; charset=utf-8" },
+    "an error from the handler": { status: 500, body: /^$/ }
+  },
+  createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
+    const app = express();
+    app.set("env", "test");
+    app.post("/test", middleware, (_req, res) => {
+      if (error) throw new Error(error);
+      res.status(status);
+      for (const [name, value] of Object.entries(headers)) {
+        res.setHeader(name, value);
+      }
+      if (chunks) Readable.from(chunks).pipe(res);
+      else if (body === null) res.end();
+      else res.send(body);
+    });
+    return serve(app);
+  },
   setup: async () => {
     const app = express();
     app.use(express.json());

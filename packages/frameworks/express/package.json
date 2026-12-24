@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "@idempot/sqlite-store": "workspace:*",
+    "compression": "^1.8.2",
     "express": "^5.3.0"
   }
 }

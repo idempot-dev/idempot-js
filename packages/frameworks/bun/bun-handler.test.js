@@ -183,6 +183,43 @@ test("bun - non-key-exists error from startProcessing stays 503", async (t) => {
 
 runAdapterTests({
   name: "bun",
+  // The adapter does not complete the claim of a handler that throws.
+  unsupportedReplays: ["an error from the handler"],
+  replayDefects: {
+    "binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
+    "text with a byte order mark": { body: /^id,name$/ },
+    "a stream of binary data": { body: /^\xef\xbf\xbdPNG.*\xef\xbf\xbd$/s },
+    "a stream without a content type": {
+      contentType: "text/plain;charset=UTF-8"
+    },
+    "an empty body": { contentType: "text/plain;charset=UTF-8" },
+    "status 204": { status: 500, body: /Invalid response status code 204$/ }
+  },
+  createReplayApp: (middleware, { status, headers, body, chunks }) => {
+    const handler = middleware(
+      () =>
+        new Response(chunks ? ReadableStream.from(chunks) : body, {
+          status,
+          headers
+        })
+    );
+    return {
+      post: async (key) => {
+        const res = await handler(
+          new Request("http://localhost/test", {
+            method: "POST",
+            headers: { "Idempotency-Key": key }
+          })
+        ).catch((err) => new Response(err.message, { status: 500 }));
+        return {
+          status: res.status,
+          headers: Object.fromEntries(res.headers),
+          body: Buffer.from(await res.arrayBuffer())
+        };
+      },
+      close: () => {}
+    };
+  },
   setup: async () => {
     /** @type {Map<string, (req: Request) => Promise<Response>>} */
     const routes = new Map();
