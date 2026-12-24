@@ -81,7 +81,7 @@ function sortKeys(obj) {
   }
 
   /** @type {Record<string, any>} */
-  const sorted = {};
+  const sorted = Object.create(null);
   for (const key of Object.keys(obj).sort()) {
     sorted[key] = sortKeys(obj[key]);
   }
