@@ -102,6 +102,17 @@ In Fastify, `onSend` hooks also run for a replay. A hook gets the stored body, w
 
 Earlier versions can store a wrong body for these responses. Those records stay wrong until they expire. An earlier version cannot decode a base64 body. If you roll back, that version replays the base64 text. It also sends the internal header to the client.
 
+## Client disconnects
+
+If the client disconnects before it gets the response, the handler continues to run. When the handler ends the response, the adapter saves it, and a retry with the same key gets a replay.
+
+Express and Fastify have these limits after a disconnect:
+
+- The adapter does not save a response with a 5xx status, or with a body shorter than its `Content-Length`. The disconnect can cause such a response, although the operation was successful. Retries get a `409` until the record expires.
+- If the client disconnects while it sends the request, the body parser can answer with a 4xx error. For HTTP/1, the adapter does not save the response to an incomplete request. For HTTP/2, Node does not show that the request is incomplete, so the adapter can save the error. To prevent this, run the middleware after the body parser, as in the framework guides.
+- A stream usually fails, because the connection is closed. This includes a response that a plugin changes to a stream, for example `@fastify/compress`. The adapter then has no full response to save, and retries also get a `409`.
+- If the handler calls `res.end()` after only a part of the body, and the response has no `Content-Length`, the adapter saves that part as the response. To prevent this, do not call `res.end()` before you write the full body.
+
 ## Cookies and replay
 
 The adapters do not store `Set-Cookie` or replay it from existing records. The original response keeps its cookies. A replay keeps cookies that other middleware sets for that request.

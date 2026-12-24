@@ -257,20 +257,15 @@ export function idempotency(options) {
       return;
     }
 
-    const readResponse = captureNodeResponse(res);
-
-    next();
-
-    res.on("finish", async () => {
+    captureNodeResponse(res, undefined, async (response) => {
       try {
-        await resilientStore.complete(
-          key,
-          prepareStoredResponse(readResponse())
-        );
+        await resilientStore.complete(key, prepareStoredResponse(response));
       } catch (err) {
         console.error("Failed to cache response:", toLoggable(err));
       }
     });
+
+    next();
   };
 
   middleware.circuit = circuit;
