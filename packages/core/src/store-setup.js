@@ -1,0 +1,148 @@
+const SETUP_TIMEOUT_MS = 5000;
+
+/**
+ * How a store gets and ends the connection of one setup.
+ * @template C
+ * @typedef {Object} SetupConnection
+ * @property {() => Promise<C>} connect
+ * @property {(connection?: C) => void} close - runs one time, when the work
+ *   ends. Without a connection, the connection attempt did not finish.
+ * @property {(connection: C) => void} closeLate - for a connection that
+ *   arrives after the work ended
+ */
+
+/**
+ * Runs the table setup of a store that uses a database server. This class is
+ * internal: only the stores of idempot-js use it, and it can change in each
+ * release.
+ */
+export class StoreSetup {
+  /** @type {Array<number | string>} */
+  #lockErrors;
+
+  /** @type {Promise<void> | undefined} */
+  #ready;
+
+  /** @type {((error: Error) => void) | undefined} */
+  #fail;
+
+  /** @type {string | undefined} */
+  #loggedCause;
+
+  #closed = false;
+
+  /**
+   * @param {Array<number | string>} lockErrors - the values of `errno` for
+   *   which retryLocked() tries again
+   */
+  constructor(lockErrors) {
+    this.#lockErrors = lockErrors;
+  }
+
+  /**
+   * @returns {boolean} true after close()
+   */
+  get closed() {
+    return this.#closed;
+  }
+
+  /**
+   * Wait until the setup is done. All operations share one setup. After a
+   * failure, the next operation starts a new one.
+   * @param {() => Promise<void>} setup
+   * @returns {Promise<void>}
+   */
+  ready(setup) {
+    this.#ready ??= setup().catch((error) => {
+      this.#ready = undefined;
+      this.#logFailure(error);
+      throw error;
+    });
+    return this.#ready;
+  }
+
+  /**
+   * Do work on a separate connection, for at most 5 seconds, and always end
+   * that connection: a stalled query keeps it busy.
+   * @template C, T
+   * @param {() => SetupConnection<C>} open
+   * @param {(connection: C, retryLocked: <R>(attempt: () => Promise<R>) => Promise<R>) => Promise<T>} work -
+   *   retryLocked() runs an attempt again after a lock error, until the work
+   *   ends
+   * @returns {Promise<T>}
+   */
+  run(open, work) {
+    return new Promise((resolve, reject) => {
+      const { connect, close, closeLate } = open();
+      /** @type {C | undefined} */
+      let connection;
+      /** @type {Error | undefined} */
+      let lockError;
+      let ended = false;
+
+      /** @param {() => void} settle */
+      const end = (settle) => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        close(connection);
+        settle();
+      };
+      /**
+       * @param {Error} error
+       * @returns {void}
+       */
+      const fail = (error) => end(() => reject(error));
+      const timer = setTimeout(() => {
+        const message = `The setup of the idempotency store did not finish in ${SETUP_TIMEOUT_MS} ms`;
+        fail(new Error(message, { cause: lockError }));
+      }, SETUP_TIMEOUT_MS);
+      this.#fail = fail;
+
+      const retryLocked = async (attempt) => {
+        while (!ended) {
+          try {
+            return await attempt();
+          } catch (error) {
+            // Usually another instance creates the table now.
+            if (!this.#lockErrors.includes(error?.errno)) throw error;
+            lockError = error;
+          }
+        }
+      };
+      const start = async () => {
+        const acquired = await connect();
+        if (ended) {
+          closeLate(acquired);
+          return;
+        }
+        connection = acquired;
+        const result = await work(connection, retryLocked);
+        end(() => resolve(result));
+      };
+      start().catch(fail);
+    });
+  }
+
+  /**
+   * End the work in progress. The store must call this before it closes its
+   * pool, because a stalled connection can block that.
+   * @returns {void}
+   */
+  close() {
+    this.#closed = true;
+    this.#fail?.(new Error("The idempotency store is closed"));
+  }
+
+  /**
+   * Log a failed setup, but not the same cause again and again.
+   * @param {any} error
+   */
+  #logFailure(error) {
+    // Some connection errors have an empty message.
+    const cause = [error.code, error.message, error.cause?.code].join();
+    if (this.#closed || cause === this.#loggedCause) return;
+    this.#loggedCause = cause;
+    console.error("Failed to set up the idempotency table:", error);
+  }
+}
