@@ -319,7 +319,7 @@ The request flow is in one module in core. An adapter does only the work that de
 
 **Reason:** each adapter had its own copy of the flow, so each change to the flow needed the same edit in four files. Ten commits had to do this. With the flow in core, such a change is one edit.
 
-**Status:** the Express, Fastify and Bun adapters still have their own copies. Until an adapter moves to the module, make each change to the flow in core and also in that adapter.
+**Status:** the Express and Fastify adapters still have their own copies. Until an adapter moves to the module, make each change to the flow in core and also in that adapter.
 
 **Rule for adapters:** an adapter must not contain the header names `idempotency-key` and `accept`, a status code of the flow, or a call to the store.
 
