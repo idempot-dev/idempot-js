@@ -1,5 +1,6 @@
 import { test } from "tap";
 import compress from "@fastify/compress";
+import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { Readable } from "node:stream";
 import { gunzipSync } from "node:zlib";
@@ -765,6 +766,69 @@ test("fastify - non-key-exists error from startProcessing stays 503", async (t) 
   });
 
   t.equal(response.statusCode, 503, "unrelated store error stays a 503");
+});
+
+const FORM = { name: "Ada", tags: ["a", "b"], file: "content" };
+
+async function createMultipartApp(t, attachFieldsToBody) {
+  const { store, completed } = trackCompletion(
+    new SqliteIdempotencyStore({ path: ":memory:" })
+  );
+  const app = Fastify();
+  t.teardown(() => app.close());
+  await app.register(multipart, { attachFieldsToBody });
+  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+  const post = ({ name, tags, file }) => {
+    const payload = new FormData();
+    payload.append("name", name);
+    for (const tag of tags) {
+      payload.append("tags", tag);
+    }
+    payload.append("file", new Blob([file]), "file.txt");
+    return app.inject({
+      method: "POST",
+      url: "/test",
+      headers: { "idempotency-key": RACE_KEY },
+      payload
+    });
+  };
+  return { post, completed };
+}
+
+for (const attachFieldsToBody of ["keyValues"]) {
+  for (const [scenario, change, status] of [
+    ["the same form", {}, 200],
+    ["a different field", { name: "Grace" }, 422],
+    ["a different repeated field", { tags: ["a", "c"] }, 422],
+    ["a different file", { file: "changed" }, 422]
+  ]) {
+    test(`fastify - multipart with attachFieldsToBody ${attachFieldsToBody}, then ${scenario}`, async (t) => {
+      const { post, completed } = await createMultipartApp(
+        t,
+        attachFieldsToBody
+      );
+
+      t.equal((await post(FORM)).statusCode, 200);
+      await completed;
+      const second = await post({ ...FORM, ...change });
+
+      t.equal(second.statusCode, status);
+      t.equal(
+        second.headers["x-idempotent-replayed"],
+        status === 200 ? "true" : undefined
+      );
+    });
+  }
+}
+
+test("fastify - multipart with attachFieldsToBody true", async (t) => {
+  const { post } = await createMultipartApp(t, true);
+
+  const response = await post(FORM);
+
+  t.equal(response.statusCode, 500);
+  t.match(response.json().message, "circular structure");
 });
 
 runDisconnectTests({
