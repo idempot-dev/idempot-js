@@ -3,7 +3,8 @@ import { test } from "tap";
 import { generateFingerprint } from "../src/fingerprint.js";
 import { IdempotencyKeyExistsError } from "../src/errors.js";
 import { createRaceStubStore } from "./race-store-helper.js";
-import { trackCompletion } from "./replay-test-stores.js";
+import { formatAsMarkdown } from "../src/markdown-formatter.js";
+import { createRecordingStore, trackCompletion } from "./replay-test-stores.js";
 
 /**
  * Validates adapter interface
@@ -77,6 +78,144 @@ const REPLAY_CASES = {
     body: "aGk="
   }
 };
+
+const SPEC_URL =
+  "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
+const PROBLEM_KEY = "problem-key-123456789012";
+
+/** Make a store with the records that `findRecords` gives for a fingerprint. */
+const createStoreWith = (findRecords) => ({
+  ...createRecordingStore().store,
+  lookup: async (_key, fingerprint) => findRecords(fingerprint)
+});
+
+const KEY_IN_PROGRESS_PROBLEM = {
+  type: `${SPEC_URL}#section-2.6`,
+  title: "A request is outstanding for this Idempotency-Key",
+  detail: "A request with this idempotency key is already being processed",
+  status: 409,
+  retryable: true,
+  idempotency_key: PROBLEM_KEY
+};
+
+/**
+ * The requests that get a problem document, without its `instance`.
+ *
+ * - `key` is the value of the `Idempotency-Key` header.
+ * - `createStore` makes the store. Without it, the store is empty.
+ */
+const PROBLEM_CASES = {
+  "a missing key": {
+    problem: {
+      type: `${SPEC_URL}#section-2.1`,
+      title: "Idempotency-Key is missing",
+      detail:
+        "This operation is idempotent and it requires correct usage of Idempotency Key.",
+      status: 400,
+      retryable: false
+    }
+  },
+  "an invalid key": {
+    key: "short",
+    problem: {
+      type: `${SPEC_URL}#section-2.1`,
+      title: "Invalid Idempotency-Key",
+      detail: "Idempotency-Key must be between 21-255 characters",
+      status: 400,
+      retryable: false,
+      idempotency_key: "short"
+    }
+  },
+  "an empty key": {
+    key: "",
+    problem: {
+      type: `${SPEC_URL}#section-2.1`,
+      title: "Invalid Idempotency-Key",
+      detail: "Idempotency-Key must be between 21-255 characters",
+      status: 400,
+      retryable: false,
+      idempotency_key: ""
+    }
+  },
+  "a key in progress": {
+    key: PROBLEM_KEY,
+    createStore: () =>
+      createStoreWith((fingerprint) => ({
+        byKey: { key: PROBLEM_KEY, fingerprint, status: "processing" },
+        byFingerprint: null
+      })),
+    problem: KEY_IN_PROGRESS_PROBLEM
+  },
+  "a lost claim of a key in progress": {
+    key: PROBLEM_KEY,
+    createStore: () =>
+      createRaceStubStore({ secondLookup: { status: "processing" } }),
+    problem: KEY_IN_PROGRESS_PROBLEM
+  },
+  "a lost claim without a record": {
+    key: PROBLEM_KEY,
+    createStore: () => createRaceStubStore({ secondLookup: null }),
+    problem: KEY_IN_PROGRESS_PROBLEM
+  },
+  "a key with a different payload": {
+    key: PROBLEM_KEY,
+    createStore: () =>
+      createStoreWith(() => ({
+        byKey: { key: PROBLEM_KEY, fingerprint: "other", status: "complete" },
+        byFingerprint: null
+      })),
+    problem: {
+      type: `${SPEC_URL}#section-2.2`,
+      title: "Idempotency-Key is already used",
+      detail: "Idempotency key reused with different request payload",
+      status: 422,
+      retryable: false,
+      idempotency_key: PROBLEM_KEY
+    }
+  },
+  "a payload with a different key": {
+    key: PROBLEM_KEY,
+    createStore: () =>
+      createStoreWith((fingerprint) => ({
+        byKey: null,
+        byFingerprint: { key: "other", fingerprint, status: "complete" }
+      })),
+    problem: {
+      type: `${SPEC_URL}#section-2.2`,
+      title: "Fingerprint conflict",
+      detail:
+        "This request was already processed with a different idempotency key",
+      status: 409,
+      retryable: false,
+      idempotency_key: PROBLEM_KEY
+    }
+  }
+};
+
+/**
+ * Send one request to an application with one route.
+ * @param {Object} adapter
+ * @param {Object} options - Options of the middleware
+ * @param {{method?: string, headers?: Object, body?: any}} request
+ * @param {Function} [handler]
+ * @returns {Promise<{status: number, headers: Object, body: any}>}
+ */
+async function sendOnce(
+  adapter,
+  options,
+  { method = "POST", headers = {}, body = { foo: "bar" } },
+  handler = async (_req, res) => res.send({ ok: true })
+) {
+  const { mount, request, teardown } = await adapter.setup();
+  mount(method, "/test", adapter.createMiddleware(options), handler);
+  try {
+    return normalizeResponse(
+      await request({ method, path: "/test", headers, body })
+    );
+  } finally {
+    await teardown();
+  }
+}
 
 /**
  * Send the same request twice, the second time after the store has the
@@ -175,6 +314,118 @@ export function runAdapterTests(adapter) {
       /IdempotencyStore must be provided/i,
       "should throw error about store"
     );
+  });
+
+  for (const [
+    name,
+    { key, createStore = () => createRecordingStore().store, problem }
+  ] of Object.entries(PROBLEM_CASES)) {
+    test(`${adapter.name} - sends the problem document for ${name}`, async (t) => {
+      const send = (accept) =>
+        sendOnce(
+          adapter,
+          { store: createStore() },
+          {
+            headers: {
+              ...(key !== undefined && { "idempotency-key": key }),
+              ...(accept && { accept })
+            }
+          }
+        );
+
+      for (const [accept, contentType] of [
+        [undefined, "application/problem+json; charset=utf-8"],
+        ["application/json", "application/json; charset=utf-8"]
+      ]) {
+        const { status, headers, body } = await send(accept);
+        t.equal(status, problem.status);
+        t.equal(headers["content-type"], contentType);
+        t.match(body.instance, /^urn:uuid:[0-9a-f-]{36}$/);
+        t.strictSame(body, { ...problem, instance: body.instance });
+      }
+
+      const { status, headers, body } = await send("text/markdown");
+      t.equal(status, problem.status);
+      t.equal(headers["content-type"], "text/markdown; charset=utf-8");
+      const [instance] = body.match(/urn:uuid:[0-9a-f-]{36}/);
+      t.equal(body, formatAsMarkdown({ ...problem, instance }));
+    });
+  }
+
+  for (const [name, options, request] of [
+    [
+      "a GET request with a key",
+      {},
+      { method: "GET", headers: { "idempotency-key": PROBLEM_KEY }, body: null }
+    ],
+    ["a POST request without an optional key", { required: false }, {}]
+  ]) {
+    test(`${adapter.name} - does not call the store for ${name}`, async (t) => {
+      const { store, calls } = createRecordingStore();
+      const { body } = await sendOnce(adapter, { store, ...options }, request);
+
+      t.strictSame(body, { ok: true });
+      t.strictSame(calls, []);
+    });
+  }
+
+  test(`${adapter.name} - an empty key is not a missing optional key`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    let isHandlerCalled = false;
+    const { status } = await sendOnce(
+      adapter,
+      { store, required: false },
+      { headers: { "idempotency-key": "" } },
+      async (_req, res) => {
+        isHandlerCalled = true;
+        return res.send({ ok: true });
+      }
+    );
+
+    t.equal(status, 400);
+    t.equal(isHandlerCalled, false);
+    t.strictSame(calls, []);
+  });
+
+  test(`${adapter.name} - gives the store the key, the fingerprint and ttlMs`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const key = "store-arguments-key-1234";
+    await sendOnce(
+      adapter,
+      { store, ttlMs: 1234, excludeFields: ["timestamp", "$.nested.id"] },
+      {
+        headers: { "idempotency-key": key },
+        body: { data: "test", timestamp: 1, nested: { id: 2, name: "a" } }
+      }
+    );
+
+    const fingerprint = await generateFingerprint(
+      JSON.stringify({ data: "test", nested: { name: "a" } })
+    );
+    // Express and Fastify can call `complete` after they send the response.
+    t.strictSame(calls.slice(0, 2), [
+      ["lookup", key, fingerprint],
+      ["startProcessing", key, fingerprint, 1234]
+    ]);
+  });
+
+  test(`${adapter.name} - the handler can read the body after a claim`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const { body } = await sendOnce(
+      adapter,
+      { store },
+      {
+        headers: {
+          "idempotency-key": "readable-body-key-123456",
+          "content-type": "application/json"
+        },
+        body: { foo: "bar" }
+      },
+      async (req, res) => res.send({ received: req.body })
+    );
+
+    t.equal(calls[1][0], "startProcessing");
+    t.strictSame(body, { received: { foo: "bar" } });
   });
 
   // Test: GET pass-through
