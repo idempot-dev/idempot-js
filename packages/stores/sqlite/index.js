@@ -5,6 +5,11 @@
 
 import Database from "better-sqlite3";
 import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  SQLITE_SCHEMA,
+  isDuplicateKeyError,
+  toRecord
+} from "@idempot/core/sql-store";
 
 /**
  * @implements {IdempotencyStore}
@@ -30,23 +35,7 @@ export class SqliteIdempotencyStore {
    * @returns {void}
    */
   initSchema() {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS idempotency_records (
-        key TEXT PRIMARY KEY,
-        fingerprint TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
-        response_status INTEGER,
-        response_headers TEXT,
-        response_body TEXT,
-        expires_at INTEGER NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_fingerprint
-        ON idempotency_records(fingerprint);
-
-      CREATE INDEX IF NOT EXISTS idx_expires_at
-        ON idempotency_records(expires_at);
-    `);
+    this.db.exec(SQLITE_SCHEMA);
   }
 
   /**
@@ -55,32 +44,6 @@ export class SqliteIdempotencyStore {
    */
   async close() {
     this.db.close();
-  }
-
-  /**
-   * Parse a database row into an IdempotencyRecord
-   * @private
-   * @param {any} row - The database row to parse
-   * @returns {IdempotencyRecord | null}
-   */
-  parseRecord(row) {
-    if (!row) {
-      return null;
-    }
-
-    return {
-      key: row.key,
-      fingerprint: row.fingerprint,
-      status: row.status,
-      response: row.response_status
-        ? {
-            status: row.response_status,
-            headers: JSON.parse(row.response_headers),
-            body: row.response_body
-          }
-        : undefined,
-      expiresAt: row.expires_at
-    };
   }
 
   /**
@@ -112,8 +75,8 @@ export class SqliteIdempotencyStore {
       .get(fingerprint, now);
 
     return {
-      byKey: this.parseRecord(byKeyRow),
-      byFingerprint: this.parseRecord(byFingerprintRow)
+      byKey: toRecord(byKeyRow),
+      byFingerprint: toRecord(byFingerprintRow)
     };
   }
 
@@ -156,7 +119,7 @@ export class SqliteIdempotencyStore {
         )
         .run(key, fingerprint, now + ttlMs);
     } catch (error) {
-      if (error?.code === "SQLITE_CONSTRAINT_PRIMARYKEY") {
+      if (isDuplicateKeyError(error)) {
         throw new IdempotencyKeyExistsError(
           `Idempotency key already exists: ${key}`,
           { cause: error }

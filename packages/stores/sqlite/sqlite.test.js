@@ -169,7 +169,7 @@ test("sqlite - a complete record without headers", async (t) => {
   );
 
   const { byKey } = await store.lookup("key", "fp");
-  t.equal(byKey.response.headers, null);
+  t.same(byKey.response.headers, {});
 });
 
 for (const [column, columns] of [
@@ -195,7 +195,7 @@ for (const [column, columns] of [
     };
     await t.rejects(
       store.startProcessing(second.key, second.fingerprint, 60000),
-      { code: "SQLITE_CONSTRAINT_UNIQUE" }
+      { name: "IdempotencyKeyExistsError" }
     );
   });
 }
