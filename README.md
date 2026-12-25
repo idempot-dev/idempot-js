@@ -166,7 +166,7 @@ app.post(
 
 **Custom error response format:**
 
-Use `errorFormatter` to make idempotency error responses match your API's existing error structure. The function receives the full RFC 9457 problem object and returns your custom response body. Only JSON responses are transformed; `text/markdown` responses continue to use the raw RFC 9457 fields.
+Use `errorFormatter` to make idempotency error responses match your API's existing error structure. The function receives the full RFC 9457 problem object and returns your custom response body. Only JSON responses are transformed; `text/markdown` responses continue to use the raw RFC 9457 fields. The function must be synchronous. If it fails, the client gets the RFC 9457 response.
 
 ```javascript
 app.post(
@@ -177,7 +177,8 @@ app.post(
       error: problem.title,
       message: problem.detail,
       code: problem.status,
-      requestId: problem.instance
+      requestId: problem.instance,
+      docs: problem.type
     })
   }),
   handler
