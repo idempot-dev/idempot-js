@@ -76,8 +76,8 @@ them with apple/container, or with Docker if apple/container is not installed.
 ### Running the checks
 
 `pnpm verify` runs everything CI runs: lint, formatting, the spec classification
-and test split checks, the type check of the package source and of the published
-adapters, the tap suite at 100% coverage, the Cucumber suite and the Bun suite. It needs the development
+and test split checks, the dead code check, the type check of the package source
+and of the published adapters, the tap suite at 100% coverage, the Cucumber suite and the Bun suite. It needs the development
 containers:
 
 ```bash
