@@ -486,6 +486,31 @@ for (const [name, method, isChunked] of [
   });
 }
 
+test("express - replays a response if the application replaces Promise", async (t) => {
+  t.intercept(globalThis, "Promise", {
+    configurable: true,
+    writable: true,
+    value: class extends Promise {}
+  });
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  let handlerRuns = 0;
+  const app = express();
+  app.post("/test", idempotency({ store }), (_req, res) => {
+    handlerRuns++;
+    res.status(201).send("created");
+  });
+  const server = await serve(app);
+  t.teardown(server.close);
+
+  const first = await server.post(RACE_KEY);
+  const replay = await server.post(RACE_KEY);
+
+  t.equal(first.status, 201);
+  t.equal(replay.status, 201);
+  t.equal(replay.headers["x-idempotent-replayed"], "true");
+  t.equal(handlerRuns, 1);
+});
+
 // Run shared adapter test suite
 runAdapterTests({
   name: "express",

@@ -21,6 +21,7 @@ Commit these tests before the code moves. They must pass on the current adapters
 - [x] 1.11 In the shared suite, pin what the client gets if the response cannot be prepared for the store: the response in Express and Fastify, and an error in Hono and Bun. Commit this test before group 3. The commits of tasks 3.1 and 3.2 change the expected value for their adapter.
 - [x] 1.12 In the Fastify tests, pin that a header value that cannot be converted to a string does not stop the process. Commit this test before task 4.2, and verify that it fails if the error leaves the callback.
 - [x] 1.13 In the Express tests, pin that a later body parser gets the body of a request that passes through, if earlier middleware listens for the body. Commit this test before task 4.1, and verify that it fails if the adapter always uses `await`.
+- [x] 1.14 In the Express tests, pin that a replay works if the application replaces the global `Promise`. Commit this test before task 4.1, and verify that it fails if the adapter finds the promise with `instanceof`.
 
 ## 2. Add the request flow to core
 
