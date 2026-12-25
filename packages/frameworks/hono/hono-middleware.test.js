@@ -341,7 +341,6 @@ test("hono - the response waits for the store", async (t) => {
 // Run shared adapter test suite
 runAdapterTests({
   name: "hono",
-  losesUnstorableResponse: true,
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = new Hono();
     app.onError((err, c) => c.text(err.message, 500));
