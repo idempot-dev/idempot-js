@@ -37,6 +37,7 @@ idempot-js/
 │   ├── core/                    # Framework-agnostic idempotency logic
 │   │   ├── src/
 │   │   │   ├── request-flow.js  # Request flow for all framework adapters
+│   │   │   ├── parsed-body.js   # Body text for adapters with a body parser
 │   │   │   ├── fingerprint.js   # Request fingerprinting
 │   │   │   ├── validation.js    # Key validation & conflict detection
 │   │   │   ├── resilience.js    # Circuit breaker & retry logic
@@ -92,6 +93,8 @@ Makes all decisions about a request: whether idempotency applies, whether the ke
 `begin` gives a promise only if it needs the request body. If not, it gives the outcome itself, so that Express can call the next middleware immediately.
 
 An adapter imports it from `@idempot/core/request-flow`. This path is internal, and its interface can change in each release. For the reason, see [Request Flow in Core](#request-flow-in-core).
+
+The same path exports `createParsedBodyReader`, for a framework that parses the body before the middleware runs. It gives the text of the body, and logs a warning if the client sent a body that no parser read.
 
 ### fingerprint.js
 
