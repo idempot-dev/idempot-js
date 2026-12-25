@@ -95,7 +95,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Run fallow check
-        run: pnpm exec fallow dead-code
+        run: pnpm run check:dead-code
 
   spec-consistency:
     name: Spec Consistency
