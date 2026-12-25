@@ -245,7 +245,8 @@ app.post(
       error: problem.title,
       message: problem.detail,
       code: problem.status,
-      requestId: problem.instance
+      requestId: problem.instance,
+      docs: problem.type
     })
   }),
   handler
@@ -255,6 +256,8 @@ app.post(
 The `errorFormatter` receives the full problem object and returns the body that will be sent to the client. It only applies to JSON responses; `text/markdown` responses continue to use the raw RFC 9457 fields.
 
 When `errorFormatter` is configured, JSON responses use `application/json` as the content type instead of `application/problem+json`.
+
+Keep the link from `problem.type` in your format, because the Idempotency-Key draft recommends it. For this and the rules for the function, see [Custom Error Response Format](/guide/configuration#custom-error-response-format).
 
 ## Handling Errors
 
