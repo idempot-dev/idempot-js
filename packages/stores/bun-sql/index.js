@@ -6,7 +6,7 @@
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
 import { StoreSetup } from "@idempot/core/store-setup";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
@@ -377,7 +377,7 @@ export class BunSqlIdempotencyStore {
       if (missing.length > 0 && !this.#setup.closed) {
         console.error(
           `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
-          failure
+          toLoggable(failure)
         );
       }
     } catch (error) {
@@ -386,7 +386,7 @@ export class BunSqlIdempotencyStore {
       }
       console.error(
         "Failed to look for the indexes of the idempotency table:",
-        error
+        toLoggable(error)
       );
     }
   }

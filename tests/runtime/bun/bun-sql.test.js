@@ -996,7 +996,7 @@ describe("BunSqlIdempotencyStore", () => {
         await waitForLog();
 
         expect(creates).toHaveLength(2);
-        expect(log.mock.calls[0][1]).toBe(locked);
+        expect(log.mock.calls[0][1].message).toBe("locked");
       });
 
       test("logs nothing if another instance created the indexes", async () => {
@@ -1045,7 +1045,7 @@ describe("BunSqlIdempotencyStore", () => {
             throw errorWithSecret("connection lost");
           }
         ]
-      ])("logs %s with the full error", async (_, lookAgain) => {
+      ])("logs %s with only the safe fields", async (_, lookAgain) => {
         const { store } = createStoreWithIndexes(async () => {
           throw errorWithSecret("connection lost");
         }, lookAgain);
@@ -1056,7 +1056,7 @@ describe("BunSqlIdempotencyStore", () => {
         const [, error] = log.mock.calls[0];
         expect(error.message).toBe("connection lost");
         expect(error.code).toBe("XX000");
-        expect(error.client).toEqual({ password: "secret" });
+        expect(error.client).toBeUndefined();
       });
     });
   });
