@@ -514,6 +514,32 @@ for (const [name, hook, contentType, payload, fingerprintedText] of [
   });
 }
 
+test("fastify - survives a header value that cannot be converted to a string", async (t) => {
+  const logged = t.capture(console, "error");
+  const { store, calls } = createRecordingStore();
+  const app = Fastify();
+  app.post("/test", { preHandler: idempotency({ store }) }, (_request, reply) =>
+    reply.header("x-ref", Object.create(null)).send("created")
+  );
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/test",
+    headers: { "idempotency-key": RACE_KEY }
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  t.equal(response.statusCode, 500);
+  t.match(
+    logged().map(({ args }) => args),
+    [["Failed to cache response:", { message: /Cannot convert object/ }]]
+  );
+  t.strictSame(
+    calls.map(([name]) => name),
+    ["lookup", "startProcessing"]
+  );
+});
+
 test("fastify - stores a repeated header as a string", async (t) => {
   const { store, completed } = createCaptureTestStore();
   const app = Fastify();
