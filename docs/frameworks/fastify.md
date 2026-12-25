@@ -37,7 +37,7 @@ fastify.listen({ port: 3000 });
 
 Add the middleware as a `preHandler` hook. Do not add it as an `onRequest` or `preParsing` hook. The middleware makes the request fingerprint from `request.body`, and Fastify sets `request.body` only after these two hooks.
 
-If you use one of these hooks, the middleware does not log a warning. All requests then get the fingerprint of an empty body:
+If you use one of these hooks, the middleware logs a warning for the first request with a body that no parser read. It does not refuse the request. All requests then get the fingerprint of an empty body:
 
 - If a client sends the same key with a different body, it gets a replay of the first response. The correct response is a `422`.
 - If a client sends a new key with a different body, it gets a `409` "Fingerprint conflict".
