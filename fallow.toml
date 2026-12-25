@@ -56,6 +56,17 @@ ignorePatterns = [
 ]
 
 # Override rules for specific file patterns
-# Examples and tests are expected to have duplication - ignore it
+# Examples, tests and the benchmark of each backend are expected to have
+# duplication - ignore it
 [duplicates]
-ignore = ["examples/**/*.js", "tests/**/*.js", "packages/stores/*/tests/*.js"]
+ignore = [
+  "bench/**/*.js",
+  "examples/**/*.js",
+  "tests/**/*.js",
+  "packages/**/tests/*.js",
+]
+
+# CRAP combines complexity with test coverage. fallow estimates the coverage if
+# it gets no report, but the tap gate already requires 100%.
+[health]
+maxCrap = 0
