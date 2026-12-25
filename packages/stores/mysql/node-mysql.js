@@ -1,6 +1,8 @@
 /**
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
+ * @typedef {import("@idempot/core").LookupResult} LookupResult
+ * @typedef {import("@idempot/core").StoredResponse} StoredResponse
  */
 
 import { createRequire } from "node:module";
@@ -172,7 +174,7 @@ export class MysqlIdempotencyStore {
    * Look up an idempotency record
    * @param {string} key
    * @param {string} fingerprint
-   * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
+   * @returns {Promise<LookupResult>}
    */
   async lookup(key, fingerprint) {
     await this.#ready();
@@ -253,7 +255,7 @@ export class MysqlIdempotencyStore {
   /**
    * Mark a request as complete
    * @param {string} key
-   * @param {{status: number, headers: Record<string, string>, body: string}} response
+   * @param {StoredResponse} response
    * @returns {Promise<void>}
    */
   async complete(key, response) {
