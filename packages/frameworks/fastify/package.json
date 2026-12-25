@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "@fastify/compress": "^9.4.2",
+    "@fastify/multipart": "^10.1.10",
     "@idempot/sqlite-store": "workspace:*",
     "fastify": "^5.12.10"
   }
