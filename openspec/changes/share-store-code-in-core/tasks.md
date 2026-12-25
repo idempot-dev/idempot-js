@@ -35,15 +35,15 @@ Start after the release of core from group 2 is on npm. Verify with `npm view @i
 
 ## 4. Move Bun SQL
 
-- [ ] 4.1 Change `packages/stores/bun-sql/index.js` to use the shared code for all three databases, and delete its copies. Keep the PostgreSQL table without the constraint in this commit. Delete the test of `parseRecord` that task 2.1 covers. Verify that all other Bun tests pass without edits with `pnpm test:container:exec pnpm test:bun`. Commit with the type `refactor`.
-- [ ] 4.2 Use `createPostgresTableSql` in the Bun SQL store, so that a new table has the constraint. Change the expected value from task 1.5, and add a test for an existing table without the constraint. Verify with `pnpm test:container:exec pnpm test:bun`. Commit with the type `fix(bun-sql-store)`.
-- [ ] 4.3 In the Purpose of `openspec/specs/sql-store-schema/spec.md`, change "One requirement covers the PostgreSQL store" to say that the requirements that name the PostgreSQL store cover it. Verify with `openspec validate --specs --strict`.
+- [x] 4.1 Change `packages/stores/bun-sql/index.js` to use the shared code for all three databases, and delete its copies. Keep the PostgreSQL table without the constraint in this commit. Delete the test of `parseRecord` that task 2.1 covers. Verify that all other Bun tests pass without edits with `pnpm test:container:exec pnpm test:bun`. Commit with the type `refactor`.
+- [x] 4.2 Use `createPostgresTableSql` in the Bun SQL store, so that a new table has the constraint. Change the expected value from task 1.5, and add a test for an existing table without the constraint. Verify with `pnpm test:container:exec pnpm test:bun`. Commit with the type `fix(bun-sql-store)`.
+- [x] 4.3 In the Purpose of `openspec/specs/sql-store-schema/spec.md`, change "One requirement covers the PostgreSQL store" to say that the requirements that name the PostgreSQL store cover it. Verify with `openspec validate --specs --strict`.
 
 ## 5. Check the complete change
 
-- [ ] 5.1 Run `pnpm test:container:exec pnpm verify`, `pnpm test:integration` and `pnpm test:container:exec pnpm bench:smoke`. Verify that all pass.
-- [ ] 5.2 Run `pnpm exec fallow audit --quiet --base <commit before group 3>`. `pnpm check:audit` always compares with `origin/main`, so it does not work here. Read the output, because a duplicate gives only a warning and the exit code stays 0. Verify that it lists no new duplicate, and no duplicate of `parseRecord`.
-- [ ] 5.3 Compare the test changes of groups 3 and 4 with `proposal.md`. Verify that each changed expected value belongs to a difference that the proposal names.
+- [x] 5.1 Run `pnpm test:container:exec pnpm verify`, `pnpm test:integration` and `pnpm test:container:exec pnpm bench:smoke`. Verify that all pass.
+- [x] 5.2 Run `pnpm exec fallow audit --quiet --base <commit before group 3>`. `pnpm check:audit` always compares with `origin/main`, so it does not work here. Read the output, because a duplicate gives only a warning and the exit code stays 0. Verify that it lists no new duplicate, and no duplicate of `parseRecord`. One new duplicate stays: the block that reports a conflict is now identical in the MySQL and PostgreSQL stores. The maintainer accepted it, because the check in the block is shared.
+- [x] 5.3 Compare the test changes of groups 3 and 4 with `proposal.md`. Verify that each changed expected value belongs to a difference that the proposal names.
 
 ## Workflow follow-up
 
