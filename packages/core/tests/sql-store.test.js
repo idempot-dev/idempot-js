@@ -1,0 +1,291 @@
+import Database from "better-sqlite3";
+import { test } from "tap";
+import {
+  MYSQL_LOCK_ERRORS,
+  POSTGRES_LOCK_NOT_AVAILABLE,
+  SQLITE_SCHEMA,
+  createPostgresTableSql,
+  isDuplicateKeyError,
+  missingPostgresIndexes,
+  prepareMysqlTable,
+  selectRecords,
+  toRecord
+} from "@idempot/core/sql-store";
+
+const row = {
+  key: "key",
+  fingerprint: "fp",
+  status: "complete",
+  response_status: 200,
+  response_headers: '{"content-type":"text/plain"}',
+  response_body: "ok",
+  expires_at: 1766570000000
+};
+
+test("toRecord - converts a row", async (t) => {
+  t.strictSame(toRecord(row), {
+    key: "key",
+    fingerprint: "fp",
+    status: "complete",
+    response: {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+      body: "ok"
+    },
+    expiresAt: 1766570000000
+  });
+});
+
+test("toRecord - returns null without a row", async (t) => {
+  t.equal(toRecord(undefined), null);
+  t.equal(toRecord(null), null);
+});
+
+test("toRecord - accepts the headers of a JSON column", async (t) => {
+  const headers = { "content-type": "text/plain" };
+  t.strictSame(
+    toRecord({ ...row, response_headers: headers }).response.headers,
+    headers
+  );
+});
+
+test("toRecord - gives empty headers if the row has none", async (t) => {
+  t.strictSame(
+    toRecord({ ...row, response_headers: null }).response.headers,
+    {}
+  );
+});
+
+test("toRecord - converts a BIGINT that is text", async (t) => {
+  t.equal(
+    toRecord({ ...row, expires_at: "1766570000000" }).expiresAt,
+    1766570000000
+  );
+});
+
+test("toRecord - has no response before the request completes", async (t) => {
+  const record = toRecord({
+    ...row,
+    status: "processing",
+    response_status: null,
+    response_headers: null,
+    response_body: null
+  });
+  t.equal(record.status, "processing");
+  t.equal(record.response, undefined);
+});
+
+test("selectRecords - finds nothing without rows", async (t) => {
+  t.same(selectRecords([], "key", "fp"), { byKey: null, byFingerprint: null });
+});
+
+test("selectRecords - uses one record if a row matches both", async (t) => {
+  const { byKey, byFingerprint } = selectRecords([row], "key", "fp");
+  t.equal(byKey.key, "key");
+  t.equal(byFingerprint, byKey);
+});
+
+test("selectRecords - finds the key and the fingerprint in different rows", async (t) => {
+  const rows = [
+    { ...row, key: "key-1", fingerprint: "fp-1" },
+    { ...row, key: "key-2", fingerprint: "fp-2" }
+  ];
+  for (const candidates of [rows, rows.toReversed()]) {
+    const { byKey, byFingerprint } = selectRecords(candidates, "key-2", "fp-1");
+    t.equal(byKey.key, "key-2");
+    t.equal(byFingerprint.key, "key-1");
+  }
+});
+
+test("selectRecords - finds only the key or only the fingerprint", async (t) => {
+  t.match(selectRecords([row], "key", "other"), {
+    byKey: { key: "key" },
+    byFingerprint: null
+  });
+  t.match(selectRecords([row], "other", "fp"), {
+    byKey: null,
+    byFingerprint: { key: "key" }
+  });
+});
+
+test("selectRecords - uses the first of the rows with the same fingerprint", async (t) => {
+  const rows = [
+    { ...row, key: "key-1" },
+    { ...row, key: "key-2" }
+  ];
+  const { byKey, byFingerprint } = selectRecords(rows, "key-2", "fp");
+  t.equal(byKey.key, "key-2");
+  t.equal(byFingerprint.key, "key-1");
+});
+
+/**
+ * Run prepareMysqlTable with a fake connection and a recorded console.error.
+ * @param {object} t
+ * @param {() => any[]} showIndex - gives the rows of SHOW INDEX, or throws
+ * @param {{closes?: boolean}} [options] - closes: the store closes while
+ *   SHOW INDEX runs
+ */
+async function prepare(t, showIndex, { closes = false } = {}) {
+  let closed = false;
+  const logged = t.capture(console, "error");
+  const statements = [];
+  const query = async (sql) => {
+    statements.push(sql.trim());
+    if (!sql.startsWith("SHOW INDEX")) {
+      return [];
+    }
+    closed = closes;
+    return showIndex();
+  };
+  const error = await prepareMysqlTable(query, {
+    tableName: "my_records",
+    isClosed: () => closed
+  }).catch((error) => error);
+  return { statements, error, logs: logged().map(({ args }) => args) };
+}
+
+function errorWithErrno(errno) {
+  return Object.assign(new Error("failed"), { errno });
+}
+
+test("prepareMysqlTable - creates a missing table", async (t) => {
+  const { statements, error, logs } = await prepare(t, () => {
+    throw errorWithErrno(1146);
+  });
+  t.equal(error, undefined);
+  t.equal(statements.length, 3);
+  t.equal(statements[0], "SET SESSION lock_wait_timeout = 1");
+  t.equal(statements[1], "SHOW INDEX FROM `my_records`");
+  t.match(statements[2], /^CREATE TABLE IF NOT EXISTS `my_records`/);
+  t.match(statements[2], "`key` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY");
+  t.match(statements[2], "response_body MEDIUMTEXT");
+  t.match(statements[2], "INDEX idx_fingerprint (fingerprint)");
+  t.match(statements[2], "INDEX idx_expires_at (expires_at)");
+  t.match(statements[2], "DEFAULT CHARSET = utf8mb4");
+  t.same(logs, []);
+});
+
+test("prepareMysqlTable - gives another error to the caller", async (t) => {
+  const denied = errorWithErrno(1142);
+  const { statements, error } = await prepare(t, () => {
+    throw denied;
+  });
+  t.equal(error, denied);
+  t.equal(statements.length, 2);
+});
+
+for (const first of [1, "1"]) {
+  test(`prepareMysqlTable - accepts complete indexes with the position ${JSON.stringify(first)}`, async (t) => {
+    const { statements, logs } = await prepare(t, () => [
+      { Column_name: "fingerprint", Seq_in_index: first },
+      { Column_name: "expires_at", Seq_in_index: first }
+    ]);
+    t.equal(statements.length, 2);
+    t.same(logs, []);
+  });
+}
+
+test("prepareMysqlTable - logs the columns that are not first in an index", async (t) => {
+  const indexes = () => [
+    { Column_name: "key", Seq_in_index: 1 },
+    { Column_name: "fingerprint", Seq_in_index: 2 }
+  ];
+  const { statements, logs } = await prepare(t, indexes);
+  t.equal(statements.length, 2, "does not change the table");
+  t.same(logs, [
+    [
+      "The idempotency store is slower, because the table my_records has no index on: fingerprint, expires_at"
+    ]
+  ]);
+
+  t.same(
+    (await prepare(t, indexes, { closes: true })).logs,
+    [],
+    "not after close"
+  );
+});
+
+test("createPostgresTableSql - uses the name as it is", async (t) => {
+  const sql = createPostgresTableSql('"my schema".idempotency_records');
+  t.match(
+    sql,
+    /^CREATE TABLE IF NOT EXISTS "my schema"\.idempotency_records \(/
+  );
+  t.match(sql, "key TEXT PRIMARY KEY");
+  t.match(sql, "CHECK (status IN ('processing', 'complete'))");
+  t.match(sql, "expires_at BIGINT NOT NULL");
+});
+
+test("SQLITE_SCHEMA - creates the table and its indexes one time", async (t) => {
+  const db = new Database(":memory:");
+  t.teardown(() => db.close());
+  db.exec(SQLITE_SCHEMA);
+  db.exec(SQLITE_SCHEMA);
+
+  t.same(
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx%' ORDER BY name"
+      )
+      .pluck()
+      .all(),
+    ["idx_expires_at", "idx_fingerprint"]
+  );
+  const insert = db.prepare(
+    "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES (?, 'fp', ?, 0)"
+  );
+  insert.run("key", "processing");
+  t.throws(() => insert.run("key", "processing"), {
+    code: "SQLITE_CONSTRAINT_PRIMARYKEY"
+  });
+  t.throws(() => insert.run("other", "unknown"), {
+    code: "SQLITE_CONSTRAINT_CHECK"
+  });
+});
+
+test("the lock errors have the codes of the databases", async (t) => {
+  t.same(MYSQL_LOCK_ERRORS, [1205, 1213]);
+  t.equal(POSTGRES_LOCK_NOT_AVAILABLE, "55P03");
+});
+
+test("missingPostgresIndexes - gives the indexes that do not exist", async (t) => {
+  const fingerprint = { name: "idx_fingerprint", column: "fingerprint" };
+  const expiresAt = { name: "idx_expires_at", column: "expires_at" };
+
+  t.same(missingPostgresIndexes(["idempotency_records_pkey"]), [
+    fingerprint,
+    expiresAt
+  ]);
+  t.same(missingPostgresIndexes(["idx_fingerprint"]), [expiresAt]);
+  t.same(missingPostgresIndexes(["idx_expires_at", "idx_fingerprint"]), []);
+});
+
+for (const error of [
+  { code: "SQLITE_CONSTRAINT_PRIMARYKEY" },
+  { code: "ER_DUP_ENTRY" },
+  { code: "ERR_MYSQL_SERVER_ERROR", errno: 1062 },
+  { code: "23505" },
+  { code: "ERR_POSTGRES_SERVER_ERROR", errno: "23505" },
+  new Error("UNIQUE constraint failed: idempotency_records.key"),
+  new Error("Duplicate entry 'key' for key 'PRIMARY'"),
+  new Error('duplicate key value violates unique constraint "x"')
+]) {
+  test(`isDuplicateKeyError - accepts ${error.message ?? JSON.stringify(error)}`, async (t) => {
+    t.equal(isDuplicateKeyError(error), true);
+  });
+}
+
+test("isDuplicateKeyError - does not accept other errors", async (t) => {
+  for (const error of [
+    Object.assign(new Error("NOT NULL constraint failed"), {
+      code: "SQLITE_CONSTRAINT_NOTNULL"
+    }),
+    errorWithErrno(1205),
+    new Error("connection refused"),
+    "text",
+    null,
+    undefined
+  ]) {
+    t.equal(isDuplicateKeyError(error), false);
+  }
+});

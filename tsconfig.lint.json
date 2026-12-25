@@ -7,6 +7,7 @@
     "paths": {
       "@idempot/core": ["./packages/core/src/index.js"],
       "@idempot/core/request-flow": ["./packages/core/src/request-flow.js"],
+      "@idempot/core/sql-store": ["./packages/core/src/sql-store.js"],
       "@idempot/core/store-setup": ["./packages/core/src/store-setup.js"],
       "@idempot/bun-handler": ["./packages/frameworks/bun/index.js"],
       "@idempot/express-middleware": ["./packages/frameworks/express/index.js"],
