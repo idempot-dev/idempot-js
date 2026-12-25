@@ -45,6 +45,18 @@ function replaceConnections(store, unsafe) {
   return setup;
 }
 
+/**
+ * An error with a field that a database client could add.
+ * @param {string} message
+ * @returns {Error}
+ */
+function errorWithSecret(message) {
+  return Object.assign(new Error(message), {
+    code: "XX000",
+    client: { password: "secret" }
+  });
+}
+
 runStoreTests({
   name: "bun-sql sqlite",
   test,
@@ -1023,6 +1035,28 @@ describe("BunSqlIdempotencyStore", () => {
         expect(log.mock.calls).toEqual([
           [expect.stringContaining("Failed to look for the indexes"), cause]
         ]);
+      });
+
+      test.each([
+        ["a missing index", async () => []],
+        [
+          "a failed look for the indexes",
+          async () => {
+            throw errorWithSecret("connection lost");
+          }
+        ]
+      ])("logs %s with the full error", async (_, lookAgain) => {
+        const { store } = createStoreWithIndexes(async () => {
+          throw errorWithSecret("connection lost");
+        }, lookAgain);
+
+        await store.lookup("key", "fp");
+        await waitForLog();
+
+        const [, error] = log.mock.calls[0];
+        expect(error.message).toBe("connection lost");
+        expect(error.code).toBe("XX000");
+        expect(error.client).toEqual({ password: "secret" });
       });
     });
   });
