@@ -597,10 +597,33 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       expect(log).not.toHaveBeenCalled();
     });
 
-    test("a new table accepts an unknown status", async () => {
-      const { rowCount } = await admin.query(
-        "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('key', 'fp', 'unknown', 0)"
+    const INSERT_UNKNOWN_STATUS =
+      "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('other', 'other', 'unknown', 0)";
+
+    test("a new table rejects an unknown status", async () => {
+      const error = await admin
+        .query(INSERT_UNKNOWN_STATUS)
+        .catch((error) => error);
+      expect(error.code).toBe("23514");
+    });
+
+    test("adds no status constraint to an existing table", async () => {
+      await admin.query(
+        "ALTER TABLE idempotency_records DROP CONSTRAINT idempotency_records_status_check"
       );
+      const instance = new BunSqlIdempotencyStore(
+        `${POSTGRES_URL}?search_path=${schema}`
+      );
+
+      try {
+        await instance.startProcessing("key", "fp", 60000);
+        await instance.complete("key", { status: 200, headers: {}, body: "" });
+        const { byKey } = await instance.lookup("key", "fp");
+        expect(byKey.status).toBe("complete");
+      } finally {
+        await instance.close();
+      }
+      const { rowCount } = await admin.query(INSERT_UNKNOWN_STATUS);
       expect(rowCount).toBe(1);
     });
 
