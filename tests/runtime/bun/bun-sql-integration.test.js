@@ -822,6 +822,11 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         await expect(
           limited.startProcessing("first", "first", 60000)
         ).rejects.toThrow("permission denied for schema");
+        expect(log.mock.calls).toHaveLength(1);
+        const [message, error] = log.mock.calls[0];
+        expect(message).toStartWith("Failed to set up the idempotency table");
+        expect(error.code).toBe("ERR_POSTGRES_SERVER_ERROR");
+        expect(error.errno).toBeUndefined();
       } finally {
         await limited.close();
         await admin.query(`DROP SCHEMA ${first} CASCADE`);

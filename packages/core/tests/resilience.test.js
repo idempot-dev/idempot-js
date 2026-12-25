@@ -926,6 +926,7 @@ test("withResilience - logs no other fields of the error", async (t) => {
   const [[message, error]] = logged();
   t.equal(message, LOOKUP_FAILED);
   t.equal(error.stack, wrapped.stack);
+  t.notOk("errno" in error, "a field that the error does not have stays out");
   t.equal(error.cause.message, "WRONGPASS");
   t.equal(error.cause.code, "DENIED");
   t.equal(error.cause.stack, denied.stack);

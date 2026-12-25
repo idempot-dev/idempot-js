@@ -215,6 +215,7 @@ test("StoreSetup - the log of a failure contains only the safe fields", async (t
   const { log, setup } = setupFixture(t);
   const denied = Object.assign(new Error("denied"), {
     code: "ER_ACCESS_DENIED",
+    errno: 1045,
     config: { password: "secret" }
   });
 
@@ -226,6 +227,7 @@ test("StoreSetup - the log of a failure contains only the safe fields", async (t
   const [, error] = log.args[0];
   t.equal(error.message, "denied");
   t.equal(error.code, "ER_ACCESS_DENIED");
+  t.equal(error.errno, undefined);
   t.equal(error.stack, denied.stack);
   t.equal(error.config, undefined);
 });
