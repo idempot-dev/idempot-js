@@ -362,7 +362,12 @@ for (const [name, errorFormatter, message] of [
     () => {},
     "errorFormatter must return a value that JSON can contain"
   ],
-  ["returns a circular object", () => circular, /circular/]
+  ["returns a circular object", () => circular, /circular/],
+  [
+    "returns a Response",
+    () => Response.json({ custom: true }, { status: 201 }),
+    "errorFormatter must return the body, not a Response"
+  ]
 ]) {
   test(`begin - sends the problem if the errorFormatter ${name}`, async (t) => {
     const errors = t.capture(console, "error");
@@ -377,6 +382,18 @@ for (const [name, errorFormatter, message] of [
     t.match(args[1], { message });
   });
 }
+
+test("begin - the result of the errorFormatter becomes plain data", async (t) => {
+  // Fastify sends a Buffer as it is, and that is not JSON.
+  const { begin } = createRequestFlow({
+    store: createRecordingStore().store,
+    errorFormatter: () => Buffer.from("a")
+  });
+
+  const { body } = await begin(withoutKey());
+  t.strictSame(body, { type: "Buffer", data: [97] });
+  t.notOk(Buffer.isBuffer(body));
+});
 
 test("begin - a string from the errorFormatter becomes JSON", async (t) => {
   const { begin } = createRequestFlow({

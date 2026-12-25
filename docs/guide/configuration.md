@@ -318,7 +318,7 @@ The function receives the full RFC 9457 problem object with these fields:
 
 **Important:** `errorFormatter` only transforms JSON responses. When a client requests `text/markdown`, the response continues to use the raw RFC 9457 fields so the YAML frontmatter stays meaningful. When `errorFormatter` is present, JSON responses use `application/json` instead of `application/problem+json`.
 
-The function must be synchronous and return a value that JSON can contain. If it throws, is `async` or returns `undefined`, the middleware logs the error and sends the RFC 9457 response. The function cannot change the HTTP status. A string becomes a JSON string, so do not serialize the body yourself.
+The function must be synchronous and return a value that JSON can contain. If it throws, is `async`, or returns `undefined` or a `Response`, the middleware logs the error and sends the RFC 9457 response. The function cannot change the HTTP status. A string becomes a JSON string, so do not serialize the body yourself.
 
 **Spec compliance:** the [Idempotency-Key draft](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-2.7) says that the body of a `400` or `422` response SHOULD contain a link to documentation. That link is in `problem.type`. Keep it in your format, as the example does with `docs`. A format without the link departs from the draft. The library permits this, because an application can need its own error format.
 
