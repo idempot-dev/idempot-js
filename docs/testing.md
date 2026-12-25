@@ -31,7 +31,7 @@ runStoreTests({
 });
 
 // Add store-specific tests only
-test("PostgresIdempotencyStore - parseRecord handles null response_headers", async (t) => {
+test("PostgresIdempotencyStore - an idle client error in a store-owned pool is not thrown", async (t) => {
   // PostgreSQL-specific edge case
 });
 ```

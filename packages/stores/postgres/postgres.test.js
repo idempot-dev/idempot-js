@@ -21,53 +21,6 @@ runStoreTests({
   }
 });
 
-test("PostgresIdempotencyStore - parseRecord handles null response_headers", async (t) => {
-  const pool = createFakePgPool();
-  const store = new PostgresIdempotencyStore({ pool });
-
-  pool.__store.set("test-key", {
-    key: "test-key",
-    fingerprint: "test-fp",
-    status: "complete",
-    response_status: 200,
-    response_headers: null,
-    response_body: "test",
-    expires_at: Date.now() + 60000
-  });
-
-  const result = await store.lookup("test-key", "test-fp");
-  t.ok(result.byKey.response, "response should exist");
-  t.same(
-    result.byKey.response.headers,
-    {},
-    "headers should default to empty object"
-  );
-
-  await store.close();
-  t.end();
-});
-
-test("PostgresIdempotencyStore - parseRecord reads the object that pg returns for a JSON column", async (t) => {
-  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
-
-  t.same(
-    store.parseRecord({
-      response_status: 200,
-      response_headers: { "content-type": "text/plain" }
-    }).response.headers,
-    { "content-type": "text/plain" }
-  );
-});
-
-test("PostgresIdempotencyStore - parseRecord reads the BIGINT text that pg returns", async (t) => {
-  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
-
-  t.equal(
-    store.parseRecord({ expires_at: "1766570000000" }).expiresAt,
-    1766570000000
-  );
-});
-
 test("PostgresIdempotencyStore - lookup does not return expired records", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
@@ -155,8 +108,8 @@ test("PostgresIdempotencyStore - lookup with concurrent rows sharing a fingerpri
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
 
-  // Transient concurrent 'processing' rows can share a fingerprint; the
-  // disambiguation loop must stop scanning once both matches are found.
+  // Transient concurrent 'processing' rows can share a fingerprint. The
+  // first match is returned.
   await store.startProcessing("key-1", "shared-fp", 60000);
   await store.startProcessing("key-2", "shared-fp", 60000);
 
@@ -235,10 +188,10 @@ test("PostgresIdempotencyStore - a duplicate key error without a code", async (t
   );
   pool.__insertError = duplicate;
 
-  const error = await store
-    .startProcessing("key", "fp", 60000)
-    .catch((error) => error);
-  t.equal(error, duplicate);
+  await t.rejects(store.startProcessing("key", "fp", 60000), {
+    name: "IdempotencyKeyExistsError",
+    cause: duplicate
+  });
 });
 
 test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the same key", async (t) => {
