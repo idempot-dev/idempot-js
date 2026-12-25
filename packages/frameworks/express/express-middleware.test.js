@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
+import { generateFingerprint } from "@idempot/core";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import {
   createRaceStubStore,
@@ -14,6 +15,7 @@ import {
 } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  createRecordingStore,
   trackCompletion,
   TEST_COOKIES,
   replayTestStores
@@ -286,12 +288,13 @@ async function serve(app) {
   await new Promise((resolve) => server.listen(0, resolve));
 
   return {
-    post: async (key) => {
+    post: async (key, { headers, body } = {}) => {
       const res = await fetch(
         `http://localhost:${server.address().port}/test`,
         {
           method: "POST",
-          headers: { "Idempotency-Key": key }
+          headers: { ...headers, "Idempotency-Key": key },
+          body
         }
       );
       return {
@@ -329,6 +332,77 @@ for (const [name, response, expected] of [
     t.same({ status, body: body.toString() }, expected);
   });
 }
+
+test("express - a problem response uses the json spaces setting", async (t) => {
+  const { store } = createRecordingStore();
+  const app = express();
+  app.set("json spaces", 2);
+  app.post("/test", idempotency({ store }), (_req, res) => res.end());
+  const { post, close } = await serve(app);
+  t.teardown(close);
+
+  const { status, body } = await post("short");
+  t.equal(status, 400);
+  const text = body.toString();
+  t.equal(text, JSON.stringify(JSON.parse(text), null, 2));
+});
+
+for (const [name, install, contentType, body, fingerprintedText] of [
+  [
+    "a string body",
+    (app, middleware) => app.use(express.text(), middleware),
+    "text/plain",
+    "plain text",
+    "plain text"
+  ],
+  [
+    "a falsy JSON body",
+    (app, middleware) => app.use(express.json({ strict: false }), middleware),
+    "application/json",
+    "false",
+    ""
+  ],
+  [
+    "a body that no parser read yet",
+    (app, middleware) => app.use(middleware, express.json()),
+    "application/json",
+    '{"foo":"bar"}',
+    ""
+  ]
+]) {
+  test(`express - makes the fingerprint for ${name}`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const app = express();
+    install(app, idempotency({ store }));
+    app.post("/test", (_req, res) => res.end());
+    const { post, close } = await serve(app);
+    t.teardown(close);
+
+    const { status } = await post(RACE_KEY, {
+      headers: { "content-type": contentType },
+      body
+    });
+    t.equal(status, 200);
+    t.strictSame(calls[0], [
+      "lookup",
+      RACE_KEY,
+      await generateFingerprint(fingerprintedText)
+    ]);
+  });
+}
+
+test("express - stores a repeated header as an array", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = express();
+  app.post("/test", idempotency({ store }), (_req, res) =>
+    res.set("X-Repeated", ["a", "b"]).end()
+  );
+  const { post, close } = await serve(app);
+  t.teardown(close);
+
+  await post(RACE_KEY);
+  t.strictSame((await completed).headers["x-repeated"], ["a", "b"]);
+});
 
 const LONG_TEXT = "compress me ".repeat(200);
 

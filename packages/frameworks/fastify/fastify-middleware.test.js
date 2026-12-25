@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
+import { generateFingerprint } from "@idempot/core";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import {
   createRaceStubStore,
@@ -13,6 +14,7 @@ import {
 } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  createRecordingStore,
   trackCompletion,
   TEST_COOKIES,
   replayTestStores
@@ -457,6 +459,76 @@ test("fastify - handles handler that sends undefined", async (t) => {
   });
 
   t.equal(response.statusCode, 200);
+});
+
+test("fastify - a preSerialization hook gets the problem object", async (t) => {
+  const { store } = createRecordingStore();
+  const payloads = [];
+  const app = Fastify();
+  app.addHook("preSerialization", async (_request, _reply, payload) => {
+    payloads.push(payload);
+    return { ...payload, extra: "added" };
+  });
+  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/test",
+    headers: { "idempotency-key": "short" }
+  });
+
+  t.equal(response.statusCode, 400);
+  t.equal(payloads.length, 1);
+  t.equal(payloads[0].title, "Invalid Idempotency-Key");
+  t.strictSame(response.json(), { ...payloads[0], extra: "added" });
+});
+
+for (const [name, hook, contentType, payload, fingerprintedText] of [
+  ["a string body", "preHandler", "text/plain", "plain text", "plain text"],
+  ["a falsy JSON body", "preHandler", "application/json", "false", ""],
+  [
+    "a body that no parser read yet",
+    "onRequest",
+    "application/json",
+    '{"foo":"bar"}',
+    ""
+  ]
+]) {
+  test(`fastify - makes the fingerprint for ${name}`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const app = Fastify();
+    app.post("/test", { [hook]: idempotency({ store }) }, async () => "ok");
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/test",
+      headers: { "content-type": contentType, "idempotency-key": RACE_KEY },
+      payload
+    });
+    t.equal(response.statusCode, 200);
+    t.strictSame(calls[0], [
+      "lookup",
+      RACE_KEY,
+      await generateFingerprint(fingerprintedText)
+    ]);
+  });
+}
+
+test("fastify - stores a repeated header as a string", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = Fastify();
+  app.post(
+    "/test",
+    { preHandler: idempotency({ store }) },
+    async (_request, reply) => reply.header("X-Repeated", ["a", "b"]).send("ok")
+  );
+
+  await app.inject({
+    method: "POST",
+    url: "/test",
+    headers: { "idempotency-key": RACE_KEY }
+  });
+  t.equal((await completed).headers["x-repeated"], "a,b");
 });
 
 // --- Lost-race reroute: startProcessing throws IdempotencyKeyExistsError ---

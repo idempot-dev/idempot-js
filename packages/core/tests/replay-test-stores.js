@@ -23,6 +23,51 @@ export function createCaptureTestStore() {
 }
 
 /**
+ * Make an empty store that records its calls, for example
+ * `["lookup", key, fingerprint]`.
+ * @returns {{store: Object, calls: any[][]}}
+ */
+export function createRecordingStore() {
+  const calls = [];
+  return {
+    calls,
+    store: {
+      async lookup(...args) {
+        calls.push(["lookup", ...args]);
+        return { byKey: null, byFingerprint: null };
+      },
+      async startProcessing(...args) {
+        calls.push(["startProcessing", ...args]);
+      },
+      async complete(...args) {
+        calls.push(["complete", ...args]);
+      }
+    }
+  };
+}
+
+/**
+ * Make a store that keeps the call to `complete` open until `release`.
+ * @returns {{store: Object, completeCalled: Promise<void>, release: () => void}}
+ */
+export function createSlowCompleteStore() {
+  const { promise: completeCalled, resolve: onComplete } =
+    Promise.withResolvers();
+  const { promise: released, resolve: release } = Promise.withResolvers();
+  return {
+    completeCalled,
+    release,
+    store: {
+      ...createRecordingStore().store,
+      async complete() {
+        onComplete();
+        await released;
+      }
+    }
+  };
+}
+
+/**
  * Make it possible to wait until a store has the response. A client can get
  * the response before that.
  * @param {Object} store

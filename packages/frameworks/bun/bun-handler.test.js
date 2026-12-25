@@ -1,6 +1,7 @@
 import { test } from "tap";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";
+import { generateFingerprint } from "@idempot/core";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import {
   createRaceStubStore,
@@ -8,6 +9,8 @@ import {
 } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  createRecordingStore,
+  createSlowCompleteStore,
   TEST_COOKIES,
   replayTestStores
 } from "../../core/tests/replay-test-stores.js";
@@ -185,6 +188,135 @@ test("bun - non-key-exists error from startProcessing stays 503", async (t) => {
   const res = await raceRequest(store);
 
   t.equal(res.status, 503, "unrelated store error stays a 503");
+});
+
+/** A request with a body that shows if the adapter read it. */
+function requestWithBody({ method = "POST", key, body = "{}" }) {
+  return new Request("http://localhost/test", {
+    method,
+    headers: key === undefined ? {} : { "Idempotency-Key": key },
+    body,
+    duplex: "half"
+  });
+}
+
+for (const [name, request, bodyUsed] of [
+  ["reads the body for a valid key", { key: RACE_KEY }, true],
+  ["does not read the body for an invalid key", { key: "short" }, false],
+  ["does not read the body without an optional key", {}, false],
+  [
+    "does not read the body for a method that is not protected",
+    { method: "PUT", key: RACE_KEY },
+    false
+  ]
+]) {
+  test(`bun - ${name}`, async (t) => {
+    const { store } = createRecordingStore();
+    const handler = idempotency({ store, required: false })(
+      () => new Response()
+    );
+
+    const req = requestWithBody(request);
+    await handler(req);
+    t.equal(req.bodyUsed, bodyUsed);
+  });
+}
+
+for (const [name, body] of [
+  ["a text body", " plain text\n"],
+  ["an empty body", ""],
+  ["a falsy JSON body", "false"]
+]) {
+  test(`bun - makes the fingerprint for ${name}`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const handler = idempotency({ store })(() => new Response());
+
+    await handler(requestWithBody({ key: RACE_KEY, body }));
+    t.strictSame(calls[0], [
+      "lookup",
+      RACE_KEY,
+      await generateFingerprint(body)
+    ]);
+  });
+}
+
+test("bun - does not save an error from the handler", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const handlerError = new Error("handler failed");
+  const handler = idempotency({ store })(() => {
+    throw handlerError;
+  });
+
+  const error = await handler(requestWithBody({ key: RACE_KEY })).catch(
+    (reason) => reason
+  );
+
+  t.equal(error, handlerError);
+  t.strictSame(
+    calls.map(([method]) => method),
+    ["lookup", "startProcessing"]
+  );
+});
+
+test("bun - the handler gets the URL, the method and the headers", async (t) => {
+  const { store } = createRecordingStore();
+  const requests = [];
+  const handler = idempotency({ store })((req) => {
+    requests.push(req);
+    return new Response();
+  });
+
+  const url = "http://localhost/test?page=2";
+  await handler(
+    new Request(url, {
+      method: "PATCH",
+      headers: { "Idempotency-Key": RACE_KEY, Authorization: "Bearer token" },
+      body: "{}"
+    })
+  );
+
+  t.equal(requests.length, 1);
+  const [{ url: receivedUrl, method, headers }] = requests;
+  t.equal(receivedUrl, url);
+  t.equal(method, "PATCH");
+  t.equal(headers.get("authorization"), "Bearer token");
+  t.equal(headers.get("idempotency-key"), RACE_KEY);
+});
+
+test("bun - an error from the body stream reaches the caller", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const bodyError = new Error("body failed");
+  const handler = idempotency({ store })(() => new Response());
+
+  const body = new ReadableStream({
+    pull: (controller) => controller.error(bodyError)
+  });
+  const error = await handler(requestWithBody({ key: RACE_KEY, body })).catch(
+    (reason) => reason
+  );
+
+  t.equal(error, bodyError);
+  t.strictSame(calls, []);
+});
+
+test("bun - the response waits for the store", async (t) => {
+  const { store, completeCalled, release } = createSlowCompleteStore();
+  const handler = idempotency({ store })(
+    () => new Response("created", { status: 201 })
+  );
+
+  let isSent = false;
+  const response = handler(requestWithBody({ key: RACE_KEY }));
+  const sent = response.then(() => {
+    isSent = true;
+  });
+  await completeCalled;
+  await new Promise((resolve) => setImmediate(resolve));
+  t.equal(isSent, false);
+
+  release();
+  await sent;
+  t.equal((await response).status, 201);
 });
 
 runAdapterTests({
