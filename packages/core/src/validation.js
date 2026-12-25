@@ -17,8 +17,8 @@ const HIGHEST_KEY_LENGTH = 255;
 
 /**
  * Message returned when an idempotency key is already being processed by a
- * concurrent request. Exposed as a constant so the fallback path in framework
- * middlewares can reuse the same text as `checkLookupConflicts`.
+ * concurrent request. Exposed as a constant so that the request flow can use the
+ * same text as `checkLookupConflicts` after a lost claim.
  * `conflictErrorResponse` recognizes a concurrent request by this value.
  */
 export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =

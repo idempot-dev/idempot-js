@@ -93,7 +93,7 @@ throw new IdempotencyKeyExistsError(`Idempotency key already exists: ${key}`, {
 });
 ```
 
-The adapters find this error with `instanceof`, so the store and the adapter must load the same copy of `@idempot/core`. For all other errors from `startProcessing`, the adapter returns a `503` response.
+The request flow in core finds this error with `instanceof`, so the store and the adapter must load the same copy of `@idempot/core`. For all other errors from `startProcessing`, the adapter returns a `503` response.
 
 The [SQLite store](https://github.com/idempot-dev/idempot-js/blob/main/packages/stores/sqlite/index.js) is a complete example. The shared tests in [`store-adapter-suite.js`](https://github.com/idempot-dev/idempot-js/blob/main/packages/core/tests/store-adapter-suite.js) check the rules on this page.
 
