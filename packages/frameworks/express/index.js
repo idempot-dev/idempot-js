@@ -48,6 +48,8 @@ export function idempotency(options) {
       case "problem": {
         const { status, headers, body } = outcome;
         res.status(status).set(headers);
+        // `res.send` with an object calls `res.json`, which calls `res.send` again.
+        // A middleware that wraps `res.send` then runs two times.
         if (typeof body === "string") {
           res.send(body);
         } else {
