@@ -44,6 +44,11 @@ const declaredImports = manifests.map((manifest) => {
   );
   const declared = Object.keys({ ...dependencies, ...peerDependencies });
   const undeclared = `^(?!\\.|node:|bun:|(bun|${declared.join("|")})(/|$))`;
+  // The source of core is in a subdirectory, that of the other packages is not.
+  const outside = manifest.startsWith("packages/core/")
+    ? "(\\.\\./){2}"
+    : "\\.\\./";
+  const undeclaredType = `${undeclared}|^${outside}`;
   const message =
     "Declare it as a dependency or peer dependency of this package.";
   // A selector cannot contain a slash in a regular expression.
@@ -51,11 +56,31 @@ const declaredImports = manifests.map((manifest) => {
   return {
     files: [`${dirname(manifest)}/**/*.js`],
     ignores: packageSource.ignores,
+    plugins: { jsdoc },
     rules: {
       "no-restricted-imports": [
         "error",
         {
           patterns: [{ regex: undeclared, message }]
+        }
+      ],
+      "jsdoc/no-restricted-syntax": [
+        "error",
+        {
+          contexts: [
+            {
+              context: "any",
+              comment: `JsdocBlock:has(JsdocTypeImport > JsdocTypeStringValue[value=/${undeclaredType.replaceAll("/", "\\x2F")}/])`,
+              message:
+                "The published types contain this import. Import only from this package and its declared dependencies."
+            },
+            {
+              context: "any",
+              comment: 'JsdocBlock:has(JsdocTag[tag="import"])',
+              message:
+                "Use import() in the type. The lint rules do not read the @import tag."
+            }
+          ]
         }
       ],
       // The stores load their drivers with require().
