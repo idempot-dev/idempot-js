@@ -468,10 +468,11 @@ With apple/container, the containers use arm64 architecture (native to Apple Sil
 
 1. Call `createRequestFlow(options)` from `@idempot/core/request-flow` when the middleware is created
 2. For each request, call `begin` with the method, a function that gets a header and a function that reads the body
-3. Do what the outcome tells the adapter, and obey the rule in [Request Flow in Core](#request-flow-in-core)
-4. Capture the status, the headers and the body bytes of the handler's response for `complete`
-5. Expose `circuit` for monitoring
-6. Run the shared tests with `runAdapterTests()`, and write integration tests
+3. If `begin` gives a promise, wait for it. In a framework such as Express, do not use `await` for an outcome that is not a promise, because a later body parser can then lose the body
+4. Do what the outcome tells the adapter, and obey the rule in [Request Flow in Core](#request-flow-in-core)
+5. Capture the status, the headers and the body bytes of the handler's response for `complete`
+6. Expose `circuit` for monitoring
+7. Run the shared tests with `runAdapterTests()`, and write integration tests
 
 ### Custom Fingerprinting
 
