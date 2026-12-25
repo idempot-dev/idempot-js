@@ -1,6 +1,7 @@
 import { test } from "tap";
 import compression from "compression";
 import express from "express";
+import { once } from "node:events";
 import http from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -437,6 +438,52 @@ for (const [position, install] of Object.entries({
       t.equal(replay.body.toString(), LONG_TEXT);
     });
   }
+}
+
+for (const [name, method, isChunked] of [
+  ["a method that is not protected", "PUT", false],
+  ["a method that is not protected, in chunks", "PUT", true],
+  ["a missing optional key", "POST", false]
+]) {
+  test(`express - a later body parser gets the body for ${name}`, async (t) => {
+    const app = express();
+    app.set("env", "test");
+    // This listener lets the body flow as soon as a middleware waits.
+    app.use((req, _res, next) => {
+      req.on("data", () => {});
+      next();
+    });
+    app.use(
+      idempotency({ store: createRecordingStore().store, required: false })
+    );
+    app.use(express.json());
+    app.all("/test", (req, res) => res.json(req.body));
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.teardown(() => server.close());
+
+    const body = '{"a":1}';
+    const req = http.request({
+      port: server.address().port,
+      path: "/test",
+      method,
+      agent: false,
+      headers: {
+        "content-type": "application/json",
+        ...(isChunked ? {} : { "content-length": body.length })
+      }
+    });
+    if (isChunked) {
+      req.write(body);
+      req.end();
+    } else {
+      req.end(body);
+    }
+    const [res] = await once(req, "response");
+
+    t.equal(res.statusCode, 200);
+    t.equal(Buffer.concat(await res.toArray()).toString(), body);
+  });
 }
 
 // Run shared adapter test suite
