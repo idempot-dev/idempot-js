@@ -106,7 +106,7 @@ This design describes the interface and the order of the adapter changes. It rep
 
 ## Risks / Trade-offs
 
-- [The move changes a response that no test pins] → Task group 1 pins the behavior first. The new tests must pass without edits after each adapter moves.
+- [The move changes a response that no test pins] → Task group 1 pins the behavior first. The new tests must pass without edits after each adapter moves, except the test for the intended change in Hono and Bun.
 - [An adapter release imports a subpath that the published core does not have] → The commit that adds the subpath has the type `feat(core)`, so core gets a release. That pull request merges, and the release is on npm, before an adapter pull request merges.
 - [An error in core now affects all four adapters] → The shared suite runs against each adapter, and the module has its own unit tests.
 - [Custom adapters lose their example, because `docs/reference/core.md` points to the Hono adapter] → The page points to `request-flow.js`, which uses the same exported functions.

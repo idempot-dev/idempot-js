@@ -271,6 +271,32 @@ function normalizeResponse(response) {
 }
 
 /**
+ * Make the conversion of one body to a stored string fail, as it does for a
+ * body that is too long for a string. Calls without an encoding still work,
+ * because the test clients use them to read the response.
+ * @param {Object} t
+ * @param {string} text
+ * @returns {Error}
+ */
+function failToConvert(t, text) {
+  const tooLong = Object.assign(new Error("Cannot create a string"), {
+    code: "ERR_STRING_TOO_LONG"
+  });
+  const { toString } = Buffer.prototype;
+  t.intercept(Buffer.prototype, "toString", {
+    configurable: true,
+    writable: true,
+    value: function (...args) {
+      if (args[0] === "utf8" && this.equals(Buffer.from(text))) {
+        throw tooLong;
+      }
+      return toString.apply(this, args);
+    }
+  });
+  return tooLong;
+}
+
+/**
  * Generate framework adapter tests
  * Call this in your adapter test file to run the full test suite
  *
@@ -281,6 +307,8 @@ function normalizeResponse(response) {
  * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
  *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
  * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
+ * @param {boolean} [adapter.losesUnstorableResponse] - The client gets an error
+ *   and not the response, if the response cannot be prepared for the store
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
@@ -1424,6 +1452,49 @@ export function runAdapterTests(adapter) {
       "should not log the other fields of the error"
     );
 
+    await teardown();
+  });
+
+  test(`${adapter.name} - sends a response that cannot be prepared for the store`, async (t) => {
+    const logged = t.capture(console, "error");
+    const { store, calls } = createRecordingStore();
+    const tooLong = failToConvert(t, '{"huge":true}');
+    const { mount, request, teardown } = await adapter.setup();
+    mount(
+      "POST",
+      "/test",
+      adapter.createMiddleware({ store }),
+      async (_req, res) => res.send({ huge: true })
+    );
+
+    const response = await request({
+      method: "POST",
+      path: "/test",
+      headers: { "idempotency-key": PROBLEM_KEY },
+      body: { foo: "bar" }
+    }).catch((error) => {
+      t.equal(error, tooLong);
+      return { status: 500 };
+    });
+    // Express and Fastify save the response after they send it.
+    await new Promise((done) => setImmediate(done));
+
+    t.strictSame(
+      calls.map(([name]) => name),
+      ["lookup", "startProcessing"]
+    );
+    if (adapter.losesUnstorableResponse) {
+      t.equal(response.status, 500);
+      await teardown();
+      return;
+    }
+
+    t.equal(response.status, 200);
+    t.strictSame(response.body, { huge: true });
+    t.strictSame(
+      logged().map(({ args }) => args),
+      [["Failed to cache response:", tooLong]]
+    );
     await teardown();
   });
 

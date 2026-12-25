@@ -321,6 +321,7 @@ test("bun - the response waits for the store", async (t) => {
 
 runAdapterTests({
   name: "bun",
+  losesUnstorableResponse: true,
   // The adapter does not complete the claim of a handler that throws.
   unsupportedReplays: ["an error from the handler"],
   createReplayApp: (middleware, { status, headers, body, chunks }) => {
