@@ -31,6 +31,19 @@ app.post("/orders", idempotency({ store }), async (req, res) => {
 app.listen(3000);
 ```
 
+## Middleware order
+
+Add the body parser, for example `express.json()`, before `idempotency()`. The middleware makes the request fingerprint from `req.body`, and `req.body` is empty until a body parser reads the request.
+
+If the order is wrong, the middleware does not log a warning. All requests then get the fingerprint of an empty body:
+
+- If a client sends the same key with a different body, it gets a replay of the first response. The correct response is a `422`.
+- If a client sends a new key with a different body, it gets a `409` "Fingerprint conflict".
+
+The same problem occurs if no parser accepts the content type of the request. By default, `express.json()` reads only `application/json`. Add a parser for each content type that your endpoints accept.
+
+The fingerprint does not include uploaded files that a parser keeps outside `req.body`. For example, [multer](https://github.com/expressjs/multer#usage) puts them in `req.file` or `req.files`. If only the file is different, the client gets a replay. To prevent this, add a hash of each file to `req.body` after the parser and before `idempotency()`.
+
 ## API
 
 ### `idempotency(options)`

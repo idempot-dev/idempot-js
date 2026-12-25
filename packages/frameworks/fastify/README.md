@@ -40,6 +40,8 @@ fastify.post(
 fastify.listen({ port: 3000 });
 ```
 
+Add the middleware as a `preHandler` hook, not as an `onRequest` hook. In an `onRequest` hook, it cannot see the request body, and a different body with the same key gets a replay. See [hook order](https://js.idempot.dev/frameworks/fastify#hook-order).
+
 ## API
 
 ### `idempotency(options)`

@@ -43,6 +43,9 @@ const store = new PostgresIdempotencyStore({
   connectionString: process.env.DATABASE_URL
 });
 
+// The body parser must come before the idempotency middleware
+app.use(express.json());
+
 // Create ONE middleware instance
 const idempotencyMiddleware = idempotency({
   store,
@@ -126,10 +129,12 @@ node examples/express-postgres-multi-endpoint.js
 
 ### Express
 
-Express middleware can be reused directly:
+Express middleware can be reused directly. Add the body parser [before the middleware](/frameworks/express#middleware-order):
 
 ```javascript
 const middleware = idempotency({ store });
+
+app.use(express.json());
 
 app.post("/a", middleware, handlerA);
 app.post("/b", middleware, handlerB);
@@ -137,7 +142,7 @@ app.post("/b", middleware, handlerB);
 
 ### Fastify
 
-Fastify's plugin system works with shared middleware:
+Fastify's plugin system works with shared middleware. Use it [as a `preHandler` hook](/frameworks/fastify#hook-order):
 
 ```javascript
 const middleware = idempotency({ store });

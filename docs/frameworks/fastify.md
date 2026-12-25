@@ -33,6 +33,17 @@ fastify.post(
 fastify.listen({ port: 3000 });
 ```
 
+## Hook order
+
+Add the middleware as a `preHandler` hook. Do not add it as an `onRequest` or `preParsing` hook. The middleware makes the request fingerprint from `request.body`, and Fastify sets `request.body` only after these two hooks.
+
+If you use one of these hooks, the middleware does not log a warning. All requests then get the fingerprint of an empty body:
+
+- If a client sends the same key with a different body, it gets a replay of the first response. The correct response is a `422`.
+- If a client sends a new key with a different body, it gets a `409` "Fingerprint conflict".
+
+The same problem occurs in a `preHandler` hook if you use `@fastify/multipart` with its default options, because it does not set `request.body`. Register it with [`attachFieldsToBody: "keyValues"`](https://github.com/fastify/fastify-multipart#parse-all-fields-and-assign-them-to-the-body). The fingerprint then includes the fields and the files.
+
 ## API
 
 ### `idempotency(options)`

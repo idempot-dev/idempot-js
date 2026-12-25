@@ -142,6 +142,9 @@ const store = new PostgresIdempotencyStore({
   connectionString: process.env.DATABASE_URL
 });
 
+// The body parser must come before the idempotency middleware
+app.use(express.json());
+
 // Create ONE middleware instance
 const sharedMiddleware = idempotency({ store, required: true });
 
