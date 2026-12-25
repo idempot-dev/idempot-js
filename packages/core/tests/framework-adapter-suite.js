@@ -307,8 +307,6 @@ function failToConvert(t, text) {
  * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
  *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
  * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
- * @param {boolean} [adapter.losesUnstorableResponse] - The client gets an error
- *   and not the response, if the response cannot be prepared for the store
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
@@ -1472,9 +1470,6 @@ export function runAdapterTests(adapter) {
       path: "/test",
       headers: { "idempotency-key": PROBLEM_KEY },
       body: { foo: "bar" }
-    }).catch((error) => {
-      t.equal(error, tooLong);
-      return { status: 500 };
     });
     // Express and Fastify save the response after they send it.
     await new Promise((done) => setImmediate(done));
@@ -1483,12 +1478,6 @@ export function runAdapterTests(adapter) {
       calls.map(([name]) => name),
       ["lookup", "startProcessing"]
     );
-    if (adapter.losesUnstorableResponse) {
-      t.equal(response.status, 500);
-      await teardown();
-      return;
-    }
-
     t.equal(response.status, 200);
     t.strictSame(response.body, { huge: true });
     t.strictSame(
