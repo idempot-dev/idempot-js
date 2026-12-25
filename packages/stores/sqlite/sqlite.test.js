@@ -159,3 +159,56 @@ test("sqlite - startProcessing reclaims an expired row for the same key", async 
   await store.close();
   t.end();
 });
+
+test("sqlite - a complete record without headers", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  t.teardown(() => store.close());
+  await store.startProcessing("key", "fp", 60000);
+  store.db.exec(
+    "UPDATE idempotency_records SET status = 'complete', response_status = 200"
+  );
+
+  const { byKey } = await store.lookup("key", "fp");
+  t.equal(byKey.response.headers, null);
+});
+
+for (const [column, columns] of [
+  ["key", "key TEXT UNIQUE, fingerprint TEXT"],
+  ["fingerprint", "key TEXT PRIMARY KEY, fingerprint TEXT UNIQUE"]
+]) {
+  test(`sqlite - a duplicate in a table with UNIQUE on ${column}`, async (t) => {
+    const store = new SqliteIdempotencyStore({ path: ":memory:" });
+    t.teardown(() => store.close());
+    store.db.exec(`
+      DROP TABLE idempotency_records;
+      CREATE TABLE idempotency_records (
+        ${columns}, status TEXT, response_status INTEGER,
+        response_headers TEXT, response_body TEXT, expires_at INTEGER
+      )`);
+    const claim = { key: "key", fingerprint: "fp" };
+    await store.startProcessing(claim.key, claim.fingerprint, 60000);
+
+    const second = {
+      key: "other",
+      fingerprint: "other",
+      [column]: claim[column]
+    };
+    await t.rejects(
+      store.startProcessing(second.key, second.fingerprint, 60000),
+      { code: "SQLITE_CONSTRAINT_UNIQUE" }
+    );
+  });
+}
+
+test("sqlite - a new table rejects an unknown status", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  t.teardown(() => store.close());
+
+  t.throws(
+    () =>
+      store.db.exec(
+        "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('key', 'fp', 'unknown', 0)"
+      ),
+    { code: "SQLITE_CONSTRAINT_CHECK" }
+  );
+});
