@@ -424,6 +424,8 @@ export class PostgresIdempotencyStore {
    * @returns {IdempotencyRecord}
    */
   parseRecord(row) {
+    // pg returns a JSON column as an object.
+    const headers = row.response_headers || "{}";
     return {
       key: row.key,
       fingerprint: row.fingerprint,
@@ -431,7 +433,8 @@ export class PostgresIdempotencyStore {
       response: row.response_status
         ? {
             status: row.response_status,
-            headers: JSON.parse(row.response_headers || "{}"),
+            headers:
+              typeof headers === "string" ? JSON.parse(headers) : headers,
             body: row.response_body
           }
         : undefined,
