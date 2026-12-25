@@ -56,7 +56,8 @@ for (const [scenario, headers, body] of [
 for (const [scenario, headers, body] of [
   ["no body", {}, undefined],
   ["an empty body", { "content-length": "0" }, undefined],
-  ["a body that the host parsed", JSON_HEADERS, { a: 1 }]
+  ["an object that the host parsed", JSON_HEADERS, { a: 1 }],
+  ["a string that the host parsed", JSON_HEADERS, "text"]
 ]) {
   test(`does not warn about an unread request with ${scenario}`, async (t) => {
     const warnings = t.capture(console, "warn");
