@@ -1,6 +1,8 @@
 /**
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
+ * @typedef {import("@idempot/core").LookupResult} LookupResult
+ * @typedef {import("@idempot/core").StoredResponse} StoredResponse
  */
 
 import Database from "better-sqlite3";
@@ -50,7 +52,7 @@ export class SqliteIdempotencyStore {
    * Look up an idempotency record by key and fingerprint
    * @param {string} key - The request key
    * @param {string} fingerprint - The request fingerprint
-   * @returns {Promise<{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}>}
+   * @returns {Promise<LookupResult>}
    */
   async lookup(key, fingerprint) {
     const now = Date.now();
@@ -132,7 +134,7 @@ export class SqliteIdempotencyStore {
   /**
    * Mark a request as complete with its response
    * @param {string} key - The request key
-   * @param {{status: number, headers: Record<string, string>, body: string}} response - The response object
+   * @param {StoredResponse} response - The response object
    * @returns {Promise<void>}
    * @throws {Error} If no record found for key
    */
