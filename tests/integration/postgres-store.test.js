@@ -74,3 +74,55 @@ for (const type of ["JSON", "JSONB"]) {
     t.same(byKey.response.headers, { "content-type": "text/plain" });
   });
 }
+
+const insertUnknownStatus = (schema) =>
+  `INSERT INTO ${schema}.idempotency_records (key, fingerprint, status, expires_at)
+   VALUES ('other', 'other', 'unknown', 0)`;
+
+/**
+ * A new schema with a client and a function that creates a store.
+ * @param {object} t
+ */
+async function setupSchema(t) {
+  const schema = `t${generateTestId()}`;
+  await createPostgresSchema(schema);
+  const { schema: _, ...connection } = postgresOptions(schema);
+  const client = new Client(connection);
+  await client.connect();
+  let store;
+  t.teardown(async () => {
+    await store?.close();
+    await client.end();
+    await dropPostgresSchema(schema);
+  });
+  const createStore = () =>
+    (store = new PostgresIdempotencyStore(postgresOptions(schema)));
+  return { schema, client, createStore };
+}
+
+t.test("a new table rejects an unknown status", async (t) => {
+  const { schema, client, createStore } = await setupSchema(t);
+  await createStore().lookup("key", "fp");
+
+  await t.rejects(client.query(insertUnknownStatus(schema)), {
+    code: "23514"
+  });
+});
+
+t.test("adds no status constraint to an existing table", async (t) => {
+  const { schema, client, createStore } = await setupSchema(t);
+  await client.query(
+    `CREATE TABLE ${schema}.idempotency_records (
+       key TEXT PRIMARY KEY, fingerprint TEXT, status TEXT,
+       response_status INTEGER, response_headers TEXT, response_body TEXT,
+       expires_at BIGINT
+     )`
+  );
+
+  const store = createStore();
+  await store.startProcessing("key", "fp", 60000);
+  await store.complete("key", { status: 200, headers: {}, body: "ok" });
+
+  t.equal((await store.lookup("key", "fp")).byKey.status, "complete");
+  await t.resolves(client.query(insertUnknownStatus(schema)));
+});

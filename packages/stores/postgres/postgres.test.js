@@ -172,6 +172,17 @@ test("PostgresIdempotencyStore - lookup with concurrent rows sharing a fingerpri
   t.end();
 });
 
+test("PostgresIdempotencyStore - finds the key and the fingerprint in different rows", async (t) => {
+  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
+  t.teardown(() => store.close());
+  await store.startProcessing("key-1", "fp-1", 60000);
+  await store.startProcessing("key-2", "fp-2", 60000);
+
+  const { byKey, byFingerprint } = await store.lookup("key-2", "fp-1");
+  t.equal(byKey.key, "key-2");
+  t.equal(byFingerprint.key, "key-1");
+});
+
 test("PostgresIdempotencyStore - close calls pool.end", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
@@ -213,6 +224,21 @@ test("PostgresIdempotencyStore - startProcessing propagates non-constraint drive
 
   await store.close();
   t.end();
+});
+
+test("PostgresIdempotencyStore - a duplicate key error without a code", async (t) => {
+  const pool = createFakePgPool();
+  const store = new PostgresIdempotencyStore({ pool });
+  t.teardown(() => store.close());
+  const duplicate = new Error(
+    'duplicate key value violates unique constraint "idempotency_records_pkey"'
+  );
+  pool.__insertError = duplicate;
+
+  const error = await store
+    .startProcessing("key", "fp", 60000)
+    .catch((error) => error);
+  t.equal(error, duplicate);
 });
 
 test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the same key", async (t) => {
