@@ -42,3 +42,34 @@ t.test("waits while another connection creates the table", async (t) => {
   t.equal((await lookup).byKey, null);
   t.equal(logged().length, 0);
 });
+
+for (const type of ["JSON", "JSONB"]) {
+  t.test(`lookup fails on a ${type} column for the headers`, async (t) => {
+    const schema = `t${generateTestId()}`;
+    await createPostgresSchema(schema);
+    const { schema: _, ...connection } = postgresOptions(schema);
+    const client = new Client(connection);
+    await client.connect();
+    await client.query(
+      `CREATE TABLE ${schema}.idempotency_records (
+         key TEXT PRIMARY KEY, fingerprint TEXT, status TEXT,
+         response_status INTEGER, response_headers ${type}, response_body TEXT,
+         expires_at BIGINT
+       )`
+    );
+    await client.end();
+    const store = new PostgresIdempotencyStore(postgresOptions(schema));
+    t.teardown(async () => {
+      await store.close();
+      await dropPostgresSchema(schema);
+    });
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+      body: "ok"
+    });
+
+    await t.rejects(store.lookup("key", "fp"), SyntaxError);
+  });
+}

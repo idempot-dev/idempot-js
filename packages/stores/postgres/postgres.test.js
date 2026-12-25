@@ -47,6 +47,19 @@ test("PostgresIdempotencyStore - parseRecord handles null response_headers", asy
   t.end();
 });
 
+test("PostgresIdempotencyStore - parseRecord fails on the object that pg returns for a JSON column", async (t) => {
+  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
+
+  t.throws(
+    () =>
+      store.parseRecord({
+        response_status: 200,
+        response_headers: { "content-type": "text/plain" }
+      }),
+    SyntaxError
+  );
+});
+
 test("PostgresIdempotencyStore - parseRecord reads the BIGINT text that pg returns", async (t) => {
   const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
 
