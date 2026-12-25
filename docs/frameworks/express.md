@@ -35,7 +35,7 @@ app.listen(3000);
 
 Add the body parser, for example `express.json()`, before `idempotency()`. The middleware makes the request fingerprint from `req.body`, and `req.body` is empty until a body parser reads the request.
 
-If the order is wrong, the middleware does not log a warning. All requests then get the fingerprint of an empty body:
+If the order is wrong, the middleware logs a warning for the first request with a body that no parser read. It does not refuse the request. All requests then get the fingerprint of an empty body:
 
 - If a client sends the same key with a different body, it gets a replay of the first response. The correct response is a `422`.
 - If a client sends a new key with a different body, it gets a `409` "Fingerprint conflict".

@@ -789,3 +789,37 @@ runDisconnectTests({
     return { port: app.server.address().port, close: () => app.close() };
   }
 });
+
+for (const { hook, statuses, warningCount } of [
+  { hook: "preHandler", statuses: [200, 422], warningCount: 0 },
+  { hook: "onRequest", statuses: [200, 200], warningCount: 1 }
+]) {
+  test(`fastify - ${warningCount ? "warns" : "does not warn"} in a hook of type ${hook}`, async (t) => {
+    const warnings = t.capture(console, "warn");
+    const { store, completed } = trackCompletion(
+      new SqliteIdempotencyStore({ path: ":memory:" })
+    );
+    const app = Fastify();
+    t.teardown(() => app.close());
+    app.post("/test", { [hook]: idempotency({ store }) }, async () => "ok");
+
+    const post = async (payload) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/test",
+        headers: { "idempotency-key": RACE_KEY },
+        payload
+      });
+      return response.statusCode;
+    };
+    const first = await post({ a: 1 });
+    await completed;
+    t.same([first, await post({ b: 2 })], statuses);
+
+    t.equal(warnings().length, warningCount);
+    for (const { args } of warnings()) {
+      t.match(args[0], "/frameworks/fastify#hook-order");
+      t.same(args[1], { contentType: "application/json" });
+    }
+  });
+}

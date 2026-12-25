@@ -635,3 +635,63 @@ runDisconnectTests({
     };
   }
 });
+
+for (const { order, middlewareFirst, contentType, statuses, warningCount } of [
+  {
+    order: "after the body parser",
+    middlewareFirst: false,
+    contentType: "application/json",
+    statuses: [200, 422],
+    warningCount: 0
+  },
+  {
+    order: "before the body parser",
+    middlewareFirst: true,
+    contentType: "application/json",
+    statuses: [200, 200],
+    warningCount: 1
+  },
+  {
+    order: "after a parser that does not accept the content type",
+    middlewareFirst: false,
+    contentType: "text/plain",
+    statuses: [200, 200],
+    warningCount: 1
+  }
+]) {
+  test(`express - ${warningCount ? "warns" : "does not warn"} if it runs ${order}`, async (t) => {
+    const warnings = t.capture(console, "warn");
+    const { store, completed } = trackCompletion(
+      new SqliteIdempotencyStore({ path: ":memory:" })
+    );
+    const app = express();
+    const handlers = [express.json(), idempotency({ store })];
+    app.use(middlewareFirst ? handlers.reverse() : handlers);
+    app.post("/test", (_req, res) => res.json({ ok: true }));
+    const server = app.listen(0);
+    t.teardown(() => server.close());
+    await once(server, "listening");
+
+    const post = async (body) => {
+      const response = await fetch(
+        `http://localhost:${server.address().port}/test`,
+        {
+          method: "POST",
+          headers: { "Content-Type": contentType, "Idempotency-Key": RACE_KEY },
+          body
+        }
+      );
+      await response.text();
+      return response.status;
+    };
+    const first = await post('{"a":1}');
+    await completed;
+    t.same([first, await post('{"b":2}')], statuses);
+
+    t.equal(warnings().length, warningCount);
+    for (const { args } of warnings()) {
+      t.match(args[0], "/frameworks/express#middleware-order");
+      t.same(args[1], { contentType });
+    }
+  });
+}

@@ -7,7 +7,10 @@
  */
 
 import { captureNodeResponse, toLoggable } from "@idempot/core";
-import { createRequestFlow } from "@idempot/core/request-flow";
+import {
+  createParsedBodyReader,
+  createRequestFlow
+} from "@idempot/core/request-flow";
 
 /** The headers that describe the body of a response. */
 const BODY_HEADERS = [
@@ -87,17 +90,15 @@ function sendCachedResponse(reply, response) {
  */
 export function idempotency(options) {
   const { begin, circuit } = createRequestFlow(options);
+  const readParsedBody = createParsedBodyReader(
+    "https://js.idempot.dev/frameworks/fastify#hook-order"
+  );
 
   const middleware = async (request, reply) => {
     const outcome = await begin({
       method: request.method,
       getHeader: (name) => request.headers[name],
-      readBody: () =>
-        request.body
-          ? typeof request.body === "string"
-            ? request.body
-            : JSON.stringify(request.body)
-          : ""
+      readBody: () => readParsedBody(request.raw, request.body)
     });
 
     switch (outcome.kind) {

@@ -6,7 +6,10 @@
  */
 
 import { captureNodeResponse } from "@idempot/core";
-import { createRequestFlow } from "@idempot/core/request-flow";
+import {
+  createParsedBodyReader,
+  createRequestFlow
+} from "@idempot/core/request-flow";
 
 /**
  * Send a stored response. `res.set` and `res.send` can add a content type or a
@@ -29,17 +32,15 @@ function sendCachedResponse(res, { status, headers, body }) {
  */
 export function idempotency(options) {
   const { begin, circuit } = createRequestFlow(options);
+  const readParsedBody = createParsedBodyReader(
+    "https://js.idempot.dev/frameworks/express#middleware-order"
+  );
 
   const middleware = async (req, res, next) => {
     const answer = begin({
       method: req.method,
       getHeader: (name) => req.headers[name],
-      readBody: () =>
-        req.body
-          ? typeof req.body === "string"
-            ? req.body
-            : JSON.stringify(req.body)
-          : ""
+      readBody: () => readParsedBody(req, req.body)
     });
     // An `await` lets the body flow before a later body parser can read it.
     const outcome = "kind" in answer ? answer : await answer;
