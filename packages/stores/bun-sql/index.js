@@ -7,6 +7,15 @@
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
 import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
+import {
+  MYSQL_LOCK_ERRORS,
+  POSTGRES_LOCK_NOT_AVAILABLE,
+  SQLITE_SCHEMA,
+  isDuplicateKeyError,
+  missingPostgresIndexes,
+  prepareMysqlTable,
+  toRecord
+} from "@idempot/core/sql-store";
 import { StoreSetup } from "@idempot/core/store-setup";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
@@ -24,8 +33,6 @@ const CONNECT_TIMEOUT_OPTIONS = [
   "connect_timeout"
 ];
 
-const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
-
 // The wait for the lock of an index blocks the writes of all instances, so keep
 // it well below the default store timeout of the middlewares (500 ms). Without
 // a limit, a blocked statement stays on the server after its connection closes.
@@ -37,20 +44,7 @@ const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
 // store timeout of the middlewares (500 ms).
 const SQLITE_BUSY_TIMEOUT_MS = 100;
 
-const ER_NO_SUCH_TABLE = 1146;
-// ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK of MySQL, and lock_not_available of
-// PostgreSQL
-const LOCK_ERRORS = [1205, 1213, "55P03"];
-
-/**
- * @param {string[]} indexes - names of the PostgreSQL indexes that exist
- * @returns {string[]} the names of the missing indexes
- */
-function missingFrom(indexes) {
-  return INDEXED_COLUMNS.map((column) => `idx_${column}`).filter(
-    (name) => !indexes.includes(name)
-  );
-}
+const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
 
 /**
  * @param {any} result - of a write on PostgreSQL or MySQL
@@ -206,23 +200,7 @@ export class BunSqlIdempotencyStore {
    */
   initSchema() {
     if (this.isSqlite) {
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS idempotency_records (
-          key TEXT PRIMARY KEY,
-          fingerprint TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
-          response_status INTEGER,
-          response_headers TEXT,
-          response_body TEXT,
-          expires_at INTEGER NOT NULL
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_fingerprint
-          ON idempotency_records(fingerprint);
-
-        CREATE INDEX IF NOT EXISTS idx_expires_at
-          ON idempotency_records(expires_at);
-      `);
+      this.db.exec(SQLITE_SCHEMA);
     }
   }
 
@@ -251,7 +229,10 @@ export class BunSqlIdempotencyStore {
         (connection, retryLocked) =>
           retryLocked(() =>
             this.isMySQL
-              ? this.#prepareMysqlTable(connection)
+              ? prepareMysqlTable((sql) => connection.unsafe(sql), {
+                  tableName: "idempotency_records",
+                  isClosed: () => this.#setup.closed
+                })
               : this.#preparePostgresTable(connection)
           )
       );
@@ -286,52 +267,7 @@ export class BunSqlIdempotencyStore {
 
   /**
    * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<void>}
-   */
-  async #prepareMysqlTable(connection) {
-    // Without this limit, a blocked statement stays on the server after the
-    // connection closes.
-    await connection.unsafe("SET SESSION lock_wait_timeout = 1");
-    let rows;
-    try {
-      rows = await connection.unsafe("SHOW INDEX FROM idempotency_records");
-    } catch (error) {
-      if (error?.errno !== ER_NO_SUCH_TABLE) {
-        throw error;
-      }
-      await connection.unsafe(`
-        CREATE TABLE IF NOT EXISTS idempotency_records (
-          \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
-          fingerprint VARCHAR(255) NOT NULL,
-          status VARCHAR(50) NOT NULL,
-          response_status INT,
-          response_headers TEXT,
-          response_body MEDIUMTEXT,
-          expires_at BIGINT NOT NULL,
-          INDEX idx_fingerprint (fingerprint),
-          INDEX idx_expires_at (expires_at)
-        ) DEFAULT CHARSET = utf8mb4`);
-      return;
-    }
-
-    const missing = INDEXED_COLUMNS.filter(
-      (column) =>
-        !rows.some(
-          (row) => row.Column_name === column && Number(row.Seq_in_index) === 1
-        )
-    );
-    // CREATE INDEX can block the table for all instances, so an administrator
-    // must choose the time.
-    if (missing.length > 0 && !this.#setup.closed) {
-      console.error(
-        `The idempotency store is slower, because the table idempotency_records has no index on: ${missing.join(", ")}`
-      );
-    }
-  }
-
-  /**
-   * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<string[]>} the names of the missing indexes
+   * @returns {Promise<Array<{name: string, column: string}>>} the missing indexes
    */
   async #preparePostgresTable(connection) {
     // The CREATE statements need more privileges, and CREATE INDEX locks the
@@ -342,21 +278,21 @@ export class BunSqlIdempotencyStore {
       await this.#createPostgresTable(connection);
     }
 
-    return missingFrom(indexes);
+    return missingPostgresIndexes(indexes);
   }
 
   /**
    * Create indexes, each on its own connection with its own limit.
-   * @param {string[]} names
+   * @param {Array<{name: string, column: string}>} indexes
    * @returns {Promise<void>} never rejects
    */
-  async #createPostgresIndexes(names) {
+  async #createPostgresIndexes(indexes) {
     let failure;
-    for (const name of names) {
+    for (const { name, column } of indexes) {
       try {
         await this.#onSetupConnection((connection) =>
           connection.unsafe(
-            `${POSTGRES_LOCK_LIMIT}CREATE INDEX ${name} ON idempotency_records(${name.replace("idx_", "")})`
+            `${POSTGRES_LOCK_LIMIT}CREATE INDEX ${name} ON idempotency_records(${column})`
           )
         );
       } catch (error) {
@@ -369,11 +305,11 @@ export class BunSqlIdempotencyStore {
 
     try {
       // Another instance can create the indexes at the same time.
-      const missing = missingFrom(
+      const missing = missingPostgresIndexes(
         await this.#onSetupConnection((connection) =>
           this.#postgresIndexes(connection)
         )
-      );
+      ).map(({ name }) => name);
       if (missing.length > 0 && !this.#setup.closed) {
         console.error(
           `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
@@ -452,36 +388,6 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * Parse a database row into an IdempotencyRecord
-   * @private
-   * @param {any} row - The database row to parse
-   * @returns {IdempotencyRecord | null}
-   */
-  parseRecord(row) {
-    if (!row) {
-      return null;
-    }
-
-    // Bun returns a JSON column as an object.
-    const headers = row.response_headers || "{}";
-    return {
-      key: row.key,
-      fingerprint: row.fingerprint,
-      status: row.status,
-      response: row.response_status
-        ? {
-            status: row.response_status,
-            headers:
-              typeof headers === "string" ? JSON.parse(headers) : headers,
-            body: row.response_body
-          }
-        : undefined,
-      // Bun returns a BIGINT of PostgreSQL and MySQL as text.
-      expiresAt: Number(row.expires_at)
-    };
-  }
-
-  /**
    * Look up an idempotency record by key and fingerprint
    * @param {string} key - The request key
    * @param {string} fingerprint - The request fingerprint
@@ -513,8 +419,8 @@ export class BunSqlIdempotencyStore {
         .get(fingerprint, now);
 
       return {
-        byKey: this.parseRecord(byKeyRow),
-        byFingerprint: this.parseRecord(byFingerprintRow)
+        byKey: toRecord(byKeyRow),
+        byFingerprint: toRecord(byFingerprintRow)
       };
     } else {
       // PostgreSQL doesn't support LIMIT in DELETE, use subquery
@@ -540,8 +446,8 @@ export class BunSqlIdempotencyStore {
       ]);
 
       return {
-        byKey: this.parseRecord(byKeyResult[0]),
-        byFingerprint: this.parseRecord(byFingerprintResult[0])
+        byKey: toRecord(byKeyResult[0]),
+        byFingerprint: toRecord(byFingerprintResult[0])
       };
     }
   }
@@ -614,16 +520,7 @@ export class BunSqlIdempotencyStore {
         }
       }
     } catch (error) {
-      const isDuplicateKey =
-        error?.code === "SQLITE_CONSTRAINT_PRIMARYKEY" ||
-        error?.code === "23505" ||
-        error?.errno === "23505" ||
-        error?.errno === 1062 ||
-        (typeof error?.message === "string" &&
-          (error.message.includes("UNIQUE constraint failed") ||
-            error.message.includes("Duplicate entry") ||
-            error.message.includes("duplicate key value violates")));
-      if (isDuplicateKey) {
+      if (isDuplicateKeyError(error)) {
         throw new IdempotencyKeyExistsError(
           `Idempotency key already exists: ${key}`,
           { cause: error }
