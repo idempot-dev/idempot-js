@@ -55,7 +55,8 @@ import {
 /**
  * Send this problem response, and do not call the handler. The body is an object
  * for the JSON formats, so that the framework can serialize it with the settings
- * of the application. It is a string for Markdown.
+ * of the application. It is a string for Markdown. With an `errorFormatter`, it
+ * is the result of that function, and a string is already JSON.
  * @typedef {{kind: "problem", status: number, headers: Record<string, string>, body: ProblemDetails | string}} ProblemOutcome
  */
 
@@ -78,10 +79,21 @@ import {
 /**
  * @param {ProblemDetails} problem
  * @param {string} acceptHeader
+ * @param {Function} [errorFormatter] - Makes the body for the JSON formats
  * @returns {ProblemOutcome}
  */
-function createProblemOutcome(problem, acceptHeader) {
+function createProblemOutcome(problem, acceptHeader, errorFormatter) {
   const format = selectResponseFormat(acceptHeader);
+  if (errorFormatter && format !== "text/markdown") {
+    const body = errorFormatter(problem);
+    return {
+      kind: "problem",
+      status: problem.status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      // The adapters send a string as it is, so it must be JSON here.
+      body: typeof body === "string" ? JSON.stringify(body) : body
+    };
+  }
   return {
     kind: "problem",
     status: problem.status,
@@ -119,6 +131,7 @@ export function createRequestFlow(options) {
   validateExcludeFields(opts.excludeFields);
   validateIdempotencyOptions(opts);
   const { required, ttlMs, excludeFields, minKeyLength, maxKeyLength } = opts;
+  const { errorFormatter } = opts;
   const { store, circuit } = withResilience(opts.store, opts.resilience);
 
   /**
@@ -141,7 +154,7 @@ export function createRequestFlow(options) {
      * @returns {ProblemOutcome}
      */
     const refuse = (problem) =>
-      createProblemOutcome(problem, getHeader("accept") ?? "");
+      createProblemOutcome(problem, getHeader("accept") ?? "", errorFormatter);
 
     if (key === undefined) {
       return refuse(missingKeyResponse({ status: 400, instance }));

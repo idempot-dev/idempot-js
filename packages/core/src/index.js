@@ -4,6 +4,7 @@
  * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
  */
 
 export { generateFingerprint } from "./fingerprint.js";

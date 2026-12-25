@@ -286,6 +286,50 @@ for (const [name, createStore, createFlowRequest, problem] of [
   });
 }
 
+for (const [name, flowRequest, problem] of [
+  ["before the store is used", withoutKey, PROBLEMS.missingKey],
+  ["for a store that fails", request, PROBLEMS.storeUnavailable]
+]) {
+  test(`begin - uses the errorFormatter ${name}, but not for Markdown`, async (t) => {
+    t.capture(console, "error");
+    const formatted = { custom: true };
+    const received = [];
+    const { begin } = createRequestFlow({
+      store: storeThatFails("lookup"),
+      resilience: { maxRetries: 1 },
+      errorFormatter: (details) => {
+        received.push(details);
+        return formatted;
+      }
+    });
+
+    for (const accept of [undefined, "application/json"]) {
+      t.strictSame(await begin(flowRequest({ accept })), {
+        kind: "problem",
+        status: problem.status,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: formatted
+      });
+    }
+    t.match(received, [problem, problem]);
+
+    const markdown = await begin(flowRequest({ accept: "text/markdown" }));
+    t.equal(markdown.headers["Content-Type"], "text/markdown; charset=utf-8");
+    t.match(markdown.body, problem.title);
+    t.equal(received.length, 2);
+  });
+}
+
+test("begin - a string from the errorFormatter becomes JSON", async (t) => {
+  const { begin } = createRequestFlow({
+    store: createRecordingStore().store,
+    errorFormatter: (problem) => `"${problem.title}"`
+  });
+
+  const { body } = await begin(withoutKey());
+  t.equal(JSON.parse(body), `"${PROBLEMS.missingKey.title}"`);
+});
+
 test("begin - an empty key is invalid, also if the key is optional", async (t) => {
   const { store, calls } = createRecordingStore();
   const { begin } = createRequestFlow({ store, required: false });
