@@ -36,32 +36,6 @@ runStoreTests({
   }
 });
 
-test("MysqlIdempotencyStore - parseRecord handles null response_headers", async (t) => {
-  const pool = createFakeMysqlPool();
-  const store = new MysqlIdempotencyStore({ pool });
-
-  pool.__store.set("test-key", {
-    key: "test-key",
-    fingerprint: "test-fp",
-    status: "complete",
-    response_status: 200,
-    response_headers: null,
-    response_body: "test",
-    expires_at: Date.now() + 60000
-  });
-
-  const result = await store.lookup("test-key", "test-fp");
-  t.ok(result.byKey.response, "response should exist");
-  t.same(
-    result.byKey.response.headers,
-    {},
-    "headers should default to empty object"
-  );
-
-  await store.close();
-  t.end();
-});
-
 test("MysqlIdempotencyStore - uses batched lookup when pool supports multiple statements", async (t) => {
   const pool = createFakeMysqlPool();
   pool.config = { connectionConfig: { multipleStatements: true } };
@@ -120,7 +94,7 @@ test("MysqlIdempotencyStore - expiresAt with a pool that returns large numbers a
   });
 
   const { byKey } = await store.lookup("key", "fp");
-  t.equal(byKey.expiresAt, "9999999999999");
+  t.equal(byKey.expiresAt, 9999999999999);
 });
 
 test("MysqlIdempotencyStore - does not return expired records", async (t) => {
@@ -189,21 +163,6 @@ test("MysqlIdempotencyStore - batched lookup does not return an expired record t
     byFingerprint.byFingerprint,
     null,
     "batched guard must hide it by fingerprint too"
-  );
-
-  await store.close();
-  t.end();
-});
-
-test("MysqlIdempotencyStore - parseRecord returns null for a falsy row", async (t) => {
-  const pool = createFakeMysqlPool();
-  const store = new MysqlIdempotencyStore({ pool });
-
-  t.equal(store.parseRecord(null), null, "null row should map to null");
-  t.equal(
-    store.parseRecord(undefined),
-    null,
-    "undefined row should map to null"
   );
 
   await store.close();

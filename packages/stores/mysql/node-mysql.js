@@ -5,6 +5,12 @@
 
 import { createRequire } from "node:module";
 import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  MYSQL_LOCK_ERRORS,
+  isDuplicateKeyError,
+  prepareMysqlTable,
+  selectRecords
+} from "@idempot/core/sql-store";
 import { StoreSetup } from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
@@ -12,11 +18,6 @@ const require = createRequire(import.meta.url);
 // A stalled attempt keeps its place in the pool, so it must end before the
 // setup does, which has a limit of 5 seconds.
 const CONNECT_TIMEOUT_MS = 4000;
-const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
-
-const ER_NO_SUCH_TABLE = 1146;
-// ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK
-const LOCK_ERRORS = [1205, 1213];
 
 /**
  * Probe whether a user-supplied mysql2 pool was created with
@@ -75,7 +76,7 @@ export class MysqlIdempotencyStore {
    */
   multipleStatements;
 
-  #setup = new StoreSetup(LOCK_ERRORS);
+  #setup = new StoreSetup(MYSQL_LOCK_ERRORS);
 
   /**
    * @param {MysqlIdempotencyStoreOptions} [options]
@@ -157,87 +158,14 @@ export class MysqlIdempotencyStore {
         },
         closeLate: (connection) => connection.release()
       }),
-      async (connection, retryLocked) => {
-        // Without this limit, a blocked statement stays on the server after
-        // the connection closes.
-        await connection.query("SET SESSION lock_wait_timeout = 1");
-        await retryLocked(() => this.#prepareTable(connection));
-      }
-    );
-  }
-
-  /**
-   * @param {import("mysql2/promise").PoolConnection} connection
-   * @returns {Promise<void>}
-   */
-  async #prepareTable(connection) {
-    /** @type {any[]} */
-    let rows;
-    try {
-      [rows] = /** @type {any} */ (
-        await connection.query(`SHOW INDEX FROM \`${this.tableName}\``)
-      );
-    } catch (error) {
-      if (error?.errno !== ER_NO_SUCH_TABLE) {
-        throw error;
-      }
-      await connection.query(`
-        CREATE TABLE IF NOT EXISTS \`${this.tableName}\` (
-          \`key\` VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
-          fingerprint VARCHAR(255) NOT NULL,
-          status VARCHAR(50) NOT NULL,
-          response_status INT,
-          response_headers TEXT,
-          response_body MEDIUMTEXT,
-          expires_at BIGINT NOT NULL,
-          INDEX idx_fingerprint (fingerprint),
-          INDEX idx_expires_at (expires_at)
-        ) DEFAULT CHARSET = utf8mb4`);
-      return;
-    }
-
-    const missing = INDEXED_COLUMNS.filter(
-      (column) =>
-        !rows.some(
-          (row) => row.Column_name === column && row.Seq_in_index === 1
+      (connection, retryLocked) =>
+        retryLocked(() =>
+          prepareMysqlTable(async (sql) => (await connection.query(sql))[0], {
+            tableName: this.tableName,
+            isClosed: () => this.#setup.closed
+          })
         )
     );
-    // CREATE INDEX can block the table for all instances, so an administrator
-    // must choose the time.
-    if (missing.length > 0 && !this.#setup.closed) {
-      console.error(
-        `The idempotency store is slower, because the table ${this.tableName} has no index on: ${missing.join(", ")}`
-      );
-    }
-  }
-
-  /**
-   * Parse a database row into an IdempotencyRecord
-   * @private
-   * @param {any} row
-   * @returns {IdempotencyRecord | null}
-   */
-  parseRecord(row) {
-    if (!row) {
-      return null;
-    }
-
-    // mysql2 returns a JSON column as an object.
-    const headers = row.response_headers || "{}";
-    return {
-      key: row.key,
-      fingerprint: row.fingerprint,
-      status: row.status,
-      response: row.response_status
-        ? {
-            status: row.response_status,
-            headers:
-              typeof headers === "string" ? JSON.parse(headers) : headers,
-            body: row.response_body
-          }
-        : undefined,
-      expiresAt: row.expires_at
-    };
   }
 
   /**
@@ -279,23 +207,7 @@ export class MysqlIdempotencyStore {
       rows = /** @type {any[]} */ (result[0]);
     }
 
-    /** @type {IdempotencyRecord | null} */
-    let byKey = null;
-    /** @type {IdempotencyRecord | null} */
-    let byFingerprint = null;
-    for (const row of /** @type {any[]} */ (rows)) {
-      // Rows matching both predicates (the common repeat-hit case) are
-      // parsed once and shared between byKey and byFingerprint.
-      if (!byKey && row.key === key) {
-        byKey = this.parseRecord(row);
-      }
-      if (!byFingerprint && row.fingerprint === fingerprint) {
-        byFingerprint =
-          row.key === key && byKey ? byKey : this.parseRecord(row);
-      }
-    }
-
-    return { byKey, byFingerprint };
+    return selectRecords(rows, key, fingerprint);
   }
 
   /**
@@ -328,11 +240,7 @@ export class MysqlIdempotencyStore {
         [key, fingerprint, now + ttlMs]
       );
     } catch (error) {
-      const isDuplicate =
-        error?.code === "ER_DUP_ENTRY" ||
-        (typeof error?.message === "string" &&
-          error.message.includes("Duplicate entry"));
-      if (isDuplicate) {
+      if (isDuplicateKeyError(error)) {
         throw new IdempotencyKeyExistsError(
           `Idempotency key already exists: ${key}`,
           { cause: error }
