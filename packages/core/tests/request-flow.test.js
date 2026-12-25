@@ -470,16 +470,26 @@ test("begin - gives an outcome without a promise if it does not need the body", 
   t.equal((await claim).kind, "run");
 });
 
-test("begin - rejects with the error of readBody", async (t) => {
-  const { store, calls } = createRecordingStore();
-  const bodyError = new Error("body failed");
-  const error = await createRequestFlow({ store })
-    .begin(request({ readBody: () => Promise.reject(bodyError) }))
-    .catch((reason) => reason);
+const bodyError = new Error("body failed");
+for (const [name, readBody] of [
+  ["rejects", () => Promise.reject(bodyError)],
+  [
+    "throws",
+    () => {
+      throw bodyError;
+    }
+  ]
+]) {
+  test(`begin - rejects with the error of readBody if it ${name}`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const error = await createRequestFlow({ store })
+      .begin(request({ readBody }))
+      .catch((reason) => reason);
 
-  t.equal(error, bodyError);
-  t.strictSame(calls, []);
-});
+    t.equal(error, bodyError);
+    t.strictSame(calls, []);
+  });
+}
 
 for (const [name, response, saveError, message] of [
   [
