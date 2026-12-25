@@ -18,6 +18,7 @@ Commit these tests before the code moves. They must pass on the current adapters
   - In the shared suite, a lost claim gets the full `409` document, for a record in progress and for no record.
   - In the Hono and Bun tests, the fingerprint for a text body, an empty body and `false`.
   - In the Bun tests, an error from the handler reaches the caller and is not saved, and the handler gets the URL, the method and the headers of the request.
+- [x] 1.11 In the shared suite, pin what the client gets if the response cannot be prepared for the store: the response in Express and Fastify, and an error in Hono and Bun. Commit this test before group 3. The commits of tasks 3.1 and 3.2 change the expected value for their adapter.
 
 ## 2. Add the request flow to core
 
@@ -38,7 +39,7 @@ Commit these tests before the code moves. They must pass on the current adapters
 
 Start after the release of core from group 2 is on npm. Verify with `npm view @idempot/core exports`. Commit each adapter in groups 3 and 4 with the type `refactor`.
 
-- [ ] 3.1 Change `packages/frameworks/hono/index.js` to use the request flow, and delete its copy. Verify that the Hono tests pass without edits, that the file awaits `complete`, and that it obeys the rule for adapters in the goals of the design.
+- [ ] 3.1 Change `packages/frameworks/hono/index.js` to use the request flow, and delete its copy. Verify that the Hono tests pass without edits, except the expected value of task 1.11, that the file awaits `complete`, and that it obeys the rule for adapters in the goals of the design.
 - [ ] 3.2 Do the same for `packages/frameworks/bun/index.js`. Verify in the same way, and with `pnpm test:bun`.
 
 ## 4. Move Express and Fastify
@@ -50,7 +51,7 @@ Start after the release of core from group 2 is on npm. Verify with `npm view @i
 ## 5. Check the complete change
 
 - [ ] 5.1 Run `pnpm test:container:exec pnpm verify`, `pnpm test:integration` and `pnpm bench:smoke`. Verify that all pass, and that the coverage gate reports 100%.
-- [ ] 5.2 For each adapter commit in groups 3 and 4, compare the tests with the parent commit. Verify that the move changed no expected value.
+- [ ] 5.2 For each adapter commit in groups 3 and 4, compare the tests with the parent commit. Verify that the move changed no expected value, except the value of task 1.11 for Hono and Bun.
 - [ ] 5.3 Compare the responses with sections 2.1, 2.6 and 2.7 of `SPEC.md`. Verify that the proposal still names each deviation.
 
 ## Workflow follow-up
