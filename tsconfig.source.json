@@ -9,6 +9,7 @@
     "types": ["node"],
     "paths": {
       "@idempot/core": ["./packages/core/src/index.js"],
+      "@idempot/core/request-flow": ["./packages/core/src/request-flow.js"],
       "@idempot/core/store-setup": ["./packages/core/src/store-setup.js"]
     }
   },

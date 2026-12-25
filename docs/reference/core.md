@@ -99,7 +99,7 @@ The [SQLite store](https://github.com/idempot-dev/idempot-js/blob/main/packages/
 
 ## Adapter functions
 
-The [Hono adapter](https://github.com/idempot-dev/idempot-js/blob/main/packages/frameworks/hono/index.js) shows how these functions work together.
+The module [`request-flow.js`](https://github.com/idempot-dev/idempot-js/blob/main/packages/core/src/request-flow.js) shows how these functions work together.
 
 ### Options
 
@@ -183,4 +183,4 @@ export class MyStore {
 }
 ```
 
-The path `@idempot/core/store-setup` is internal. It can change in each release, so do not import it.
+The paths `@idempot/core/request-flow` and `@idempot/core/store-setup` are internal. They can change in each release, so do not import them.

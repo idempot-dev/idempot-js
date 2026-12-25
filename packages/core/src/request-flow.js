@@ -1,0 +1,240 @@
+import { randomUUID } from "node:crypto";
+import { applyDefaults } from "./apply-defaults.js";
+import { selectResponseFormat } from "./content-negotiation.js";
+import { DEFAULT_OPTIONS } from "./default-options.js";
+import { IdempotencyKeyExistsError } from "./errors.js";
+import { generateFingerprint } from "./fingerprint.js";
+import { formatAsMarkdown } from "./markdown-formatter.js";
+import {
+  conflictErrorResponse,
+  keyValidationErrorResponse,
+  missingKeyResponse,
+  storeUnavailableResponse
+} from "./problem-json.js";
+import { withResilience } from "./resilience.js";
+import {
+  prepareCachedResponse,
+  prepareStoredResponse
+} from "./stored-response.js";
+import { toLoggable } from "./to-loggable.js";
+import {
+  checkLookupConflicts,
+  getCachedResponse,
+  IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
+  reconcileLookup,
+  shouldProcessRequest,
+  validateExcludeFields,
+  validateIdempotencyKey,
+  validateIdempotencyOptions
+} from "./validation.js";
+
+/**
+ * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
+ * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
+ * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
+ * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
+ * @typedef {import("./stored-response.js").CachedResponse} CachedResponse
+ */
+
+/**
+ * How the flow reads a request.
+ * @typedef {Object} FlowRequest
+ * @property {string} method - In upper case
+ * @property {(name: string) => string | undefined} getHeader - Gets the value
+ *   of a header. The name is in lower case.
+ * @property {() => string | Promise<string>} readBody - Gets the body as text.
+ *   The flow calls it at most one time, and only for a request with a valid key.
+ */
+
+/**
+ * Call the handler without idempotency.
+ * @typedef {{kind: "pass"}} PassOutcome
+ */
+
+/**
+ * Send this problem response, and do not call the handler. The body is an object
+ * for the JSON formats, so that the framework can serialize it with the settings
+ * of the application. It is a string for Markdown.
+ * @typedef {{kind: "problem", status: number, headers: Record<string, string>, body: ProblemDetails | string}} ProblemOutcome
+ */
+
+/**
+ * Send this stored response, and do not call the handler. It is ready to send:
+ * do not give it to `prepareCachedResponse`.
+ * @typedef {{kind: "replay", response: CachedResponse}} ReplayOutcome
+ */
+
+/**
+ * Call the handler, then give its response to `complete`. The promise from
+ * `complete` never rejects: a response that cannot be saved is logged. If the
+ * adapter can wait for it before it sends the response, it must. If not, a client
+ * that retries immediately can get a conflict in place of the replay.
+ * @typedef {{kind: "run", complete: (response: {status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}) => Promise<void>}} RunOutcome
+ */
+
+/** @typedef {PassOutcome | ProblemOutcome | ReplayOutcome | RunOutcome} FlowOutcome */
+
+/**
+ * @param {ProblemDetails} problem
+ * @param {string} acceptHeader
+ * @returns {ProblemOutcome}
+ */
+function createProblemOutcome(problem, acceptHeader) {
+  const format = selectResponseFormat(acceptHeader);
+  return {
+    kind: "problem",
+    status: problem.status,
+    headers: { "Content-Type": `${format}; charset=utf-8` },
+    body: format === "text/markdown" ? formatAsMarkdown(problem) : problem
+  };
+}
+
+/**
+ * Makes the request flow for the framework adapters. For each request, an
+ * adapter calls `begin` before the handler and does what the outcome tells it.
+ * If `readBody` rejects, `begin` rejects with the same error.
+ *
+ * This module is internal: only the adapters of idempot-js use it, and it can
+ * change in each release.
+ * @param {IdempotencyOptions & { store: IdempotencyStore }} options
+ * @returns {{begin: (request: FlowRequest) => Promise<FlowOutcome>, circuit: IdempotencyCircuit}}
+ * @throws {Error} if there is no store or an option is invalid
+ */
+export function createRequestFlow(options) {
+  const opts = applyDefaults(DEFAULT_OPTIONS, options);
+  if (!opts.store) {
+    throw new Error(
+      "IdempotencyStore must be provided. " +
+        "Use SqliteIdempotencyStore({ path: ':memory:' }) for development"
+    );
+  }
+  validateExcludeFields(opts.excludeFields);
+  validateIdempotencyOptions(opts);
+  const { required, ttlMs, excludeFields, minKeyLength, maxKeyLength } = opts;
+  const { store, circuit } = withResilience(opts.store, opts.resilience);
+
+  /**
+   * @param {FlowRequest} request
+   * @returns {Promise<FlowOutcome>}
+   */
+  const begin = async ({ method, getHeader, readBody }) => {
+    if (!shouldProcessRequest(method)) {
+      return { kind: "pass" };
+    }
+
+    const key = getHeader("idempotency-key");
+    if (key === undefined && !required) {
+      return { kind: "pass" };
+    }
+
+    const instance = `urn:uuid:${randomUUID()}`;
+    /**
+     * @param {ProblemDetails} problem
+     * @returns {ProblemOutcome}
+     */
+    const refuse = (problem) =>
+      createProblemOutcome(problem, getHeader("accept") ?? "");
+
+    if (key === undefined) {
+      return refuse(missingKeyResponse({ status: 400, instance }));
+    }
+
+    const keyValidation = validateIdempotencyKey(key, {
+      minKeyLength,
+      maxKeyLength
+    });
+    if (!keyValidation.valid) {
+      return refuse(
+        keyValidationErrorResponse(keyValidation.error, {
+          status: 400,
+          instance,
+          idempotencyKey: key
+        })
+      );
+    }
+
+    const fingerprint = await generateFingerprint(
+      await readBody(),
+      excludeFields
+    );
+
+    const refuseUnavailable = () =>
+      refuse(storeUnavailableResponse({ status: 503, instance }));
+    /**
+     * @param {number} status
+     * @param {string} error
+     * @returns {ProblemOutcome}
+     */
+    const refuseConflict = (status, error) =>
+      refuse(
+        conflictErrorResponse(status, error, { instance, idempotencyKey: key })
+      );
+
+    /**
+     * Finds the outcome that the store already has for this request. Without an
+     * outcome, `record` is a record that cannot be replayed, if there is one.
+     * @returns {Promise<{outcome?: ProblemOutcome | ReplayOutcome, record?: IdempotencyRecord | null}>}
+     */
+    const findOutcome = async () => {
+      let lookup;
+      try {
+        lookup = reconcileLookup(await store.lookup(key, fingerprint), key);
+      } catch {
+        return { outcome: refuseUnavailable() };
+      }
+      const conflict = checkLookupConflicts(lookup, key, fingerprint);
+      if (conflict.conflict) {
+        return { outcome: refuseConflict(conflict.status, conflict.error) };
+      }
+      const cached = getCachedResponse(lookup);
+      if (cached) {
+        return {
+          outcome: { kind: "replay", response: prepareCachedResponse(cached) }
+        };
+      }
+      return { record: lookup.byKey };
+    };
+
+    const { outcome } = await findOutcome();
+    if (outcome) {
+      return outcome;
+    }
+
+    try {
+      await store.startProcessing(key, fingerprint, ttlMs);
+    } catch (error) {
+      if (!(error instanceof IdempotencyKeyExistsError)) {
+        return refuseUnavailable();
+      }
+
+      const winner = await findOutcome();
+      if (winner.outcome) {
+        return winner.outcome;
+      }
+      if (winner.record) {
+        console.warn("The idempotency record cannot be replayed:", {
+          key,
+          status: winner.record.status,
+          instance
+        });
+      }
+      // The record of the winner expired, or it is damaged. The handler possibly
+      // ran, so the client must retry.
+      return refuseConflict(409, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
+    }
+
+    return {
+      kind: "run",
+      complete: async (response) => {
+        try {
+          await store.complete(key, prepareStoredResponse(response));
+        } catch (error) {
+          console.error("Failed to cache response:", toLoggable(error));
+        }
+      }
+    };
+  };
+
+  return { begin, circuit };
+}
