@@ -1,6 +1,8 @@
 /**
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
+ * @typedef {import("./store/interface.js").LookupResult} LookupResult
+ * @typedef {import("./store/interface.js").StoredResponse} StoredResponse
  * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
