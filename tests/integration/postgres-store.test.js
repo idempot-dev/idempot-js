@@ -44,7 +44,7 @@ t.test("waits while another connection creates the table", async (t) => {
 });
 
 for (const type of ["JSON", "JSONB"]) {
-  t.test(`lookup fails on a ${type} column for the headers`, async (t) => {
+  t.test(`reads the headers from a ${type} column`, async (t) => {
     const schema = `t${generateTestId()}`;
     await createPostgresSchema(schema);
     const { schema: _, ...connection } = postgresOptions(schema);
@@ -70,6 +70,7 @@ for (const type of ["JSON", "JSONB"]) {
       body: "ok"
     });
 
-    await t.rejects(store.lookup("key", "fp"), SyntaxError);
+    const { byKey } = await store.lookup("key", "fp");
+    t.same(byKey.response.headers, { "content-type": "text/plain" });
   });
 }
