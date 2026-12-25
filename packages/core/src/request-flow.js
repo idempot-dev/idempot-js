@@ -28,6 +28,8 @@ import {
   validateIdempotencyOptions
 } from "./validation.js";
 
+export { createParsedBodyReader } from "./parsed-body.js";
+
 /**
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
