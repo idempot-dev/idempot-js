@@ -107,7 +107,7 @@ export class PostgresIdempotencyStore {
   /**
    * Dedicated prepared-statement clients for the lookup (null when the
    * store does not own its pool). An owned pool always holds a
-   * PreparedLookupPool; preparedPoolSize 0 makes it empty, so every lookup
+   * PreparedStatementPool; preparedPoolSize 0 makes it empty, so every lookup
    * falls back to the regular pool.
    * @type {PreparedStatementPool | null}
    */
@@ -479,9 +479,8 @@ export class PostgresIdempotencyStore {
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
-    // yet (the review's finding #6: the expired row is hidden from lookup
-    // but still blocked the claim with a 409). The expiry predicate matches
-    // the lookup guard exactly, so every row lookup hides is reclaimable.
+    // yet. The expiry predicate matches the lookup guard exactly, so every
+    // row lookup hides is reclaimable.
     const reclaimed = await this.#dedicated({
       name: "idempotency_reclaim",
       text: `UPDATE ${this.quotedSchemaIdentifier}.idempotency_records
