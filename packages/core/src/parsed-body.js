@@ -1,18 +1,18 @@
 /**
- * True if the client sent a body that no parser read. A parser that does not
- * accept the content type leaves the stream unread, and Express 4 then has an
- * empty object as the body. An HTTP/2 request without a `Content-Length` does
- * not show that it has a body, so that case is not found.
+ * True if the client sent a body that no parser read. An HTTP/2 request without
+ * a `Content-Length` does not show that it has a body, so that case is not
+ * found.
  * @param {import("node:http").IncomingMessage} request
- * @param {any} body - The body from the framework
+ * @param {string} text - The text of the body from the framework
  * @returns {boolean}
  */
-function isUnread({ headers, readableDidRead }, body) {
+function isUnread({ headers, readableDidRead }, text) {
   const hasBody =
     Number(headers["content-length"]) > 0 ||
     headers["transfer-encoding"] !== undefined;
-  // Some hosts set the body without a read of the stream.
-  const isEmpty = !body || Object.keys(body).length === 0;
+  // Some hosts set the body without a read of the stream. Express 4 sets an
+  // empty object if no parser accepts the content type.
+  const isEmpty = text === "" || text === "{}";
   return hasBody && isEmpty && readableDidRead === false;
 }
 
@@ -28,7 +28,11 @@ export function createParsedBodyReader(docsUrl) {
   let hasWarned = false;
 
   return (request, body) => {
-    if (!hasWarned && isUnread(request, body)) {
+    let text = "";
+    if (body) {
+      text = typeof body === "string" ? body : JSON.stringify(body);
+    }
+    if (!hasWarned && isUnread(request, text)) {
       hasWarned = true;
       console.warn(
         "The idempotency middleware cannot see the request body, because no " +
@@ -37,9 +41,6 @@ export function createParsedBodyReader(docsUrl) {
         { contentType: request.headers["content-type"] }
       );
     }
-    if (!body) {
-      return "";
-    }
-    return typeof body === "string" ? body : JSON.stringify(body);
+    return text;
   };
 }
