@@ -768,20 +768,27 @@ test("fastify - non-key-exists error from startProcessing stays 503", async (t) 
   t.equal(response.statusCode, 503, "unrelated store error stays a 503");
 });
 
-const FORM = { name: "Ada", tags: ["a", "b"], file: "content" };
+// The parts of @fastify/multipart also have properties with the names "fields"
+// and "file".
+const FORM = { name: "Ada", tags: ["a", "b"], fields: "all", file: "content" };
 
-async function createMultipartApp(t, attachFieldsToBody) {
+async function createMultipartApp(t, attachFieldsToBody, routeOptions) {
   const { store, completed } = trackCompletion(
     new SqliteIdempotencyStore({ path: ":memory:" })
   );
   const app = Fastify();
   t.teardown(() => app.close());
   await app.register(multipart, { attachFieldsToBody });
-  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+  app.post(
+    "/test",
+    { ...routeOptions, preHandler: idempotency({ store }) },
+    async () => "ok"
+  );
 
-  const post = ({ name, tags, file }) => {
+  const post = ({ name, tags, fields, file }) => {
     const payload = new FormData();
     payload.append("name", name);
+    payload.append("fields", fields);
     for (const tag of tags) {
       payload.append("tags", tag);
     }
@@ -796,11 +803,12 @@ async function createMultipartApp(t, attachFieldsToBody) {
   return { post, completed };
 }
 
-for (const attachFieldsToBody of ["keyValues"]) {
+for (const attachFieldsToBody of ["keyValues", true]) {
   for (const [scenario, change, status] of [
     ["the same form", {}, 200],
     ["a different field", { name: "Grace" }, 422],
     ["a different repeated field", { tags: ["a", "c"] }, 422],
+    ["a different field with the name fields", { fields: "none" }, 422],
     ["a different file", { file: "changed" }, 422]
   ]) {
     test(`fastify - multipart with attachFieldsToBody ${attachFieldsToBody}, then ${scenario}`, async (t) => {
@@ -822,13 +830,182 @@ for (const attachFieldsToBody of ["keyValues"]) {
   }
 }
 
-test("fastify - multipart with attachFieldsToBody true", async (t) => {
-  const { post } = await createMultipartApp(t, true);
+for (const [replacer, routeOptions] of [
+  [
+    "a validator",
+    {
+      schema: { body: {} },
+      validatorCompiler: () => (body) => ({ value: { ...body } })
+    }
+  ],
+  [
+    "a hook",
+    {
+      preValidation: async (request) => {
+        const { name, tags, file } = request.body;
+        request.body = { name: name.value, tags, file: { ...file } };
+      }
+    }
+  ],
+  [
+    "a hook that nests the parts",
+    {
+      preValidation: async (request) => {
+        const { name, file } = request.body;
+        request.body = { user: { name, files: [{ file }] } };
+      }
+    }
+  ],
+  [
+    "a hook that moves the parts in the same object",
+    {
+      preValidation: async ({ body }) => {
+        const parts = { ...body };
+        for (const name of Object.keys(parts)) {
+          delete body[name];
+        }
+        body.user = parts;
+      }
+    }
+  ]
+]) {
+  for (const [scenario, change, status] of [
+    ["the same form", {}, 200],
+    ["a different file", { file: "changed" }, 422]
+  ]) {
+    test(`fastify - multipart body replaced by ${replacer}, then ${scenario}`, async (t) => {
+      const { post, completed } = await createMultipartApp(
+        t,
+        true,
+        routeOptions
+      );
 
-  const response = await post(FORM);
+      t.equal((await post(FORM)).statusCode, 200);
+      await completed;
 
-  t.equal(response.statusCode, 500);
-  t.match(response.json().message, "circular structure");
+      t.equal((await post({ ...FORM, ...change })).statusCode, status);
+    });
+  }
+}
+
+for (const attachFieldsToBody of ["keyValues", true]) {
+  test(`fastify - a multipart JSON field of null with attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
+    const { store } = createRecordingStore();
+    const app = Fastify();
+    t.teardown(() => app.close());
+    await app.register(multipart, { attachFieldsToBody });
+    app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/test",
+      headers: {
+        "content-type": "multipart/form-data; boundary=x",
+        "idempotency-key": RACE_KEY
+      },
+      payload: [
+        "--x",
+        'Content-Disposition: form-data; name="data"',
+        "Content-Type: application/json",
+        "",
+        "null",
+        "--x--",
+        ""
+      ].join("\r\n")
+    });
+
+    t.equal(response.statusCode, 200);
+  });
+}
+
+for (const attachFieldsToBody of ["keyValues", true]) {
+  test(`fastify - multipart JSON with the property names of a part and attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
+    const { store, completed } = trackCompletion(
+      new SqliteIdempotencyStore({ path: ":memory:" })
+    );
+    const app = Fastify();
+    t.teardown(() => app.close());
+    await app.register(multipart, { attachFieldsToBody });
+    app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+    const post = async (data) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/test",
+        headers: {
+          "content-type": "multipart/form-data; boundary=x",
+          "idempotency-key": RACE_KEY
+        },
+        payload: [
+          "--x",
+          'Content-Disposition: form-data; name="data"',
+          "Content-Type: application/json",
+          "",
+          JSON.stringify({ fieldnameTruncated: true, ...data }),
+          "--x--",
+          ""
+        ].join("\r\n")
+      });
+      return response.statusCode;
+    };
+
+    t.equal(await post({ fields: "a", file: "a" }), 200);
+    await completed;
+    t.equal(await post({ fields: "a", file: "b" }), 422);
+    t.equal(await post({ fields: "b", file: "a" }), 422);
+  });
+}
+
+test("fastify - a truncated multipart file is not the same as a complete file", async (t) => {
+  const { store, completed } = trackCompletion(
+    new SqliteIdempotencyStore({ path: ":memory:" })
+  );
+  const app = Fastify();
+  t.teardown(() => app.close());
+  await app.register(multipart, {
+    attachFieldsToBody: true,
+    throwFileSizeLimit: false,
+    limits: { fileSize: 5 }
+  });
+  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+  const post = async (content) => {
+    const payload = new FormData();
+    payload.append("file", new Blob([content]), "file.txt");
+    const response = await app.inject({
+      method: "POST",
+      url: "/test",
+      headers: { "idempotency-key": RACE_KEY },
+      payload
+    });
+    return response.statusCode;
+  };
+
+  t.equal(await post("aaaaa"), 200);
+  await completed;
+  t.equal(await post("aaaaabbbb"), 422);
+});
+
+test("fastify - the handler can read a multipart file after a claim", async (t) => {
+  const { store } = createRecordingStore();
+  const app = Fastify();
+  t.teardown(() => app.close());
+  await app.register(multipart, { attachFieldsToBody: true });
+  app.post("/test", { preHandler: idempotency({ store }) }, async (request) =>
+    request.body.file.toBuffer()
+  );
+  const payload = new FormData();
+  payload.append("file", new Blob(["content"]), "file.txt");
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/test",
+    headers: { "idempotency-key": RACE_KEY },
+    payload
+  });
+
+  t.equal(response.statusCode, 200);
+  t.equal(response.body, "content");
 });
 
 runDisconnectTests({
