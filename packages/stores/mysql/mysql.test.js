@@ -97,6 +97,32 @@ test("MysqlIdempotencyStore - uses batched lookup when pool supports multiple st
   t.end();
 });
 
+test("MysqlIdempotencyStore - finds the key and the fingerprint in different rows", async (t) => {
+  const store = new MysqlIdempotencyStore({ pool: createFakeMysqlPool() });
+  t.teardown(() => store.close());
+  await store.startProcessing("key-1", "fp-1", 60000);
+  await store.startProcessing("key-2", "fp-2", 60000);
+
+  const { byKey, byFingerprint } = await store.lookup("key-2", "fp-1");
+  t.equal(byKey.key, "key-2");
+  t.equal(byFingerprint.key, "key-1");
+});
+
+test("MysqlIdempotencyStore - expiresAt with a pool that returns large numbers as strings", async (t) => {
+  const pool = createFakeMysqlPool();
+  const store = new MysqlIdempotencyStore({ pool });
+  t.teardown(() => store.close());
+  pool.__store.set("key", {
+    key: "key",
+    fingerprint: "fp",
+    status: "processing",
+    expires_at: "9999999999999"
+  });
+
+  const { byKey } = await store.lookup("key", "fp");
+  t.equal(byKey.expiresAt, "9999999999999");
+});
+
 test("MysqlIdempotencyStore - does not return expired records", async (t) => {
   const pool = createFakeMysqlPool();
   const store = new MysqlIdempotencyStore({ pool });
@@ -436,7 +462,10 @@ test("MysqlIdempotencyStore - names the lock as the cause when the setup stays b
 
   await t.rejects(lookup, { message: /did not finish/, cause: blocked });
   t.equal(log.args[0][1].cause.message, blocked.message);
-  t.equal(pool.__connection.query.callCount, 6, "stops at the limit");
+  const attempts = pool.__connection.query.args.filter(([sql]) =>
+    sql.startsWith("SHOW INDEX")
+  );
+  t.equal(attempts.length, 5, "stops at the limit");
 });
 
 test("MysqlIdempotencyStore - retries on one connection and names the last lock error", async (t) => {
@@ -524,6 +553,28 @@ test("MysqlIdempotencyStore - close ends a setup before it ends the pool", async
   await t.rejects(lookup, /store is closed/);
   t.ok(pool.__connection.destroy.calledBefore(pool.end));
   t.equal(log.callCount, 0);
+});
+
+test("MysqlIdempotencyStore - reports the columns that are not the first column of an index", async (t) => {
+  const { pool, log } = setupFixture(t);
+  pool.__connection.query = async (sql) =>
+    sql.startsWith("SHOW INDEX")
+      ? [
+          [
+            { Column_name: "key", Seq_in_index: 1 },
+            { Column_name: "fingerprint", Seq_in_index: 2 }
+          ],
+          []
+        ]
+      : [{}, undefined];
+  const store = new MysqlIdempotencyStore({ pool, tableName: "my_records" });
+
+  await store.lookup("key", "fp");
+  t.same(log.args, [
+    [
+      "The idempotency store is slower, because the table my_records has no index on: fingerprint, expires_at"
+    ]
+  ]);
 });
 
 test("MysqlIdempotencyStore - does not report indexes after close", async (t) => {
