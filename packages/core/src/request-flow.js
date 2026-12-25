@@ -93,14 +93,21 @@ function formatProblem(problem, errorFormatter) {
       Promise.resolve(body).catch(() => {});
       throw new TypeError("errorFormatter must not be async");
     }
+    if (Object.prototype.toString.call(body) === "[object Response]") {
+      throw new TypeError(
+        "errorFormatter must return the body, not a Response"
+      );
+    }
     const json = JSON.stringify(body);
     if (json === undefined) {
       throw new TypeError(
         "errorFormatter must return a value that JSON can contain"
       );
     }
-    // The adapters send a string as it is, so it must be JSON here.
-    return typeof body === "string" ? json : body;
+    // Fastify gives some objects a special meaning, so return plain data. The
+    // adapters send a string as it is, so it must be JSON here.
+    const data = JSON.parse(json);
+    return typeof data === "string" ? json : data;
   } catch (error) {
     console.error("The errorFormatter failed:", toLoggable(error));
   }
