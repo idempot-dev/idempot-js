@@ -5,6 +5,17 @@
 
 import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "./validation.js";
 
+/**
+ * @typedef {Object} ProblemDetails
+ * @property {string} type - URI of the problem type
+ * @property {string} title
+ * @property {string} detail
+ * @property {number} status - HTTP status code
+ * @property {string} instance - Unique URI of this error
+ * @property {boolean} retryable - True if a retry of the same request can succeed
+ * @property {string} [idempotency_key] - The key from the request
+ */
+
 const SPEC_URL =
   "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
 
@@ -17,7 +28,7 @@ const SPEC_URL =
  * @param {Object} options
  * @param {string} options.instance - Unique error instance URI
  * @param {string} [options.idempotencyKey] - The idempotency key from request
- * @returns {Object} RFC 9457 problem response
+ * @returns {ProblemDetails} RFC 9457 problem response
  */
 export function conflictErrorResponse(
   status,
@@ -27,6 +38,7 @@ export function conflictErrorResponse(
   const { instance, idempotencyKey } = options;
   const isConcurrent = error === IDEMPOTENCY_KEY_PROCESSING_MESSAGE;
 
+  /** @type {ProblemDetails} */
   const response = {
     type: `${SPEC_URL}#section-${status === 409 && isConcurrent ? "2.6" : "2.2"}`,
     title: isConcurrent
@@ -51,7 +63,7 @@ export function conflictErrorResponse(
  * @param {Object} options
  * @param {number} options.status - HTTP status code
  * @param {string} options.instance - Unique error instance URI
- * @returns {Object} RFC 9457 problem response
+ * @returns {ProblemDetails} RFC 9457 problem response
  */
 export function missingKeyResponse(options = /** @type {any} */ ({})) {
   const { status, instance } = options;
@@ -73,7 +85,7 @@ export function missingKeyResponse(options = /** @type {any} */ ({})) {
  * @param {number} options.status - HTTP status code
  * @param {string} options.instance - Unique error instance URI
  * @param {string} [options.idempotencyKey] - The idempotency key from request
- * @returns {Object} RFC 9457 problem response
+ * @returns {ProblemDetails} RFC 9457 problem response
  */
 export function keyValidationErrorResponse(
   error,
@@ -81,6 +93,7 @@ export function keyValidationErrorResponse(
 ) {
   const { status, instance, idempotencyKey } = options;
 
+  /** @type {ProblemDetails} */
   const response = {
     type: `${SPEC_URL}#section-2.1`,
     title: "Invalid Idempotency-Key",
@@ -102,7 +115,7 @@ export function keyValidationErrorResponse(
  * @param {Object} options
  * @param {number} options.status - HTTP status code
  * @param {string} options.instance - Unique error instance URI
- * @returns {Object} RFC 9457 problem response
+ * @returns {ProblemDetails} RFC 9457 problem response
  */
 export function storeUnavailableResponse(options = /** @type {any} */ ({})) {
   const { status, instance } = options;

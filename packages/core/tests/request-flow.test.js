@@ -1,0 +1,501 @@
+import { test } from "tap";
+import {
+  formatAsMarkdown,
+  generateFingerprint,
+  IdempotencyKeyExistsError
+} from "@idempot/core";
+import { createRequestFlow } from "@idempot/core/request-flow";
+import { createRaceStubStore } from "./race-store-helper.js";
+import { createRecordingStore } from "./replay-test-stores.js";
+
+const KEY = "request-flow-key-1234567";
+const BODY = '{"foo":"bar"}';
+const FINGERPRINT = await generateFingerprint(BODY);
+const SPEC_URL =
+  "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
+const NO_RECORDS = { byKey: null, byFingerprint: null };
+const RESPONSE = {
+  status: 201,
+  headers: { "content-type": "text/plain" },
+  body: Buffer.from("created")
+};
+
+const PROBLEMS = {
+  missingKey: {
+    type: `${SPEC_URL}#section-2.1`,
+    title: "Idempotency-Key is missing",
+    detail:
+      "This operation is idempotent and it requires correct usage of Idempotency Key.",
+    status: 400,
+    retryable: false
+  },
+  invalidKey: {
+    type: `${SPEC_URL}#section-2.1`,
+    title: "Invalid Idempotency-Key",
+    detail: "Idempotency-Key must be between 21-255 characters",
+    status: 400,
+    retryable: false,
+    idempotency_key: "short"
+  },
+  inProgress: {
+    type: `${SPEC_URL}#section-2.6`,
+    title: "A request is outstanding for this Idempotency-Key",
+    detail: "A request with this idempotency key is already being processed",
+    status: 409,
+    retryable: true,
+    idempotency_key: KEY
+  },
+  differentPayload: {
+    type: `${SPEC_URL}#section-2.2`,
+    title: "Idempotency-Key is already used",
+    detail: "Idempotency key reused with different request payload",
+    status: 422,
+    retryable: false,
+    idempotency_key: KEY
+  },
+  differentKey: {
+    type: `${SPEC_URL}#section-2.2`,
+    title: "Fingerprint conflict",
+    detail:
+      "This request was already processed with a different idempotency key",
+    status: 409,
+    retryable: false,
+    idempotency_key: KEY
+  },
+  storeUnavailable: {
+    type: "https://js.idempot.dev/problems#store-unavailable",
+    title: "Service temporarily unavailable",
+    detail: "The idempotency store is temporarily unavailable. Please retry.",
+    status: 503,
+    retryable: true
+  }
+};
+
+const record = (fields) => ({
+  byKey: { key: KEY, fingerprint: FINGERPRINT, ...fields },
+  byFingerprint: null
+});
+const COMPLETE_RECORD = record({
+  status: "complete",
+  response: {
+    status: 201,
+    headers: {
+      "content-type": "text/plain",
+      "x-idempotent-body-encoding": "utf8"
+    },
+    body: "created"
+  }
+});
+
+/** A completed request with the same key, that must not be replayed. */
+const DIFFERENT_PAYLOAD_RECORD = record({
+  ...COMPLETE_RECORD.byKey,
+  fingerprint: "other"
+});
+
+/** Make a store that gives these results of `lookup`, in this order. */
+function storeWithLookups(...lookups) {
+  const { store, calls } = createRecordingStore();
+  store.lookup = async (...args) => {
+    calls.push(["lookup", ...args]);
+    return lookups.shift();
+  };
+  return { store, calls };
+}
+
+/** Make a store where another request claims the key first. */
+function storeWithLostClaim(winner) {
+  const { store, calls } = storeWithLookups(NO_RECORDS, winner);
+  store.startProcessing = async () => {
+    throw new IdempotencyKeyExistsError("duplicate key");
+  };
+  return { store, calls };
+}
+
+const storeError = new Error("connection refused");
+
+/** Make a store where one method fails. */
+const storeThatFails = (method) => ({
+  ...createRecordingStore().store,
+  [method]: async () => {
+    throw storeError;
+  }
+});
+
+function request({ method = "POST", key = KEY, accept, readBody } = {}) {
+  const headers = { "idempotency-key": key, accept };
+  return {
+    method,
+    getHeader: (name) => headers[name],
+    readBody: readBody ?? (() => BODY)
+  };
+}
+
+const withoutKey = (fields) => ({
+  ...request(fields),
+  getHeader: (name) => (name === "accept" ? fields?.accept : undefined)
+});
+
+function assertProblem(t, outcome, problem) {
+  const { instance } = outcome.body;
+  t.match(instance, /^urn:uuid:[0-9a-f-]{36}$/);
+  t.strictSame(outcome, {
+    kind: "problem",
+    status: problem.status,
+    headers: { "Content-Type": "application/problem+json; charset=utf-8" },
+    body: { ...problem, instance }
+  });
+}
+
+test("createRequestFlow - rejects invalid options in a fixed order", (t) => {
+  const { store } = createRecordingStore();
+  const noStore = /^IdempotencyStore must be provided/;
+
+  t.throws(() => createRequestFlow(), { message: noStore });
+  t.throws(() => createRequestFlow({ excludeFields: "a", unknown: 1 }), {
+    message: noStore
+  });
+  t.throws(() => createRequestFlow({ store, excludeFields: "a", unknown: 1 }), {
+    message: "excludeFields must be an array"
+  });
+  t.throws(() => createRequestFlow({ store, unknown: 1 }), {
+    message: "Unknown option: unknown"
+  });
+  t.end();
+});
+
+test("createRequestFlow - gives the circuit of the store", (t) => {
+  const { circuit } = createRequestFlow({
+    store: createRecordingStore().store
+  });
+  t.equal(circuit.closed, true);
+  t.end();
+});
+
+test("createRequestFlow - calls the store with the resilience options", async (t) => {
+  const { store } = createRecordingStore();
+  const { lookup } = store;
+  let lookups = 0;
+  store.lookup = async (...args) => {
+    lookups++;
+    if (lookups <= 3) {
+      throw storeError;
+    }
+    return lookup(...args);
+  };
+  const { begin, circuit } = createRequestFlow({
+    store,
+    // One attempt more than the default
+    resilience: { maxRetries: 4, retryDelayMs: 0 }
+  });
+
+  const outcome = await begin(request());
+  t.equal(outcome.kind, "run");
+  t.equal(lookups, 4);
+
+  await outcome.complete(RESPONSE);
+  t.equal(circuit.stats.successes, 3, "counts each store operation");
+});
+
+for (const [name, options, flowRequest] of [
+  ["a method that is not protected", {}, request({ method: "PUT" })],
+  ["a missing optional key", { required: false }, withoutKey()]
+]) {
+  test(`begin - passes ${name}`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const { begin } = createRequestFlow({ store, ...options });
+    let reads = 0;
+
+    const outcome = await begin({
+      ...flowRequest,
+      readBody: () => {
+        reads++;
+        return BODY;
+      }
+    });
+
+    t.strictSame(outcome, { kind: "pass" });
+    t.equal(reads, 0);
+    t.strictSame(calls, []);
+  });
+}
+
+for (const [name, createStore, createFlowRequest, problem] of [
+  ["a missing key", storeWithLookups, withoutKey, PROBLEMS.missingKey],
+  [
+    "an invalid key",
+    storeWithLookups,
+    (fields) => request({ ...fields, key: "short" }),
+    PROBLEMS.invalidKey
+  ],
+  [
+    "a key in progress",
+    () => storeWithLookups(record({ status: "processing" })),
+    request,
+    PROBLEMS.inProgress
+  ],
+  [
+    "a key with a different payload",
+    () => storeWithLookups(DIFFERENT_PAYLOAD_RECORD),
+    request,
+    PROBLEMS.differentPayload
+  ],
+  [
+    "a payload with a different key",
+    () =>
+      storeWithLookups({
+        byKey: null,
+        byFingerprint: { key: "other", fingerprint: FINGERPRINT }
+      }),
+    request,
+    PROBLEMS.differentKey
+  ],
+  [
+    "a store that fails",
+    () => ({ store: storeThatFails("lookup") }),
+    request,
+    PROBLEMS.storeUnavailable
+  ]
+]) {
+  test(`begin - refuses ${name} in each format`, async (t) => {
+    t.capture(console, "error");
+    const send = (accept) =>
+      createRequestFlow({
+        store: createStore().store,
+        resilience: { maxRetries: 1 }
+      }).begin(createFlowRequest({ accept }));
+
+    assertProblem(t, await send(), problem);
+
+    const json = await send("application/json");
+    t.strictSame(json, {
+      kind: "problem",
+      status: problem.status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: { ...problem, instance: json.body.instance }
+    });
+
+    const markdown = await send("text/markdown");
+    const [instance] = markdown.body.match(/urn:uuid:[0-9a-f-]{36}/);
+    t.strictSame(markdown, {
+      kind: "problem",
+      status: problem.status,
+      headers: { "Content-Type": "text/markdown; charset=utf-8" },
+      body: formatAsMarkdown({ ...problem, instance })
+    });
+  });
+}
+
+test("begin - an empty key is invalid, also if the key is optional", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({ store, required: false });
+
+  assertProblem(t, await begin(request({ key: "" })), {
+    ...PROBLEMS.invalidKey,
+    idempotency_key: ""
+  });
+  t.strictSame(calls, []);
+});
+
+test("begin - uses the key length limits of the application", async (t) => {
+  const { begin } = createRequestFlow({
+    store: createRecordingStore().store,
+    minKeyLength: 21,
+    maxKeyLength: 22
+  });
+
+  t.equal((await begin(request({ key: "a".repeat(22) }))).kind, "run");
+  const key = "a".repeat(23);
+  assertProblem(t, await begin(request({ key })), {
+    ...PROBLEMS.invalidKey,
+    detail: "Idempotency-Key must be between 21-22 characters",
+    idempotency_key: key
+  });
+});
+
+test("begin - does not read the body for an invalid key", async (t) => {
+  const { begin } = createRequestFlow({ store: createRecordingStore().store });
+  await begin(
+    request({ key: "short", readBody: () => t.fail("read the body") })
+  );
+});
+
+for (const method of ["POST", "PATCH"]) {
+  test(`begin - claims the key of a ${method} request, and complete saves the response`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const { begin } = createRequestFlow({
+      store,
+      ttlMs: 1234,
+      excludeFields: ["timestamp"]
+    });
+    let reads = 0;
+
+    const outcome = await begin(
+      request({
+        method,
+        readBody: async () => {
+          reads++;
+          return '{"foo":"bar","timestamp":1}';
+        }
+      })
+    );
+    t.equal(outcome.kind, "run");
+    t.equal(reads, 1);
+    t.strictSame(calls, [
+      ["lookup", KEY, FINGERPRINT],
+      ["startProcessing", KEY, FINGERPRINT, 1234]
+    ]);
+
+    t.equal(await outcome.complete(RESPONSE), undefined);
+    t.strictSame(calls[2], [
+      "complete",
+      KEY,
+      {
+        status: 201,
+        headers: {
+          "content-type": "text/plain",
+          "x-idempotent-body-encoding": "utf8"
+        },
+        body: "created"
+      }
+    ]);
+  });
+}
+
+for (const [name, createStore] of [
+  ["a complete record", () => storeWithLookups(COMPLETE_RECORD)],
+  [
+    "a record that only the fingerprint finds",
+    () =>
+      storeWithLookups({ byKey: null, byFingerprint: COMPLETE_RECORD.byKey })
+  ],
+  [
+    "a lost claim with a complete record",
+    () => storeWithLostClaim(COMPLETE_RECORD)
+  ]
+]) {
+  test(`begin - replays ${name}`, async (t) => {
+    const { store } = createStore();
+    t.strictSame(await createRequestFlow({ store }).begin(request()), {
+      kind: "replay",
+      response: {
+        status: 201,
+        headers: {
+          "content-type": "text/plain",
+          "x-idempotent-replayed": "true"
+        },
+        body: Buffer.from("created"),
+        text: "created",
+        isSentBody: true
+      }
+    });
+  });
+}
+
+for (const [name, winner, problem, warnedStatus] of [
+  [
+    "a record in progress",
+    record({ status: "processing" }),
+    PROBLEMS.inProgress
+  ],
+  [
+    "a record with a different payload",
+    DIFFERENT_PAYLOAD_RECORD,
+    PROBLEMS.differentPayload
+  ],
+  ["no record", NO_RECORDS, PROBLEMS.inProgress],
+  [
+    "a record that cannot be replayed",
+    record({ status: "unknown" }),
+    PROBLEMS.inProgress,
+    "unknown"
+  ]
+]) {
+  test(`begin - refuses a lost claim with ${name}`, async (t) => {
+    const warnings = t.capture(console, "warn");
+    const { store, calls } = storeWithLostClaim(winner);
+
+    const outcome = await createRequestFlow({ store }).begin(request());
+
+    assertProblem(t, outcome, problem);
+    t.equal(calls.length, 2, "looks up the record again");
+    t.strictSame(
+      warnings().map(({ args }) => args),
+      warnedStatus === undefined
+        ? []
+        : [
+            [
+              "The idempotency record cannot be replayed:",
+              {
+                key: KEY,
+                status: warnedStatus,
+                instance: outcome.body.instance
+              }
+            ]
+          ]
+    );
+  });
+}
+
+for (const [name, store] of [
+  ["lookup", storeThatFails("lookup")],
+  ["startProcessing", storeThatFails("startProcessing")],
+  [
+    "the lookup after a lost claim",
+    createRaceStubStore({ secondLookup: null, relookupError: storeError })
+  ]
+]) {
+  test(`begin - refuses a request if ${name} fails`, async (t) => {
+    t.capture(console, "error");
+    const { begin } = createRequestFlow({
+      store,
+      resilience: { maxRetries: 1 }
+    });
+    assertProblem(t, await begin(request()), PROBLEMS.storeUnavailable);
+  });
+}
+
+test("begin - rejects with the error of readBody", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const bodyError = new Error("body failed");
+  const error = await createRequestFlow({ store })
+    .begin(request({ readBody: () => Promise.reject(bodyError) }))
+    .catch((reason) => reason);
+
+  t.equal(error, bodyError);
+  t.strictSame(calls, []);
+});
+
+for (const [name, response, saveError, message] of [
+  [
+    "the store fails",
+    RESPONSE,
+    Object.assign(new Error("WRONGPASS"), { command: "secret" }),
+    "WRONGPASS"
+  ],
+  [
+    "the response cannot be prepared for the store",
+    { ...RESPONSE, body: undefined },
+    undefined,
+    /must be of type string/
+  ]
+]) {
+  test(`complete - logs an error and does not reject if ${name}`, async (t) => {
+    const errors = t.capture(console, "error");
+    const { store, calls } = createRecordingStore();
+    if (saveError) {
+      store.complete = async () => {
+        throw saveError;
+      };
+    }
+    const { complete } = await createRequestFlow({ store }).begin(request());
+
+    t.equal(await complete(response), undefined);
+    const [{ args }, ...others] = errors();
+    t.equal(others.length, 0);
+    t.equal(args[0], "Failed to cache response:");
+    t.match(args[1].message, message);
+    t.equal(args[1].command, undefined, "logs only the safe fields");
+    t.equal(calls.length, 2, "does not save the response");
+  });
+}

@@ -13,6 +13,10 @@
     "./store-setup": {
       "types": "./types/store-setup.d.ts",
       "import": "./src/store-setup.js"
+    },
+    "./request-flow": {
+      "types": "./types/request-flow.d.ts",
+      "import": "./src/request-flow.js"
     }
   },
   "files": [

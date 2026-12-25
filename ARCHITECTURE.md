@@ -36,6 +36,7 @@ idempot-js/
 ├── packages/
 │   ├── core/                    # Framework-agnostic idempotency logic
 │   │   ├── src/
+│   │   │   ├── request-flow.js  # Request flow for all framework adapters
 │   │   │   ├── fingerprint.js   # Request fingerprinting
 │   │   │   ├── validation.js    # Key validation & conflict detection
 │   │   │   ├── resilience.js    # Circuit breaker & retry logic
@@ -62,7 +63,7 @@ idempot-js/
 
 ## Core Package
 
-The core package contains the framework-agnostic idempotency logic. All framework adapters use these core functions.
+The core package contains the framework-agnostic idempotency logic. All framework adapters use it.
 
 **Important:** `@idempot/core` is an **internal shared package**, not a user-facing package. Users should never install or import from it directly.
 
@@ -76,6 +77,19 @@ User Application
        │                                      │
        └─► @idempot/sqlite-store ──────► @idempot/core (transitive)
 ```
+
+### request-flow.js
+
+Makes all decisions about a request: whether idempotency applies, whether the key is valid, and whether the handler can run. `createRequestFlow(options)` returns the function `begin` and the circuit breaker. For each request, `begin` returns one of these outcomes:
+
+| Outcome   | What the adapter does                                    |
+| --------- | -------------------------------------------------------- |
+| `pass`    | Calls the handler without idempotency                    |
+| `problem` | Sends the problem response                               |
+| `replay`  | Sends the stored response                                |
+| `run`     | Calls the handler, then gives its response to `complete` |
+
+An adapter imports it from `@idempot/core/request-flow`. This path is internal, and its interface can change in each release. For the reason, see [Request Flow in Core](#request-flow-in-core).
 
 ### fingerprint.js
 
@@ -299,6 +313,22 @@ The `IdempotencyStore` interface is intentionally simple:
 - **Atomic operations** prevent race conditions
 - **TTL-based expiration** avoids manual cleanup
 
+### Request Flow in Core
+
+The request flow is in one module in core. An adapter does only the work that depends on its framework: it reads the request, sends a response and captures the response of the handler.
+
+**Reason:** each adapter had its own copy of the flow, so each change to the flow needed the same edit in four files. Ten commits had to do this. With the flow in core, such a change is one edit.
+
+**Status:** the Express, Fastify, Hono and Bun adapters still have their own copies. Until an adapter moves to the module, make each change to the flow in core and also in that adapter.
+
+**Rule for adapters:** an adapter must not contain the header names `idempotency-key` and `accept`, a status code of the flow, or a call to the store.
+
+Core returns an outcome and does not call the handler, because Express and Fastify cannot wait for the handler. An adapter that can wait, such as Hono or Bun, must await `complete` before it sends the response. If it does not, a client that retries immediately can get a `409` and not the replay.
+
+The path `@idempot/core/request-flow` is internal, because open issues will change its interface. Each published adapter depends on one exact version of core, so an adapter always gets the interface that it was released with. Release a change to the interface in core before an adapter uses it.
+
+This decision replaces KTD5 from pull request #186, which kept a copy of the flow in each adapter.
+
 ### Middleware Composition
 
 Framework adapters follow middleware patterns where idempotency wraps the handler and can be combined with other middleware like authentication.
@@ -434,11 +464,12 @@ With apple/container, the containers use arm64 architecture (native to Apple Sil
 
 ### Adding a New Framework Adapter
 
-1. Import core functions from `@idempot/core`
-2. Implement middleware following framework pattern
-3. Handle request/response lifecycle
-4. Expose circuit breaker for monitoring
-5. Write integration tests
+1. Call `createRequestFlow(options)` from `@idempot/core/request-flow` when the middleware is created
+2. For each request, call `begin` with the method, a function that gets a header and a function that reads the body
+3. Do what the outcome tells the adapter, and obey the rule in [Request Flow in Core](#request-flow-in-core)
+4. Capture the status, the headers and the body bytes of the handler's response for `complete`
+5. Expose `circuit` for monitoring
+6. Run the shared tests with `runAdapterTests()`, and write integration tests
 
 ### Custom Fingerprinting
 

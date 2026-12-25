@@ -45,7 +45,12 @@ test("the adapters declare the type of the circuit property", async (t) => {
     module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
     types: [],
-    paths: { "@idempot/core": [join(rootDir, "packages/core/src/index.js")] }
+    paths: {
+      "@idempot/core": [join(rootDir, "packages/core/src/index.js")],
+      "@idempot/core/request-flow": [
+        join(rootDir, "packages/core/src/request-flow.js")
+      ]
+    }
   });
 
   for (const file of files) {
