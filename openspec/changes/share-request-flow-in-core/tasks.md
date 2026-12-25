@@ -39,7 +39,7 @@ Commit these tests before the code moves. They must pass on the current adapters
 
 Start after the release of core from group 2 is on npm. Verify with `npm view @idempot/core exports`. Commit each adapter in groups 3 and 4 with the type `refactor`.
 
-- [ ] 3.1 Change `packages/frameworks/hono/index.js` to use the request flow, and delete its copy. Verify that the Hono tests pass without edits, except the expected value of task 1.11, that the file awaits `complete`, and that it obeys the rule for adapters in the goals of the design.
+- [x] 3.1 Change `packages/frameworks/hono/index.js` to use the request flow, and delete its copy. Verify that the Hono tests pass without edits, except the expected value of task 1.11, that the file awaits `complete`, and that it obeys the rule for adapters in the goals of the design.
 - [ ] 3.2 Do the same for `packages/frameworks/bun/index.js`. Verify in the same way, and with `pnpm test:bun`.
 
 ## 4. Move Express and Fastify
