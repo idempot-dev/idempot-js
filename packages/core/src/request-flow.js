@@ -93,12 +93,17 @@ function createProblemOutcome(problem, acceptHeader) {
 /**
  * Makes the request flow for the framework adapters. For each request, an
  * adapter calls `begin` before the handler and does what the outcome tells it.
- * If `readBody` rejects, `begin` rejects with the same error.
+ *
+ * `begin` gives a promise only if it needs the body. If not, it gives the outcome
+ * itself. A framework that lets the body flow while a middleware waits, such as
+ * Express, must then act on the outcome without an `await`. If not, the handler
+ * can lose the body. If `readBody` rejects, the promise rejects with the same
+ * error.
  *
  * This module is internal: only the adapters of idempot-js use it, and it can
  * change in each release.
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options
- * @returns {{begin: (request: FlowRequest) => Promise<FlowOutcome>, circuit: IdempotencyCircuit}}
+ * @returns {{begin: (request: FlowRequest) => FlowOutcome | Promise<FlowOutcome>, circuit: IdempotencyCircuit}}
  * @throws {Error} if there is no store or an option is invalid
  */
 export function createRequestFlow(options) {
@@ -116,9 +121,9 @@ export function createRequestFlow(options) {
 
   /**
    * @param {FlowRequest} request
-   * @returns {Promise<FlowOutcome>}
+   * @returns {FlowOutcome | Promise<FlowOutcome>}
    */
-  const begin = async ({ method, getHeader, readBody }) => {
+  const begin = ({ method, getHeader, readBody }) => {
     if (!shouldProcessRequest(method)) {
       return { kind: "pass" };
     }
@@ -154,6 +159,15 @@ export function createRequestFlow(options) {
       );
     }
 
+    return claimKey({ key, instance, readBody, refuse });
+  };
+
+  /**
+   * Claims a valid key, or finds why the handler must not run.
+   * @param {{key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails) => ProblemOutcome}} request
+   * @returns {Promise<FlowOutcome>}
+   */
+  const claimKey = async ({ key, instance, readBody, refuse }) => {
     const fingerprint = await generateFingerprint(
       await readBody(),
       excludeFields

@@ -455,6 +455,21 @@ for (const [name, store] of [
   });
 }
 
+test("begin - gives an outcome without a promise if it does not need the body", async (t) => {
+  const { store } = createRecordingStore();
+  const optional = createRequestFlow({ store, required: false });
+  const { begin } = createRequestFlow({ store });
+
+  t.strictSame(begin(request({ method: "PUT" })), { kind: "pass" });
+  t.strictSame(optional.begin(withoutKey()), { kind: "pass" });
+  assertProblem(t, begin(withoutKey()), PROBLEMS.missingKey);
+  assertProblem(t, begin(request({ key: "short" })), PROBLEMS.invalidKey);
+
+  const claim = begin(request());
+  t.type(claim, Promise);
+  t.equal((await claim).kind, "run");
+});
+
 test("begin - rejects with the error of readBody", async (t) => {
   const { store, calls } = createRecordingStore();
   const bodyError = new Error("body failed");

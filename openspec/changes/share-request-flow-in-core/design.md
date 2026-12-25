@@ -38,6 +38,8 @@ const outcome = await begin({
 });
 ```
 
+`begin` gives a promise only if it needs the body. For a request that passes through, and for a missing or invalid key, it gives the outcome itself. Express must act on such an outcome without an `await`. While a middleware waits, Express lets the body flow to listeners that earlier middleware added, and a later body parser then fails or finds no body. The current Express adapter calls `next()` immediately for a request that passes through, so an `await` is a change for clients. Hono, Bun and Fastify can always use `await`.
+
 `createRequestFlow` applies the defaults, checks the options and adds the resilience to the store. It throws the same errors in the same order as the adapters do now. `begin` returns one of these outcomes:
 
 | `kind`    | Other fields                | What the adapter does                                              |
@@ -114,12 +116,12 @@ This design describes the interface and the order of the adapter changes. It rep
 
 ## Migration Plan
 
-The work is a stack of four draft pull requests. The maintainer approved the stack on 2026-12-24.
+The work is a stack of four draft pull requests, and one fix of core before the last one. The maintainer approved the stack on 2026-12-24 and the fix on 2026-12-25.
 
 1. **Tests:** pin the current behavior (task group 1).
 2. **Core:** the module, the subpath, the decision and these planning artifacts (task group 2).
 3. **Hono and Bun** (task group 3).
-4. **Express and Fastify** (task group 4).
+4. **Express and Fastify** (task group 4). The review of this group found that Express needs an immediate outcome, so a fix of core (task 2.6) comes first.
 
 The adapter commits have the type `refactor`, so they cause no release. The moved code ships with the next release of the adapter or of core, because a core release also releases the packages that depend on it. This delay is acceptable: clients see no difference.
 

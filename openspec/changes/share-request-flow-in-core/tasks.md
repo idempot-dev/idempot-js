@@ -34,6 +34,7 @@ Commit these tests before the code moves. They must pass on the current adapters
 - [x] 2.3 Add the decision to "Key Design Decisions" in `ARCHITECTURE.md`, and add the module to its directory tree and its core section. Change "Adding a New Framework Adapter" to start from the request flow. Verify that the text gives the reason, names KTD5 as replaced and gives the rule for adapters.
 - [x] 2.4 In `docs/reference/core.md` and `packages/core/README.md`, say that the subpath is internal. In `docs/reference/core.md`, replace the Hono example with a link to `request-flow.js`. Verify with `pnpm docs:build`.
 - [x] 2.5 Commit tasks 2.1 to 2.4 with the type `feat(core)`, because core needs a release. Verify that `pnpm test:container:exec pnpm test:verify-coverage` reports 100% before the commit.
+- [x] 2.6 Change `begin` to give an outcome without a promise if it does not need the body, as in decision 1 of the design. Verify with a unit test for each such outcome, and with the Express adapter of task 4.1. Commit with the type `fix(core)`, because core needs a release before task 4.1.
 
 ## 3. Move Hono and Bun
 
@@ -44,7 +45,7 @@ Start after the release of core from group 2 is on npm. Verify with `npm view @i
 
 ## 4. Move Express and Fastify
 
-- [ ] 4.1 Change `packages/frameworks/express/index.js` to use the request flow, and delete its copy. Verify that the Express tests pass without edits, including the disconnect tests, that a failed save causes no unhandled rejection, and that the file obeys the rule for adapters in the goals of the design.
+- [ ] 4.1 Start after the release of core from task 2.6 is on npm. Change `packages/frameworks/express/index.js` to use the request flow, and delete its copy. Before the change, pin in the Express tests that a request that passes through calls the next middleware immediately. Verify that the Express tests pass without edits, including the disconnect tests, that a failed save causes no unhandled rejection, and that the file obeys the rule for adapters in the goals of the design.
 - [ ] 4.2 Do the same for `packages/frameworks/fastify/index.js`, and keep `sendCachedResponse`, but give it the prepared response. Verify with the Fastify tests, including the replays with hooks and the disconnect tests.
 - [ ] 4.3 Remove the status paragraph from "Request Flow in Core" in `ARCHITECTURE.md`, because no adapter has a copy now. Correct the comments and the documentation that describe the flow as part of an adapter. This includes the comment on `IDEMPOTENCY_KEY_PROCESSING_MESSAGE` in `packages/core/src/validation.js`. It also includes the statements in `ARCHITECTURE.md` and `packages/core/src/resilience.js` that the adapters log a failed `complete`. Find them with `git grep` for "adapter" and "middleware", and verify that no statement contradicts the new decision.
 
