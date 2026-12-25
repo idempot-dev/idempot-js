@@ -87,6 +87,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit of the pull request and its parents.
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -96,6 +98,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run fallow check
         run: pnpm run check:dead-code
+      - name: Audit the changes of the pull request
+        if: github.event_name == 'pull_request'
+        run: pnpm exec fallow audit --quiet --base HEAD^1
 
   spec-consistency:
     name: Spec Consistency
