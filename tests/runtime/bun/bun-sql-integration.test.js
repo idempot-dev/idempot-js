@@ -597,6 +597,39 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       expect(log).not.toHaveBeenCalled();
     });
 
+    test("a new table accepts an unknown status", async () => {
+      const { rowCount } = await admin.query(
+        "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) VALUES ('key', 'fp', 'unknown', 0)"
+      );
+      expect(rowCount).toBe(1);
+    });
+
+    test.each(["JSON", "JSONB"])(
+      "reads the headers from a %s column",
+      async (type) => {
+        await admin.query(
+          `ALTER TABLE idempotency_records ALTER COLUMN response_headers TYPE ${type} USING NULL`
+        );
+        const instance = new BunSqlIdempotencyStore(
+          `${POSTGRES_URL}?search_path=${schema}`
+        );
+        const response = {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+          body: "ok"
+        };
+
+        try {
+          await instance.startProcessing("key", "fp", 60000);
+          await instance.complete("key", response);
+          const { byKey } = await instance.lookup("key", "fp");
+          expect(byKey.response).toEqual(response);
+        } finally {
+          await instance.close();
+        }
+      }
+    );
+
     test("recovers from a stalled setup", async () => {
       await expectRecoveryFromStall(
         (port) =>
