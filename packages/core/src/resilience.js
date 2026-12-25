@@ -181,7 +181,7 @@ export function withResilience(store, options = {}) {
    * In-flight single-flight registry: maps idempotency key to the in-progress
    * startProcessing promise. Concurrent same-key callers coalesce onto the
    * first attempt; later callers get IdempotencyKeyExistsError and take the
-   * middleware's existing lost-race path (re-lookup -> 409/replay/422)
+   * lost-race path of the request flow (re-lookup -> 409/replay/422)
    * instead of issuing a doomed INSERT to the store.
    * @type {Map<string, Promise<void>>}
    */
@@ -215,7 +215,7 @@ export function withResilience(store, options = {}) {
       // Writes are never retried: if the first attempt commits but the caller
       // never sees success, a retried write hits the unique constraint and
       // turns the indeterminate commit into a false 409 conflict (issue #185).
-      // The adapters log a failure.
+      // The caller logs a failure.
       return breaker.fire(() => store.complete(key, response));
     },
 

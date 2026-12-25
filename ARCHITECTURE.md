@@ -99,7 +99,7 @@ Generates a deterministic fingerprint from the request body. This fingerprint de
 
 **Key features:**
 
-- Uses SHA-256 hashing for collision resistance
+- Uses xxHash64, a fast hash that is not cryptographic
 - Supports JSONPath expressions for field exclusion
 - Handles non-JSON payloads (plain text, etc.)
 - Canonicalizes JSON to ensure consistent hashing
@@ -119,7 +119,7 @@ Provides resilience against storage backend failures using [opossum](https://nod
 - **Circuit breaker**: Opens after 50% failure rate over 10 requests
 - **Fail-fast**: While circuit is open, requests fail immediately without calling store
 - **Auto-recovery**: Circuit resets after 30 seconds
-- **Failure log**: Logs the cause of a failed `lookup` or `startProcessing`. The adapters log a failed `complete`
+- **Failure log**: Logs the cause of a failed `lookup` or `startProcessing`. `createRequestFlow` logs a failed `complete`
 
 ### interface.js
 
@@ -237,22 +237,22 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 ### Normal Request (First Request with Key)
 
 1. Request arrives at framework adapter
-2. Framework adapter calls middleware
+2. Framework adapter: Call `begin` of the request flow
 3. Core: Extract idempotency key from header
-4. Core: Validate key length (16-255 chars)
+4. Core: Validate key length (21-255 chars)
 5. Core: Generate fingerprint from request body
 6. Core: Call store.lookup(key, fingerprint)
 7. Store: Query database by key and fingerprint
 8. Core: Check for conflicts (none found)
 9. Core: Call store.startProcessing(key, fingerprint, ttlMs)
 10. Store: Insert record with status='processing'
-11. Core: Call next() to pass to handler
+11. Framework adapter: Call the handler
 12. Handler: Execute business logic
 13. Framework adapter: Capture the status, the headers and the body bytes
 14. Core: Remove cookies, and encode the body as text or base64
 15. Core: Call store.complete(key, response)
 16. Store: Update record with status='complete' and response data
-17. Framework adapter: Return response to client
+17. Framework adapter: Return response to client. Express and Fastify do not wait for steps 14 to 16
 
 ### Duplicate Request (Same Key, Same Payload)
 
