@@ -42,7 +42,9 @@ If you use one of these hooks, the middleware logs a warning for the first reque
 - If a client sends the same key with a different body, it gets a replay of the first response. The correct response is a `422`.
 - If a client sends a new key with a different body, it gets a `409` "Fingerprint conflict".
 
-The same problem occurs in a `preHandler` hook if you use `@fastify/multipart` with its default options, because it does not set `request.body`. Register it with [`attachFieldsToBody: "keyValues"`](https://github.com/fastify/fastify-multipart#parse-all-fields-and-assign-them-to-the-body). The fingerprint then includes the fields and the files.
+The same problem occurs in a `preHandler` hook if you use `@fastify/multipart` with its default options, because it does not set `request.body`. Register it with [`attachFieldsToBody: "keyValues"` or `attachFieldsToBody: true`](https://github.com/fastify/fastify-multipart#parse-all-fields-and-assign-them-to-the-body). The fingerprint then includes the fields and the files. With `true`, it also includes the name and the MIME type of each file.
+
+If you use the `onFile` option, the fingerprint does not include the content of a file, unless `onFile` sets `part.value`. To prevent a replay for a different file, set `part.value` to a hash of the content.
 
 ## API
 

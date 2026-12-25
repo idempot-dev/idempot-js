@@ -84,6 +84,53 @@ function sendCachedResponse(reply, response) {
 }
 
 /**
+ * Copy an object without the cycle that `@fastify/multipart` makes. Find its
+ * objects by their own properties. Do not look for the cycle through `fields`:
+ * the body itself has one if the form has a field with that name.
+ * @param {any} value
+ * @returns {any}
+ */
+function withoutCycle(value) {
+  if (typeof value.toBuffer === "function") {
+    // The plugin already read the stream into a buffer in the same object.
+    return { ...value, fields: undefined, file: value.file?.truncated };
+  }
+  const isField =
+    typeof value.fieldname === "string" &&
+    typeof value.fieldnameTruncated === "boolean" &&
+    typeof value.valueTruncated === "boolean";
+  return isField ? { ...value, fields: undefined } : value;
+}
+
+/**
+ * Copy the body of a multipart request to a value that JSON can show.
+ *
+ * With `attachFieldsToBody: true`, the plugin puts its own objects in the body,
+ * and a hook or a validator can move them to any depth.
+ * @param {any} value
+ * @returns {any}
+ */
+function toPlain(value) {
+  // Buffers and dates have their own conversion to JSON.
+  if (
+    !value ||
+    typeof value !== "object" ||
+    typeof value.toJSON === "function"
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(toPlain);
+  }
+  return Object.fromEntries(
+    Object.entries(withoutCycle(value)).map(([name, item]) => [
+      name,
+      toPlain(item)
+    ])
+  );
+}
+
+/**
  * Fastify middleware for idempotency
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
  * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: IdempotencyCircuit }}
@@ -98,7 +145,11 @@ export function idempotency(options) {
     const outcome = await begin({
       method: request.method,
       getHeader: (name) => request.headers[name],
-      readBody: () => readParsedBody(request.raw, request.body)
+      readBody: () =>
+        readParsedBody(
+          request.raw,
+          request.isMultipart?.() ? toPlain(request.body) : request.body
+        )
     });
 
     switch (outcome.kind) {
