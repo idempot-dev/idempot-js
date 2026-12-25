@@ -11,6 +11,7 @@ import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
+  createPostgresTableSql,
   isDuplicateKeyError,
   missingPostgresIndexes,
   prepareMysqlTable,
@@ -348,16 +349,9 @@ export class BunSqlIdempotencyStore {
    */
   async #createPostgresTable(connection) {
     try {
-      await connection.unsafe(`${POSTGRES_LOCK_LIMIT}
-        CREATE TABLE IF NOT EXISTS idempotency_records (
-          key TEXT PRIMARY KEY,
-          fingerprint TEXT NOT NULL,
-          status TEXT NOT NULL,
-          response_status INT,
-          response_headers TEXT,
-          response_body TEXT,
-          expires_at BIGINT NOT NULL
-        )`);
+      await connection.unsafe(
+        POSTGRES_LOCK_LIMIT + createPostgresTableSql("idempotency_records")
+      );
     } catch (error) {
       // The table can exist here: another instance created it at the same
       // time, or the user can use the table but not create it.

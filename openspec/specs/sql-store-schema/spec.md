@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how the MySQL store and the Bun SQL store prepare their table on a database server, and which data a MySQL table holds without loss. "The store" means the MySQL store, and the Bun SQL store with a PostgreSQL or MySQL connection, unless a requirement names one of them. SQLite connections are not in scope. One requirement covers the PostgreSQL store.
+Defines how the MySQL store and the Bun SQL store prepare their table on a database server, and which data a MySQL table holds without loss. "The store" means the MySQL store, and the Bun SQL store with a PostgreSQL or MySQL connection, unless a requirement names one of them. SQLite connections are not in scope. The requirements that name the PostgreSQL store also cover it.
 
 ## Requirements
 
