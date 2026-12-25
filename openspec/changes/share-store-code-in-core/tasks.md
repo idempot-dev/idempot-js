@@ -14,15 +14,15 @@ These tests must pass on the current stores, also where the behavior is wrong. B
 
 ## 2. Add the shared code to core
 
-- [ ] 2.1 Write the interface comments of the exports in `packages/core/src/sql-store.js`, then the code, as in decisions 1 to 5 of the design. Verify with `packages/core/tests/sql-store.test.js`, which must cover:
+- [x] 2.1 Write the interface comments of the exports in `packages/core/src/sql-store.js`, then the code, as in decisions 1 to 5 of the design. Verify with `packages/core/tests/sql-store.test.js`, which must cover:
   - `toRecord`: no row, headers as text, as an object and absent, `expires_at` as a number and as text, and a record without a response
   - `selectRecords`: no rows, one row for both, one row for each, and two rows with the same fingerprint
   - `prepareMysqlTable`: a missing table, another error, a missing index, an index that has the column in second place, `Seq_in_index` as a number and as text, and no log after `close()`
   - `missingPostgresIndexes`: no index, one index and both indexes
   - `isDuplicateKeyError`: each code in `code` and in `errno`, each message without a code, another error, and a value that is not an error
-- [ ] 2.2 Add `./sql-store` to the export map of `packages/core/package.json`, and to the `paths` in `tsconfig.source.json` and `tsconfig.lint.json`. Verify with `pnpm check:types` and `pnpm lint`. These do not find a wrong `types` target, so also compile a file that imports the subpath with `NodeNext` and without `paths`, after `pnpm build`.
-- [ ] 2.3 Add the decision to "Key Design Decisions" in `ARCHITECTURE.md`, add the module to its directory tree and its core section, and name it in "Adding a New Storage Backend". Say in `docs/reference/core.md` and `packages/core/README.md` that the subpath is internal. Verify with `pnpm docs:build`.
-- [ ] 2.4 Commit tasks 2.1 to 2.3 with the type `feat(core)`, because core needs a release. Verify that `pnpm verify` reports 100% coverage before the commit.
+- [x] 2.2 Add `./sql-store` to the export map of `packages/core/package.json`, and to the `paths` in `tsconfig.source.json` and `tsconfig.lint.json`. Verify with `pnpm check:types` and `pnpm lint`. These do not find a wrong `types` target, so also compile a file that imports the subpath with `NodeNext` and without `paths`, after `pnpm build`.
+- [x] 2.3 Add the decision to "Key Design Decisions" in `ARCHITECTURE.md`, add the module to its directory tree and its core section, and name it in "Adding a New Storage Backend". Say in `docs/reference/core.md` and `packages/core/README.md` that the subpath is internal. Verify with `pnpm docs:build`.
+- [x] 2.4 Commit tasks 2.1 to 2.3 with the type `feat(core)`, because core needs a release. Verify that `pnpm verify` reports 100% coverage before the commit.
 
 ## 3. Move SQLite, MySQL and PostgreSQL
 

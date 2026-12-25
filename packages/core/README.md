@@ -26,6 +26,8 @@ Framework adapters and storage backends depend on this package for:
 
 The path `@idempot/core/request-flow` is internal. It has the request flow for the framework adapters of idempot-js. It can change in each release, so do not import it in your own code.
 
+The path `@idempot/core/sql-store` is internal. It has the table definitions and the conversion of rows for the SQL stores of idempot-js. It can change in each release, so do not import it in your own code.
+
 The path `@idempot/core/store-setup` is internal. The PostgreSQL, MySQL and Bun SQL stores use it for their table setup. It can change in each release, so do not import it in your own code.
 
 ## TypeScript Support

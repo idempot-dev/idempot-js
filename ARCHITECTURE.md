@@ -38,6 +38,7 @@ idempot-js/
 │   │   ├── src/
 │   │   │   ├── request-flow.js  # Request flow for all framework adapters
 │   │   │   ├── parsed-body.js   # Body text for adapters with a body parser
+│   │   │   ├── sql-store.js     # Tables and row conversion for the SQL stores
 │   │   │   ├── fingerprint.js   # Request fingerprinting
 │   │   │   ├── validation.js    # Key validation & conflict detection
 │   │   │   ├── resilience.js    # Circuit breaker & retry logic
@@ -95,6 +96,12 @@ Makes all decisions about a request: whether idempotency applies, whether the ke
 An adapter imports it from `@idempot/core/request-flow`. This path is internal, and its interface can change in each release. For the reason, see [Request Flow in Core](#request-flow-in-core).
 
 The same path exports `createParsedBodyReader`, for a framework that parses the body before the middleware runs. It gives the text of the body, and logs a warning if the client sent a body that no parser read.
+
+### sql-store.js
+
+Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record, and the error codes for a duplicate key and for a lock.
+
+A store imports it from `@idempot/core/sql-store`. This path is internal, and its interface can change in each release. For the reason, see [Table Definitions in Core](#table-definitions-in-core).
 
 ### fingerprint.js
 
@@ -332,6 +339,19 @@ The path `@idempot/core/request-flow` is internal, because open issues will chan
 
 This decision replaces KTD5 from pull request #186, which kept a copy of the flow in each adapter.
 
+### Table Definitions in Core
+
+The definition of the table and the conversion of its rows are in one module in core. A store contains its connections, its driver calls and the statements of its operations.
+
+**Reason:** each store had its own copy, and the copies became different. The fix for a `JSON` column of headers needed the same edit in three stores. A new PostgreSQL table had a constraint on `status` in one store and not in the other.
+
+**Rules:**
+
+- The module must not import a database driver, because the Bun SQL store runs only in Bun and the other stores run in Node.js.
+- The statements of `lookup`, `startProcessing` and `complete` stay in the stores. The stores use different numbers of round trips and prepared statements.
+
+The path `@idempot/core/sql-store` is internal. Each published store depends on one exact version of core, so release a change to the interface in core before a store uses it.
+
 ### Middleware Composition
 
 Framework adapters follow middleware patterns where idempotency wraps the handler and can be combined with other middleware like authentication.
@@ -458,7 +478,7 @@ With apple/container, the containers use arm64 architecture (native to Apple Sil
 
 1. Read the rules for a store in `packages/core/src/store/interface.js`
 2. Implement all methods: `lookup`, `startProcessing`, `complete`, `close`
-3. Follow existing patterns (see `packages/stores/sqlite/` for a reference implementation)
+3. Follow existing patterns (see `packages/stores/sqlite/` for a reference implementation). For an SQL database, use `@idempot/core/sql-store`
 4. Run the shared tests with `runStoreTests()`, also against the real database (see `docs/testing.md`)
 5. Add to `examples/` directory
 6. Update README with backend matrix
