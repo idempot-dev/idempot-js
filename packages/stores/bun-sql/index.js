@@ -122,10 +122,7 @@ export class BunSqlIdempotencyStore {
       void this.initSchema();
     } else {
       const { SQL } = require("bun");
-      this.db = new SQL(
-        connectionString || "sqlite://idempotency.db",
-        this.#options
-      );
+      this.db = new SQL(connectionString, this.#options);
     }
   }
 
