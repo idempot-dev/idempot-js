@@ -31,11 +31,12 @@ See `proposal.md` for the motivation. These facts limit the design:
 ```js
 const { begin, circuit } = createRequestFlow(options);
 
-const outcome = await begin({
+const answer = begin({
   method, // string
   getHeader, // (lowercase name) => string | undefined
   readBody // () => string | Promise<string>
 });
+const outcome = answer instanceof Promise ? await answer : answer;
 ```
 
 `begin` gives a promise only if it needs the body. For a request that passes through, and for a missing or invalid key, it gives the outcome itself. Express must act on such an outcome without an `await`. While a middleware waits, Express lets the body flow to listeners that earlier middleware added, and a later body parser then fails or finds no body. The current Express adapter calls `next()` immediately for a request that passes through, so an `await` is a change for clients. Hono, Bun and Fastify can always use `await`.

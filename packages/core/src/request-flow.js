@@ -94,11 +94,13 @@ function createProblemOutcome(problem, acceptHeader) {
  * Makes the request flow for the framework adapters. For each request, an
  * adapter calls `begin` before the handler and does what the outcome tells it.
  *
- * `begin` gives a promise only if it needs the body. If not, it gives the outcome
- * itself. A framework that lets the body flow while a middleware waits, such as
- * Express, must then act on the outcome without an `await`. If not, the handler
- * can lose the body. If `readBody` rejects, the promise rejects with the same
- * error.
+ * `begin` gives a promise only if it needs the body. For all other requests, it
+ * gives the outcome itself. In Express, use `await` only if the result is a
+ * promise. An unnecessary wait lets the body flow to a listener that earlier
+ * middleware added, and a later body parser then fails or finds no body. The
+ * other adapters can always use `await`.
+ *
+ * If `readBody` throws or rejects, the promise rejects with the same error.
  *
  * This module is internal: only the adapters of idempot-js use it, and it can
  * change in each release.
