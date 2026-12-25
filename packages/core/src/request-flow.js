@@ -34,6 +34,7 @@ import {
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
+ * @typedef {import("./default-options.js").ErrorFormatter} ErrorFormatter
  * @typedef {import("./stored-response.js").CachedResponse} CachedResponse
  */
 
@@ -57,7 +58,7 @@ import {
  * for the JSON formats, so that the framework can serialize it with the settings
  * of the application. It is a string for Markdown. With an `errorFormatter`, it
  * is the result of that function, and a string is already JSON.
- * @typedef {{kind: "problem", status: number, headers: Record<string, string>, body: ProblemDetails | string}} ProblemOutcome
+ * @typedef {{kind: "problem", status: number, headers: Record<string, string>, body: unknown}} ProblemOutcome
  */
 
 /**
@@ -77,22 +78,52 @@ import {
 /** @typedef {PassOutcome | ProblemOutcome | ReplayOutcome | RunOutcome} FlowOutcome */
 
 /**
+ * Makes the body of a problem response with the function of the application.
+ * An error in that function must not reach the adapter: Express 4 does not
+ * handle it, and the process stops.
+ * @param {ProblemDetails} problem
+ * @param {ErrorFormatter} errorFormatter
+ * @returns {unknown} `undefined` if the function failed
+ */
+function formatProblem(problem, errorFormatter) {
+  try {
+    // With a copy, the function cannot change the status of the response.
+    const body = /** @type {any} */ (errorFormatter({ ...problem }));
+    if (typeof body?.then === "function") {
+      Promise.resolve(body).catch(() => {});
+      throw new TypeError("errorFormatter must not be async");
+    }
+    const json = JSON.stringify(body);
+    if (json === undefined) {
+      throw new TypeError(
+        "errorFormatter must return a value that JSON can contain"
+      );
+    }
+    // The adapters send a string as it is, so it must be JSON here.
+    return typeof body === "string" ? json : body;
+  } catch (error) {
+    console.error("The errorFormatter failed:", toLoggable(error));
+  }
+}
+
+/**
  * @param {ProblemDetails} problem
  * @param {string} acceptHeader
- * @param {Function} [errorFormatter] - Makes the body for the JSON formats
+ * @param {ErrorFormatter} [errorFormatter] - Makes the body for the JSON formats
  * @returns {ProblemOutcome}
  */
 function createProblemOutcome(problem, acceptHeader, errorFormatter) {
   const format = selectResponseFormat(acceptHeader);
   if (errorFormatter && format !== "text/markdown") {
-    const body = errorFormatter(problem);
-    return {
-      kind: "problem",
-      status: problem.status,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      // The adapters send a string as it is, so it must be JSON here.
-      body: typeof body === "string" ? JSON.stringify(body) : body
-    };
+    const body = formatProblem(problem, errorFormatter);
+    if (body !== undefined) {
+      return {
+        kind: "problem",
+        status: problem.status,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body
+      };
+    }
   }
   return {
     kind: "problem",

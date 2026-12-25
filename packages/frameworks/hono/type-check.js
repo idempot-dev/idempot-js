@@ -10,6 +10,10 @@ middleware.circuit;
 // @ts-expect-error fails if the return type becomes `any`, which hides a missing `circuit`
 middleware.unknownProperty;
 
+idempotency({ store, errorFormatter: (problem) => ({ code: problem.status }) });
+// @ts-expect-error the formatter gets the type of the problem
+idempotency({ store, errorFormatter: (problem) => problem.unknownField });
+
 // @ts-expect-error unknown option
 idempotency({ store, headerName: "X" });
 // @ts-expect-error store is required

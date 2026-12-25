@@ -320,6 +320,64 @@ for (const [name, flowRequest, problem] of [
   });
 }
 
+test("begin - the errorFormatter cannot change the status", async (t) => {
+  const { begin } = createRequestFlow({
+    store: createRecordingStore().store,
+    errorFormatter: (problem) => {
+      delete problem.status;
+      return problem;
+    }
+  });
+
+  const outcome = await begin(withoutKey());
+  t.equal(outcome.status, 400);
+  t.notOk("status" in outcome.body);
+});
+
+const formatterError = new Error("formatter failed");
+const circular = {};
+circular.self = circular;
+for (const [name, errorFormatter, message] of [
+  [
+    "throws",
+    () => {
+      throw formatterError;
+    },
+    "formatter failed"
+  ],
+  [
+    "is async",
+    async () => ({ custom: true }),
+    "errorFormatter must not be async"
+  ],
+  [
+    "is async and rejects",
+    async () => {
+      throw formatterError;
+    },
+    "errorFormatter must not be async"
+  ],
+  [
+    "returns nothing",
+    () => {},
+    "errorFormatter must return a value that JSON can contain"
+  ],
+  ["returns a circular object", () => circular, /circular/]
+]) {
+  test(`begin - sends the problem if the errorFormatter ${name}`, async (t) => {
+    const errors = t.capture(console, "error");
+    const { begin } = createRequestFlow({
+      store: createRecordingStore().store,
+      errorFormatter
+    });
+
+    assertProblem(t, begin(withoutKey()), PROBLEMS.missingKey);
+    const [{ args }] = errors();
+    t.equal(args[0], "The errorFormatter failed:");
+    t.match(args[1], { message });
+  });
+}
+
 test("begin - a string from the errorFormatter becomes JSON", async (t) => {
   const { begin } = createRequestFlow({
     store: createRecordingStore().store,
