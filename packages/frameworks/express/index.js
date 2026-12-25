@@ -5,85 +5,16 @@
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
-import { randomUUID } from "node:crypto";
-import {
-  generateFingerprint,
-  validateExcludeFields,
-  validateIdempotencyKey,
-  validateIdempotencyOptions,
-  checkLookupConflicts,
-  reconcileLookup,
-  shouldProcessRequest,
-  getCachedResponse,
-  prepareStoredResponse,
-  prepareCachedResponse,
-  captureNodeResponse,
-  withResilience,
-  applyDefaults,
-  toLoggable,
-  defaultOptions,
-  conflictErrorResponse,
-  keyValidationErrorResponse,
-  missingKeyResponse,
-  storeUnavailableResponse,
-  selectResponseFormat,
-  formatAsMarkdown,
-  IdempotencyKeyExistsError,
-  IDEMPOTENCY_KEY_PROCESSING_MESSAGE
-} from "@idempot/core";
-
-/**
- * HTTP header name for idempotency key as defined in
- * https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07
- * @constant
- * @type {string}
- */
-const HEADER_NAME = "idempotency-key";
-
-/**
- * Send error response in appropriate format based on Accept header
- * @param {import("express").Response} res - Express response
- * @param {number} status - HTTP status code
- * @param {Object} problem - RFC 9457 problem details
- */
-function sendErrorResponse(res, status, problem) {
-  const acceptHeader = res.req.headers["accept"] || "";
-  const format = selectResponseFormat(acceptHeader);
-
-  if (format === "text/markdown") {
-    res
-      .status(status)
-      .set("Content-Type", "text/markdown; charset=utf-8")
-      .send(formatAsMarkdown(problem));
-  } else {
-    const contentType =
-      format === "application/problem+json"
-        ? "application/problem+json"
-        : "application/json";
-
-    res
-      .status(status)
-      .set("Content-Type", `${contentType}; charset=utf-8`)
-      .json(problem);
-  }
-}
-
-/**
- * Generate unique instance identifier
- * @returns {string} URI in the format urn:uuid:<uuid>
- */
-function generateInstanceId() {
-  return `urn:uuid:${randomUUID()}`;
-}
+import { captureNodeResponse } from "@idempot/core";
+import { createRequestFlow } from "@idempot/core/request-flow";
 
 /**
  * Send a stored response. `res.set` and `res.send` can add a content type or a
  * charset that the original response did not have.
  * @param {import("express").Response} res - Express response
- * @param {Object} cached - Response from the store
+ * @param {import("@idempot/core/request-flow").CachedResponse} response
  */
-function sendCachedResponse(res, cached) {
-  const { status, headers, body } = prepareCachedResponse(cached);
+function sendCachedResponse(res, { status, headers, body }) {
   res.status(status);
   for (const [name, value] of Object.entries(headers)) {
     res.setHeader(name, value);
@@ -97,174 +28,39 @@ function sendCachedResponse(res, cached) {
  * @returns {((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
-  const opts = applyDefaults(defaultOptions, options);
-  if (!opts.store) {
-    throw new Error(
-      "IdempotencyStore must be provided. " +
-        "Use SqliteIdempotencyStore({ path: ':memory:' }) for development"
-    );
-  }
-  validateExcludeFields(opts.excludeFields);
-  validateIdempotencyOptions(opts);
-  const store = opts.store;
-  const { minKeyLength, maxKeyLength } = opts;
-  const { store: resilientStore, circuit } = withResilience(
-    store,
-    opts.resilience
-  );
+  const { begin, circuit } = createRequestFlow(options);
 
   const middleware = async (req, res, next) => {
-    const method = req.method;
-    if (!shouldProcessRequest(method)) {
-      next();
-      return;
-    }
+    const answer = begin({
+      method: req.method,
+      getHeader: (name) => req.headers[name],
+      readBody: () =>
+        req.body
+          ? typeof req.body === "string"
+            ? req.body
+            : JSON.stringify(req.body)
+          : ""
+    });
+    // An `await` lets the body flow before a later body parser can read it.
+    const outcome = "kind" in answer ? answer : await answer;
 
-    const key = /** @type {string} */ (req.headers[HEADER_NAME]);
-    const instanceId = generateInstanceId();
-
-    if (key === undefined) {
-      if (opts.required) {
-        const problem = missingKeyResponse({
-          status: 400,
-          instance: instanceId
-        });
-        sendErrorResponse(res, 400, problem);
+    switch (outcome.kind) {
+      case "problem": {
+        const { status, headers, body } = outcome;
+        res.status(status).set(headers);
+        if (typeof body === "string") {
+          res.send(body);
+        } else {
+          res.json(body);
+        }
         return;
       }
-      next();
-      return;
-    }
-
-    const keyValidation = validateIdempotencyKey(key, {
-      minKeyLength,
-      maxKeyLength
-    });
-    if (!keyValidation.valid) {
-      const problem = keyValidationErrorResponse(keyValidation.error, {
-        status: 400,
-        instance: instanceId,
-        idempotencyKey: key
-      });
-      sendErrorResponse(res, 400, problem);
-      return;
-    }
-
-    const bodyText = req.body
-      ? typeof req.body === "string"
-        ? req.body
-        : JSON.stringify(req.body)
-      : "";
-    const fingerprint = await generateFingerprint(bodyText, opts.excludeFields);
-
-    let lookup;
-    try {
-      lookup = reconcileLookup(
-        await resilientStore.lookup(key, fingerprint),
-        key
-      );
-    } catch {
-      const problem = storeUnavailableResponse({
-        status: 503,
-        instance: instanceId
-      });
-      sendErrorResponse(res, 503, problem);
-      return;
-    }
-
-    const conflict = checkLookupConflicts(lookup, key, fingerprint);
-    if (conflict.conflict) {
-      const problem = conflictErrorResponse(conflict.status, conflict.error, {
-        instance: instanceId,
-        idempotencyKey: key
-      });
-      sendErrorResponse(res, conflict.status, problem);
-      return;
-    }
-
-    const cached = getCachedResponse(lookup);
-    if (cached) {
-      sendCachedResponse(res, cached);
-      return;
-    }
-
-    try {
-      await resilientStore.startProcessing(key, fingerprint, opts.ttlMs);
-    } catch (error) {
-      if (error instanceof IdempotencyKeyExistsError) {
-        let recheck;
-        try {
-          recheck = reconcileLookup(
-            await resilientStore.lookup(key, fingerprint),
-            key
-          );
-        } catch {
-          const problem = storeUnavailableResponse({
-            status: 503,
-            instance: instanceId
-          });
-          sendErrorResponse(res, 503, problem);
-          return;
-        }
-
-        const recheckConflict = checkLookupConflicts(recheck, key, fingerprint);
-        if (recheckConflict.conflict) {
-          const problem = conflictErrorResponse(
-            recheckConflict.status,
-            recheckConflict.error,
-            {
-              instance: instanceId,
-              idempotencyKey: key
-            }
-          );
-          sendErrorResponse(res, recheckConflict.status, problem);
-          return;
-        }
-
-        const cached = getCachedResponse(recheck);
-        if (cached) {
-          sendCachedResponse(res, cached);
-          return;
-        }
-
-        if (recheck.byKey) {
-          console.warn("The idempotency record cannot be replayed:", {
-            key,
-            status: recheck.byKey.status,
-            instance: instanceId
-          });
-        }
-
-        // No replayable record (it may have expired, or it is damaged): per
-        // KTD2 the loser still gets a 409 conflict and the client retries.
-        const problem = conflictErrorResponse(
-          409,
-          IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
-          {
-            instance: instanceId,
-            idempotencyKey: key
-          }
-        );
-        sendErrorResponse(res, 409, problem);
+      case "replay":
+        sendCachedResponse(res, outcome.response);
         return;
-      }
-
-      const problem = storeUnavailableResponse({
-        status: 503,
-        instance: instanceId
-      });
-      sendErrorResponse(res, 503, problem);
-      return;
+      case "run":
+        captureNodeResponse(res, undefined, outcome.complete);
     }
-
-    captureNodeResponse(res, undefined, async (response) => {
-      try {
-        await resilientStore.complete(key, prepareStoredResponse(response));
-      } catch (err) {
-        console.error("Failed to cache response:", toLoggable(err));
-      }
-    });
-
     next();
   };
 

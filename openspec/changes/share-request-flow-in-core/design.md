@@ -36,10 +36,10 @@ const answer = begin({
   getHeader, // (lowercase name) => string | undefined
   readBody // () => string | Promise<string>
 });
-const outcome = answer instanceof Promise ? await answer : answer;
+const outcome = "kind" in answer ? answer : await answer;
 ```
 
-`begin` gives a promise only if it needs the body. For a request that passes through, and for a missing or invalid key, it gives the outcome itself. Express must act on such an outcome without an `await`. While a middleware waits, Express lets the body flow to listeners that earlier middleware added, and a later body parser then fails or finds no body. The current Express adapter calls `next()` immediately for a request that passes through, so an `await` is a change for clients. Hono, Bun and Fastify can always use `await`.
+`begin` gives a promise only if it needs the body. For a request that passes through, and for a missing or invalid key, it gives the outcome itself. Express must act on such an outcome without an `await`. While a middleware waits, Express lets the body flow to listeners that earlier middleware added, and a later body parser then fails or finds no body. The current Express adapter calls `next()` immediately for a request that passes through, so an `await` is a change for clients. Hono, Bun and Fastify can always use `await`. Express must not find the promise with `instanceof`, because an application can replace the global `Promise`.
 
 `createRequestFlow` applies the defaults, checks the options and adds the resilience to the store. It throws the same errors in the same order as the adapters do now. `begin` returns one of these outcomes:
 
