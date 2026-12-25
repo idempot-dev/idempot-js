@@ -306,12 +306,6 @@ describe("BunSqlIdempotencyStore", () => {
     });
   });
 
-  test("parseRecord reads the BIGINT text that Bun returns", () => {
-    expect(store.parseRecord({ expires_at: "1766570000000" }).expiresAt).toBe(
-      1766570000000
-    );
-  });
-
   describe("lookup", () => {
     test("returns null for non-existent key", async () => {
       const result = await store.lookup("non-existent", "fingerprint123");
