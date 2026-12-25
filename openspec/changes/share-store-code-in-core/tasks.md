@@ -28,10 +28,10 @@ These tests must pass on the current stores, also where the behavior is wrong. B
 
 Start after the release of core from group 2 is on npm. Verify with `npm view @idempot/core exports`. Make one commit for each store. Use the type `fix` if the commit changes a behavior from `proposal.md`, and `refactor` if not.
 
-- [ ] 3.1 Change `packages/stores/sqlite/index.js` to use `toRecord`, `SQLITE_SCHEMA` and `isDuplicateKeyError`, and delete its copies. Change the expected values from task 1.1 for the headers and for the two tables with `UNIQUE`. Verify that all other SQLite tests pass without edits.
-- [ ] 3.2 Change `packages/stores/mysql/node-mysql.js` to use `selectRecords`, `prepareMysqlTable`, `isDuplicateKeyError` and `MYSQL_LOCK_ERRORS`, and delete its copies. Change the expected value of `expiresAt` from task 1.2. Delete the tests of `parseRecord` that task 2.1 covers. Verify that all other MySQL tests pass without edits, and with `pnpm test:integration`.
-- [ ] 3.3 Change `packages/stores/postgres/index.js` to use `selectRecords`, `createPostgresTableSql`, `missingPostgresIndexes`, `isDuplicateKeyError` and `POSTGRES_LOCK_NOT_AVAILABLE`, and delete its copies. Change the expected value of the error without a code from task 1.3. Delete the tests of `parseRecord` that task 2.1 covers. Verify that all other PostgreSQL tests pass without edits, and with `pnpm test:integration`.
-- [ ] 3.4 In `docs/testing.md`, replace the example that uses the `parseRecord` test of the PostgreSQL store with a test that exists. Verify with `git grep parseRecord -- docs`, which must find nothing, and with `pnpm docs:build`.
+- [x] 3.1 Change `packages/stores/sqlite/index.js` to use `toRecord`, `SQLITE_SCHEMA` and `isDuplicateKeyError`, and delete its copies. Change the expected values from task 1.1 for the headers and for the two tables with `UNIQUE`. Verify that all other SQLite tests pass without edits.
+- [x] 3.2 Change `packages/stores/mysql/node-mysql.js` to use `selectRecords`, `prepareMysqlTable`, `isDuplicateKeyError` and `MYSQL_LOCK_ERRORS`, and delete its copies. Change the expected value of `expiresAt` from task 1.2. Delete the tests of `parseRecord` that task 2.1 covers. Verify that all other MySQL tests pass without edits, and with `pnpm test:integration`.
+- [x] 3.3 Change `packages/stores/postgres/index.js` to use `selectRecords`, `createPostgresTableSql`, `missingPostgresIndexes`, `isDuplicateKeyError` and `POSTGRES_LOCK_NOT_AVAILABLE`, and delete its copies. Change the expected value of the error without a code from task 1.3. Delete the tests of `parseRecord` that task 2.1 covers. Verify that all other PostgreSQL tests pass without edits, and with `pnpm test:integration`.
+- [x] 3.4 In `docs/testing.md`, replace the example that uses the `parseRecord` test of the PostgreSQL store with a test that exists. Verify with `git grep parseRecord -- docs`, which must find nothing, and with `pnpm docs:build`.
 
 ## 4. Move Bun SQL
 

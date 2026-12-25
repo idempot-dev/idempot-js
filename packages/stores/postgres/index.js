@@ -5,6 +5,13 @@
 
 import { createRequire } from "node:module";
 import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
+import {
+  POSTGRES_LOCK_NOT_AVAILABLE,
+  createPostgresTableSql,
+  isDuplicateKeyError,
+  missingPostgresIndexes,
+  selectRecords
+} from "@idempot/core/sql-store";
 import { SetupFailureLog } from "@idempot/core/store-setup";
 import { PreparedStatementPool } from "./prepared-statement-pool.js";
 
@@ -19,8 +26,6 @@ const INDEX_LOCK_TIMEOUT_MS = 100;
 const TABLE_LOCK_TIMEOUT_MS = 1000;
 // End before SETUP_TIMEOUT_MS, so that the log names the lock as the cause.
 const CREATE_TABLE_RETRY_MS = 4000;
-const LOCK_NOT_AVAILABLE = "55P03";
-const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
 /**
  * @param {string} value
@@ -331,7 +336,7 @@ export class PostgresIdempotencyStore {
         return await this.#tryCreateTable();
       } catch (error) {
         // Usually another instance creates the table now.
-        const locked = error.code === LOCK_NOT_AVAILABLE;
+        const locked = error.code === POSTGRES_LOCK_NOT_AVAILABLE;
         if (!locked || Date.now() >= deadline) {
           throw error;
         }
@@ -349,15 +354,7 @@ export class PostgresIdempotencyStore {
         `IF to_regnamespace(${quoteLiteral(schema)}) IS NULL THEN
           CREATE SCHEMA ${schema};
         END IF;
-        CREATE TABLE IF NOT EXISTS ${schema}.idempotency_records (
-          key TEXT PRIMARY KEY,
-          fingerprint TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('processing', 'complete')),
-          response_status INTEGER,
-          response_headers TEXT,
-          response_body TEXT,
-          expires_at BIGINT NOT NULL
-        )`,
+        ${createPostgresTableSql(`${schema}.idempotency_records`)}`,
         TABLE_LOCK_TIMEOUT_MS
       );
     } catch (error) {
@@ -376,13 +373,10 @@ export class PostgresIdempotencyStore {
   async #createIndexes(existing) {
     let failure;
     // Without IF NOT EXISTS, which hides that another table uses the name.
-    for (const column of INDEXED_COLUMNS) {
-      if (existing.includes(`idx_${column}`)) {
-        continue;
-      }
+    for (const { name, column } of missingPostgresIndexes(existing)) {
       try {
         await this.#create(
-          `CREATE INDEX idx_${column} ON ${this.quotedSchemaIdentifier}.idempotency_records(${column})`,
+          `CREATE INDEX ${name} ON ${this.quotedSchemaIdentifier}.idempotency_records(${column})`,
           INDEX_LOCK_TIMEOUT_MS
         );
       } catch (error) {
@@ -393,9 +387,8 @@ export class PostgresIdempotencyStore {
       return;
     }
     // Another instance can create the indexes at the same time.
-    const names = await this.#existingObjects();
-    const missing = INDEXED_COLUMNS.map((column) => `idx_${column}`).filter(
-      (name) => !names.includes(name)
+    const missing = missingPostgresIndexes(await this.#existingObjects()).map(
+      ({ name }) => name
     );
     if (missing.length > 0) {
       console.error(
@@ -415,32 +408,6 @@ export class PostgresIdempotencyStore {
       await this.preparedPool.end();
     }
     await this.pool.end();
-  }
-
-  /**
-   * Parse a database row into an IdempotencyRecord
-   * @private
-   * @param {any} row
-   * @returns {IdempotencyRecord}
-   */
-  parseRecord(row) {
-    // pg returns a JSON column as an object.
-    const headers = row.response_headers || "{}";
-    return {
-      key: row.key,
-      fingerprint: row.fingerprint,
-      status: row.status,
-      response: row.response_status
-        ? {
-            status: row.response_status,
-            headers:
-              typeof headers === "string" ? JSON.parse(headers) : headers,
-            body: row.response_body
-          }
-        : undefined,
-      // pg returns a BIGINT as text.
-      expiresAt: Number(row.expires_at)
-    };
   }
 
   /**
@@ -474,26 +441,7 @@ export class PostgresIdempotencyStore {
       repeatable: true
     });
 
-    // Disambiguate OR-matched rows by value: `key` is the primary key so at
-    // most one row can match it; the fingerprint index is not unique
-    // (transient concurrent 'processing' rows can share a fingerprint), and
-    // any matching row leads to the same replay or conflict decision.
-    let byKey = null;
-    let byFingerprint = null;
-    for (const row of result.rows) {
-      if (!byKey && row.key === key) {
-        byKey = this.parseRecord(row);
-      }
-      if (!byFingerprint && row.fingerprint === fingerprint) {
-        byFingerprint =
-          row.key === key && byKey ? byKey : this.parseRecord(row);
-      }
-      if (byKey && byFingerprint) {
-        break;
-      }
-    }
-
-    return { byKey, byFingerprint };
+    return selectRecords(result.rows, key, fingerprint);
   }
 
   /**
@@ -554,7 +502,7 @@ export class PostgresIdempotencyStore {
         values: [key, fingerprint, now + ttlMs]
       });
     } catch (error) {
-      if (error?.code === "23505") {
+      if (isDuplicateKeyError(error)) {
         throw new IdempotencyKeyExistsError(
           `Idempotency key already exists: ${key}`,
           { cause: error }
