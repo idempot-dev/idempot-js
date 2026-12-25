@@ -54,9 +54,9 @@ Start after the release of core from group 2 is on npm. Verify with `npm view @i
 
 ## 5. Check the complete change
 
-- [ ] 5.1 Run `pnpm test:container:exec pnpm verify`, `pnpm test:integration` and `pnpm bench:smoke`. Verify that all pass, and that the coverage gate reports 100%.
-- [ ] 5.2 For each adapter commit in groups 3 and 4, compare the tests with the parent commit. Verify that the move changed no expected value, except the value of task 1.11 for Hono and Bun.
-- [ ] 5.3 Compare the responses with sections 2.1, 2.6 and 2.7 of `SPEC.md`. Verify that the proposal still names each deviation.
+- [x] 5.1 Run `pnpm test:container:exec pnpm verify`, `pnpm test:integration` and `pnpm bench:smoke`. Verify that all pass, and that the coverage gate reports 100%.
+- [x] 5.2 For each adapter commit in groups 3 and 4, compare the tests with the parent commit. Verify that the move changed no expected value, except the value of task 1.11 for Hono and Bun.
+- [x] 5.3 Compare the responses with sections 2.1, 2.6 and 2.7 of `SPEC.md`. Verify that the proposal still names each deviation.
 
 ## Workflow follow-up
 
