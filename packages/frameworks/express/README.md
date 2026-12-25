@@ -38,6 +38,8 @@ app.post("/orders", idempotency({ store }), async (req, res) => {
 app.listen(3000);
 ```
 
+Add the body parser before `idempotency()`. If you do not, the middleware cannot see the request body, and a different body with the same key gets a replay. See [middleware order](https://js.idempot.dev/frameworks/express#middleware-order).
+
 ## API
 
 ### `idempotency(options)`
