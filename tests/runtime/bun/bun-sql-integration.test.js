@@ -725,7 +725,9 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       expect(log.mock.calls).toEqual([
         [
           expect.stringMatching(/missing: idx_fingerprint$/),
-          expect.objectContaining({ errno: "55P03" })
+          expect.objectContaining({
+            message: "canceling statement due to lock timeout"
+          })
         ]
       ]);
       expect(creates).toEqual([
