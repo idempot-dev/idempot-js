@@ -210,7 +210,7 @@ Idempotency store lookup failed: Error: connect ECONNREFUSED 127.0.0.1:5432
 - For each operation (`lookup` and `startProcessing`), the middleware logs the same cause again only after a successful call or a different cause.
 - The middleware does not log a request that the open circuit rejects.
 - If the PostgreSQL, MySQL or Bun SQL store cannot set up its table, the store logs the cause. The entry starts with `Failed to set up the idempotency`. The middleware does not log the same error again.
-- The log contains only the message, the stack, the `code` and the `cause` of an error. Database clients can add other fields that contain secrets. For example, `ioredis` adds the arguments of the failed command, which can include the password.
+- The log contains only the message, the stack, the `code`, the `errno` and the `cause` of an error. With Bun, the `errno` of a PostgreSQL error is the PostgreSQL error code, for example `42P01`. Database clients can add other fields that contain secrets. For example, `ioredis` adds the arguments of the failed command, which can include the password.
 
 ## Complete Examples
 

@@ -726,7 +726,8 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         [
           expect.stringMatching(/missing: idx_fingerprint$/),
           expect.objectContaining({
-            message: "canceling statement due to lock timeout"
+            message: "canceling statement due to lock timeout",
+            errno: "55P03"
           })
         ]
       ]);
@@ -826,7 +827,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         const [message, error] = log.mock.calls[0];
         expect(message).toStartWith("Failed to set up the idempotency table");
         expect(error.code).toBe("ERR_POSTGRES_SERVER_ERROR");
-        expect(error.errno).toBeUndefined();
+        expect(error.errno).toBe("42501");
       } finally {
         await limited.close();
         await admin.query(`DROP SCHEMA ${first} CASCADE`);

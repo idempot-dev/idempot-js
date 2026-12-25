@@ -146,7 +146,7 @@ These functions use the result of `lookup`.
 
 Only `lookup` is retried. A second try of a write can report a false conflict if the first try was successful but its result was lost. For the options, see [Resilience Options](/guide/configuration#resilience-options).
 
-A failed `lookup` or `startProcessing` is logged with `console.error`. A failed `complete` is not logged: the caller must do that. Use `toLoggable(error)` for the log. It returns a copy with only the message, the stack, the `code` and the `cause`, because the errors of a database client can contain secrets.
+A failed `lookup` or `startProcessing` is logged with `console.error`. A failed `complete` is not logged: the caller must do that. Use `toLoggable(error)` for the log. It returns a copy with only the message, the stack, the `code`, the `errno` and the `cause`, because the errors of a database client can contain secrets.
 
 ### Error responses
 
