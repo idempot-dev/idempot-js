@@ -89,6 +89,8 @@ Makes all decisions about a request: whether idempotency applies, whether the ke
 | `replay`  | Sends the stored response                                |
 | `run`     | Calls the handler, then gives its response to `complete` |
 
+`begin` gives a promise only if it needs the request body. If not, it gives the outcome itself, so that Express can call the next middleware immediately.
+
 An adapter imports it from `@idempot/core/request-flow`. This path is internal, and its interface can change in each release. For the reason, see [Request Flow in Core](#request-flow-in-core).
 
 ### fingerprint.js
