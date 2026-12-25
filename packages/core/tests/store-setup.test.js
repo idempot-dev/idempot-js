@@ -227,7 +227,7 @@ test("StoreSetup - the log of a failure contains only the safe fields", async (t
   const [, error] = log.args[0];
   t.equal(error.message, "denied");
   t.equal(error.code, "ER_ACCESS_DENIED");
-  t.equal(error.errno, undefined);
+  t.equal(error.errno, 1045);
   t.equal(error.stack, denied.stack);
   t.equal(error.config, undefined);
 });

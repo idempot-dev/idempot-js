@@ -11,11 +11,14 @@ export const toLoggable = (error, maxCauses = 3) => {
     return error;
   }
   const message = String(error.message ?? error);
-  /** @type {Error & { code?: any }} */
+  /** @type {Error & { code?: any, errno?: any }} */
   const copy = new Error(message);
   copy.stack = error.stack ?? message;
   if (error.code !== undefined) {
     copy.code = error.code;
+  }
+  if (error.errno !== undefined) {
+    copy.errno = error.errno;
   }
   if (error.cause !== undefined && maxCauses > 0) {
     copy.cause = toLoggable(error.cause, maxCauses - 1);
