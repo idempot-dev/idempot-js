@@ -3,10 +3,12 @@
  * @module content-negotiation
  */
 
+export const MARKDOWN_FORMAT = "text/markdown";
+
 export const SUPPORTED_FORMATS = [
   "application/problem+json",
   "application/json",
-  "text/markdown"
+  MARKDOWN_FORMAT
 ];
 
 /**

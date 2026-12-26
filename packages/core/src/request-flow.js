@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { applyDefaults } from "./apply-defaults.js";
-import { selectResponseFormat } from "./content-negotiation.js";
+import {
+  MARKDOWN_FORMAT,
+  selectResponseFormat
+} from "./content-negotiation.js";
 import { DEFAULT_OPTIONS } from "./default-options.js";
 import { IdempotencyKeyExistsError } from "./errors.js";
 import { generateFingerprint } from "./fingerprint.js";
@@ -126,7 +129,7 @@ function formatProblem(problem, errorFormatter) {
  */
 function createProblemOutcome(problem, acceptHeader, errorFormatter) {
   const format = selectResponseFormat(acceptHeader);
-  if (errorFormatter && format !== "text/markdown") {
+  if (errorFormatter && format !== MARKDOWN_FORMAT) {
     const body = formatProblem(problem, errorFormatter);
     if (body !== undefined) {
       return {
@@ -141,7 +144,7 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
     kind: "problem",
     status: problem.status,
     headers: { "Content-Type": `${format}; charset=utf-8` },
-    body: format === "text/markdown" ? formatAsMarkdown(problem) : problem
+    body: format === MARKDOWN_FORMAT ? formatAsMarkdown(problem) : problem
   };
 }
 
