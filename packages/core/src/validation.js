@@ -7,6 +7,7 @@ import { DEFAULT_OPTIONS } from "./default-options.js";
  */
 
 const KNOWN_OPTIONS = Object.keys(DEFAULT_OPTIONS);
+const KNOWN_RESILIENCE_OPTIONS = Object.keys(DEFAULT_OPTIONS.resilience);
 
 /**
  * Bounds for the `minKeyLength` and `maxKeyLength` options. They limit what a
@@ -88,6 +89,21 @@ function validateOptional(obj, key, validator) {
   }
 }
 
+/**
+ * Rejects options that contain an unknown name, also if its value is `undefined`
+ * @param {Object} options
+ * @param {string[]} knownNames
+ * @param {string} [prefix] - Goes before the name in the message
+ * @throws {Error} if a name is unknown
+ */
+function rejectUnknownOptions(options, knownNames, prefix = "") {
+  for (const name of Object.keys(options)) {
+    if (!knownNames.includes(name)) {
+      throw new Error(`Unknown option: ${prefix}${name}`);
+    }
+  }
+}
+
 const JSON_PATH_PREFIX = "$.";
 
 /**
@@ -147,6 +163,8 @@ function validateResilienceOptions(resilience) {
   if (typeof resilience !== "object" || Array.isArray(resilience)) {
     throw new Error("resilience must be an object");
   }
+
+  rejectUnknownOptions(resilience, KNOWN_RESILIENCE_OPTIONS, "resilience.");
 
   // Validate positive integer options
   validateOptional(resilience, "timeoutMs", (v) =>
@@ -214,12 +232,7 @@ export function validateIdempotencyOptions(options = {}) {
     throw new Error("options must be an object");
   }
 
-  // Check for unknown options
-  for (const key of Object.keys(options)) {
-    if (!KNOWN_OPTIONS.includes(key)) {
-      throw new Error(`Unknown option: ${key}`);
-    }
-  }
+  rejectUnknownOptions(options, KNOWN_OPTIONS);
 
   // Validate required: boolean
   validateOptional(options, "required", (v, name) => {
