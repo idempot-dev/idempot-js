@@ -775,7 +775,7 @@ for (const attachFieldsToBody of ["keyValues", true]) {
     await app.register(multipart, { attachFieldsToBody });
     app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
 
-    const post = async (data) => {
+    const post = async (fieldValue) => {
       const response = await app.inject({
         method: "POST",
         url: "/test",
@@ -788,7 +788,7 @@ for (const attachFieldsToBody of ["keyValues", true]) {
           'Content-Disposition: form-data; name="data"',
           "Content-Type: application/json",
           "",
-          JSON.stringify({ fieldnameTruncated: true, ...data }),
+          JSON.stringify({ fieldnameTruncated: true, ...fieldValue }),
           "--x--",
           ""
         ].join("\r\n")

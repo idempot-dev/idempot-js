@@ -308,11 +308,11 @@ runAdapterTests({
 
           // Create a res-like object for the generic handler
           const res = {
-            send: (data) => {
-              if (typeof data === "string") {
-                return c.body(data);
+            send: (payload) => {
+              if (typeof payload === "string") {
+                return c.body(payload);
               }
-              return c.json(data);
+              return c.json(payload);
             }
           };
 
