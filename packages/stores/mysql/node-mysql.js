@@ -12,13 +12,9 @@ import {
   selectRecords,
   toClaimError
 } from "@idempot/core/sql-store";
-import { StoreSetup } from "@idempot/core/store-setup";
+import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
-
-// A stalled attempt keeps its place in the pool, so it must end before the
-// setup does, which has a limit of 5 seconds.
-const CONNECT_TIMEOUT_MS = 4000;
 
 /**
  * Probe whether a user-supplied mysql2 pool was created with

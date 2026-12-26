@@ -2,6 +2,12 @@ import { FailureLog } from "./failure-log.js";
 
 const SETUP_TIMEOUT_MS = 5000;
 
+/**
+ * The default limit for a connection attempt. A stalled attempt keeps its place
+ * in the pool, so it must end before the setup does.
+ */
+export const CONNECT_TIMEOUT_MS = SETUP_TIMEOUT_MS - 1000;
+
 /** @type {WeakSet<object>} */
 const reportedErrors = new WeakSet();
 
