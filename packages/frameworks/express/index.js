@@ -37,32 +37,37 @@ export function idempotency(options) {
   );
 
   const middleware = async (req, res, next) => {
-    const answer = begin({
-      method: req.method,
-      getHeader: (name) => req.headers[name],
-      readBody: () => readParsedBody(req, req.body)
-    });
-    // An `await` lets the body flow before a later body parser can read it.
-    const outcome = "kind" in answer ? answer : await answer;
+    try {
+      const answer = begin({
+        method: req.method,
+        getHeader: (name) => req.headers[name],
+        readBody: () => readParsedBody(req, req.body)
+      });
+      // An `await` lets the body flow before a later body parser can read it.
+      const outcome = "kind" in answer ? answer : await answer;
 
-    switch (outcome.kind) {
-      case "problem": {
-        const { status, headers, body } = outcome;
-        res.status(status).set(headers);
-        // `res.send` with an object calls `res.json`, which calls `res.send` again.
-        // A middleware that wraps `res.send` then runs two times.
-        if (typeof body === "string") {
-          res.send(body);
-        } else {
-          res.json(body);
+      switch (outcome.kind) {
+        case "problem": {
+          const { status, headers, body } = outcome;
+          res.status(status).set(headers);
+          // `res.send` with an object calls `res.json`, which calls `res.send` again.
+          // A middleware that wraps `res.send` then runs two times.
+          if (typeof body === "string") {
+            res.send(body);
+          } else {
+            res.json(body);
+          }
+          return;
         }
-        return;
+        case "replay":
+          sendCachedResponse(res, outcome.response);
+          return;
+        case "run":
+          captureNodeResponse(res, undefined, outcome.complete);
       }
-      case "replay":
-        sendCachedResponse(res, outcome.response);
-        return;
-      case "run":
-        captureNodeResponse(res, undefined, outcome.complete);
+    } catch (error) {
+      next(error || new Error("The idempotency middleware failed"));
+      return;
     }
     next();
   };

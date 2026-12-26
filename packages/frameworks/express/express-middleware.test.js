@@ -1,6 +1,7 @@
 import { test } from "tap";
 import compression from "compression";
 import express from "express";
+import express4 from "express4";
 import { once } from "node:events";
 import http from "node:http";
 import { Readable } from "node:stream";
@@ -225,6 +226,43 @@ test("express - stores a header with a number as a string", async (t) => {
   await post(RACE_KEY);
   t.equal((await completed).headers["x-test"], "5");
 });
+
+for (const [version, createApp] of [
+  ["4", express4],
+  ["5", express]
+]) {
+  for (const [name, thrown, message] of [
+    ["an error", new Error("cannot make JSON"), "cannot make JSON"],
+    // Express continues with the next handler if it gets no error.
+    ["a thrown undefined", undefined, "The idempotency middleware failed"]
+  ]) {
+    test(`express - gives ${name} to the error handler of Express ${version}`, async (t) => {
+      const app = createApp();
+      app.use((req, _res, next) => {
+        req.body = {
+          toJSON() {
+            throw thrown;
+          }
+        };
+        next();
+      });
+      app.post(
+        "/test",
+        idempotency({ store: createRecordingStore().store }),
+        (_req, res) => res.send("called the handler")
+      );
+      app.use((error, _req, res, _next) => {
+        res.status(500).send(error.message);
+      });
+      const { post, close } = await serve(app);
+      t.teardown(close);
+
+      const { status, body } = await post(RACE_KEY);
+      t.equal(status, 500);
+      t.equal(body.toString(), message);
+    });
+  }
+}
 
 const LONG_TEXT = "compress me ".repeat(200);
 
