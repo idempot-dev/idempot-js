@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import net from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
+import { mock } from "node:test";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import t from "tap";
 import mysql2 from "mysql2";
 import { MysqlIdempotencyStore } from "../../packages/stores/mysql/node-mysql.js";
@@ -75,14 +76,40 @@ function createStore(port) {
   });
 }
 
+/**
+ * Replace setTimeout, also in mysql2, so that a test can pass a time limit
+ * without a wait. The sockets stay real.
+ * @param {object} t
+ * @returns {{passLimit: (operation: Promise<any>, isStalled: () => boolean, ms: number) => Promise<void>, restore: () => void}}
+ *   passLimit() moves the time forward by `ms` when the operation is stalled
+ */
+function mockTimeouts(t) {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.teardown(() => mock.timers.reset());
+  return {
+    async passLimit(operation, isStalled, ms) {
+      operation.catch(() => {});
+      while (!isStalled()) {
+        await setImmediate();
+      }
+      mock.timers.tick(ms);
+    },
+    restore: () => mock.timers.reset()
+  };
+}
+
 t.test("a stalled setup does not keep the only connection", async (t) => {
   t.capture(console, "error");
+  const timeouts = mockTimeouts(t);
   const server = await startServer(t);
   const store = createStore(server.port);
   const connections = [];
   store.pool.on("connection", (connection) => connections.push(connection));
 
-  await t.rejects(store.startProcessing("key", "fp", 60000), /did not finish/);
+  const claim = store.startProcessing("key", "fp", 60000);
+  await timeouts.passLimit(claim, () => server.queries.length > 0, 5000);
+  await t.rejects(claim, /did not finish/);
+  timeouts.restore();
   t.equal(server.queries.length, 1);
   t.equal(connections[0].stream.destroyed, true, "leaves no socket open");
 
@@ -114,13 +141,16 @@ t.test("close ends while the setup is stalled", async (t) => {
 
 t.test("recovers from connection attempts without a reply", async (t) => {
   t.capture(console, "error");
+  const timeouts = mockTimeouts(t);
   const options = nodeMysqlOptions(generateTableName());
   const sockets = new Set();
   let silent = true;
+  let attempts = 0;
   const proxy = net.createServer((socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
     if (silent) {
+      attempts++;
       return;
     }
     const upstream = net.connect(options.port, options.host);
@@ -145,14 +175,15 @@ t.test("recovers from connection attempts without a reply", async (t) => {
     proxy.close();
   });
 
-  const start = Date.now();
-  setTimeout(() => (silent = false), 5000);
-  let result;
-  while (!result && Date.now() - start < 10000) {
-    result = await store.lookup("key", "fp").catch(() => sleep(100));
+  for (const attempt of [1, 2]) {
+    const lookup = store.lookup("key", "fp");
+    await timeouts.passLimit(lookup, () => attempts === attempt, 4000);
+    await t.rejects(lookup, { code: "ETIMEDOUT" });
   }
+  timeouts.restore();
+  silent = false;
 
-  t.same(result, { byKey: null, byFingerprint: null });
+  t.same(await store.lookup("key", "fp"), { byKey: null, byFingerprint: null });
 });
 
 t.test("close fails when a connection attempt gets no reply", async (t) => {
