@@ -19,6 +19,10 @@ import {
  * The handler gets the request and all other arguments from Bun, for example the
  * server, without changes.
  *
+ * If the handler throws or rejects, the error goes to Bun and is not saved.
+ * Retries with the same key get a `409` until the record expires. To save an
+ * error response for retries, return it from the handler.
+ *
  * @example
  * const withIdempotency = idempotency({ store });
  * Bun.serve({
