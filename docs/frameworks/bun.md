@@ -82,6 +82,24 @@ Bun.serve({
 });
 ```
 
+## Route Parameters, Cookies and the Server
+
+The handler gets the request and the server from Bun without changes, so `req.params`, `req.cookies` and `server.requestIP(req)` work as usual.
+
+TypeScript does not infer the route parameters through the wrapper. Give the request a type:
+
+```typescript
+import type { BunRequest } from "bun";
+
+Bun.serve({
+  routes: {
+    "/orders/:id": withIdempotency(async (req: BunRequest<"/orders/:id">) =>
+      Response.json({ id: req.params.id })
+    )
+  }
+});
+```
+
 ## Circuit Breaker
 
 The wrapper exposes the underlying circuit breaker for monitoring:

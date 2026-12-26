@@ -118,26 +118,26 @@ async function sendToRoute(handler, { headers, body }) {
   }
 }
 
-for (const [name, headers, expected] of [
-  [
-    "a claimed key",
-    { "Idempotency-Key": RACE_KEY },
-    { id: null, session: null, address: null }
-  ],
-  ["a missing optional key", {}, { id: "7", session: "abc", address: null }]
+for (const [name, headers] of [
+  ["a claimed key", { "Idempotency-Key": RACE_KEY }],
+  ["a missing optional key", {}]
 ]) {
   test(`gives the handler the params, the cookies and the server for ${name}`, async () => {
     const { store } = createRecordingStore();
     const handler = idempotency({ store, required: false })((req, server) =>
       Response.json({
-        id: req.params?.id ?? null,
-        session: req.cookies?.get("session") ?? null,
-        address: server?.requestIP(req)?.address ?? null
+        id: req.params.id,
+        session: req.cookies.get("session"),
+        address: server.requestIP(req).address
       })
     );
 
     const text = await sendToRoute(handler, { headers, body: "{}" });
-    expect(JSON.parse(text)).toEqual(expected);
+    expect(JSON.parse(text)).toEqual({
+      id: "7",
+      session: "abc",
+      address: "127.0.0.1"
+    });
   });
 }
 
@@ -153,5 +153,5 @@ test("gives the handler the bytes of a binary body", async () => {
     headers: { "Idempotency-Key": RACE_KEY },
     body: Buffer.from("fffe0080", "hex")
   });
-  expect(received).toBe("efbfbdefbfbd00efbfbd");
+  expect(received).toBe("fffe0080");
 });
