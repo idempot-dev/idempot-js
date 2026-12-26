@@ -42,7 +42,7 @@ export const idempotency = (options) => {
         method: req.method,
         getHeader: (name) => req.headers.get(name) ?? undefined,
         // A clone, because the handler reads the body of the request itself.
-        readBody: () => req.clone().text()
+        readBody: () => req.clone().arrayBuffer()
       });
 
       switch (outcome.kind) {

@@ -108,3 +108,35 @@ test("generateFingerprint - a nested __proto__ key", async (t) => {
 
   t.not(fp1, fp2, "the value of the key changes the fingerprint");
 });
+
+for (const [name, text] of [
+  ["JSON", '{"b":"é","a":1}'],
+  ["text that is not JSON", "café"],
+  ["an empty body", ""]
+]) {
+  test(`generateFingerprint - the bytes of ${name} give the fingerprint of the text`, async (t) => {
+    const bytes = new TextEncoder().encode(text);
+    const fingerprint = await generateFingerprint(text);
+
+    t.equal(await generateFingerprint(bytes), fingerprint);
+    t.equal(await generateFingerprint(bytes.buffer), fingerprint);
+  });
+}
+
+test("generateFingerprint - bytes that are not UTF-8", async (t) => {
+  const bytes = Buffer.from("08c801", "hex");
+  const fingerprint = await generateFingerprint(bytes);
+
+  t.match(fingerprint, /^[0-9a-f]{16}$/);
+  t.equal(await generateFingerprint(Buffer.from(bytes)), fingerprint);
+  t.not(
+    await generateFingerprint(Buffer.from("08c901", "hex")),
+    fingerprint,
+    "different bytes change the fingerprint"
+  );
+  t.not(
+    await generateFingerprint(bytes.toString()),
+    fingerprint,
+    "the text with replacement characters has another fingerprint"
+  );
+});

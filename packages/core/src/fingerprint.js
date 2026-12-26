@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import xxhash from "xxhash-wasm";
 import { JSONPath } from "jsonpath-plus";
 import { isJsonPath, validateExcludeFields } from "./validation.js";
@@ -20,8 +21,10 @@ async function getXXHash() {
 /**
  * Makes the fingerprint that identifies the payload of a request. For a JSON
  * body, the order of the object keys has no effect. A body that is not JSON
- * gives a fingerprint of its exact text, and `excludeFields` has no effect.
- * @param {string} body
+ * gives a fingerprint of its exact text, or of its exact bytes if it is not valid
+ * UTF-8, and `excludeFields` has no effect. Text and its UTF-8 bytes give the
+ * same fingerprint.
+ * @param {string | ArrayBuffer | Uint8Array} body
  * @param {string[]} [excludeFields] - Fields that must not change the
  *   fingerprint: names of fields at the root, or JSONPaths that start with `$.`
  * @returns {Promise<string>}
@@ -30,11 +33,21 @@ export async function generateFingerprint(body, excludeFields = []) {
   validateExcludeFields(excludeFields);
   const hasher = await getXXHash();
 
+  let text = body;
+  if (typeof text !== "string") {
+    const bytes = new Uint8Array(text);
+    if (!isUtf8(bytes)) {
+      // As text, different bytes can become the same replacement characters.
+      return hasher.h64Raw(bytes).toString(16).padStart(16, "0");
+    }
+    text = new TextDecoder().decode(bytes);
+  }
+
   let parsed;
   try {
-    parsed = JSON.parse(body);
+    parsed = JSON.parse(text);
   } catch {
-    return hasher.h64ToString(body);
+    return hasher.h64ToString(text);
   }
 
   // Exclude root-level fields
