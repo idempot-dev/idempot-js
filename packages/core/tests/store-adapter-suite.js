@@ -105,6 +105,21 @@ export function runStoreTests({ name, test, createStore }) {
   );
 
   storeTest(
+    "lookup finds the key and the fingerprint in different records",
+    async (store, key, fingerprint) => {
+      await store.startProcessing(key, fingerprint, 60000);
+      await store.startProcessing(
+        `other-${key}`,
+        `other-${fingerprint}`,
+        60000
+      );
+      const result = await store.lookup(`other-${key}`, fingerprint);
+      assert.equal(result.byKey.key, `other-${key}`);
+      assert.equal(result.byFingerprint.key, key);
+    }
+  );
+
+  storeTest(
     "startProcessing creates record with processing status",
     async (store, key, fingerprint) => {
       await store.startProcessing(key, fingerprint, 60000);
@@ -136,6 +151,7 @@ export function runStoreTests({ name, test, createStore }) {
     "one of many claims of an expired key wins",
     async (store, key, fingerprint) => {
       await store.startProcessing(key, fingerprint, 1);
+      await store.complete(key, response);
       await sleep(EXPIRED_MS);
       await assertOneClaimWins(store, key, fingerprint);
     }
