@@ -1,735 +1,378 @@
+import assert from "node:assert/strict";
 import { test } from "tap";
 import * as fc from "fast-check";
 import { validateIdempotencyOptions } from "@idempot/core";
 
-const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const { MIN_SAFE_INTEGER, MAX_SAFE_INTEGER } = Number;
 
-// Helper to create a valid mock store
-const createMockStore = () => ({
+/**
+ * Invalid values for an option, and the exact message that each of them causes.
+ * @typedef {{name: string, values: fc.Arbitrary<unknown>, message: string}} Fault
+ */
+
+/**
+ * The limits and messages in the tables below are literal on purpose: a value
+ * from the source would hide a mistake in the source.
+ * @typedef {{valid: fc.Arbitrary<unknown>, faults: Fault[]}} Option
+ */
+
+// The generators select a limit as often as all other values together. With
+// fc.integer() alone, a run almost never reaches an upper limit.
+const integerFrom = (min, max) =>
+  fc.oneof(fc.constantFrom(min, max), fc.integer({ min, max }));
+const integerBelow = (limit) => integerFrom(MIN_SAFE_INTEGER, limit - 1);
+const integerAbove = (limit) => integerFrom(limit + 1, MAX_SAFE_INTEGER);
+
+const unsafeInteger = fc
+  .tuple(
+    fc.constantFrom(1, -1),
+    fc.oneof(
+      fc.constant(MAX_SAFE_INTEGER + 1),
+      fc.double({
+        min: MAX_SAFE_INTEGER + 1,
+        noDefaultInfinity: true,
+        noNaN: true
+      })
+    )
+  )
+  .map(([sign, value]) => sign * value);
+
+/** Any value for which `isValid` is false, without `null` and `undefined` */
+const anythingExcept = (isValid) =>
+  fc
+    .anything()
+    .filter(
+      (value) => value !== null && value !== undefined && !isValid(value)
+    );
+
+const notAnObject = fc.oneof(
+  fc.string(),
+  fc.double(),
+  fc.boolean(),
+  fc.bigInt(),
+  fc.func(fc.anything()),
+  fc.array(fc.anything())
+);
+
+const nullFault = (path) => ({
+  name: "null",
+  values: fc.constant(null),
+  message: `${path} cannot be null`
+});
+
+/**
+ * An option without `tooLow` or `tooHigh` has no limit on that side.
+ * @returns {Option}
+ */
+const integerOption = (
+  path,
+  { min = MIN_SAFE_INTEGER, tooLow, max = MAX_SAFE_INTEGER, tooHigh }
+) => ({
+  valid: integerFrom(min, max),
+  faults: [
+    nullFault(path),
+    {
+      name: "not a number",
+      values: anythingExcept((value) => typeof value === "number"),
+      message: `${path} must be a number`
+    },
+    {
+      name: "not an integer",
+      values: fc.double({ noInteger: true }),
+      message: `${path} must be an integer`
+    },
+    {
+      name: "not a safe integer",
+      values: unsafeInteger,
+      message: `${path} must be a safe integer`
+    },
+    ...(tooLow
+      ? [{ name: "too low", values: integerBelow(min), message: tooLow }]
+      : []),
+    ...(tooHigh
+      ? [{ name: "too high", values: integerAbove(max), message: tooHigh }]
+      : [])
+  ]
+});
+
+/**
+ * Makes objects in which each option is valid, `undefined` or absent.
+ * @param {Record<string, Option>} options
+ */
+const validValuesOf = (options) =>
+  fc.record(
+    Object.fromEntries(
+      Object.entries(options).map(([name, { valid }]) => [
+        name,
+        fc.option(valid, { nil: undefined })
+      ])
+    ),
+    { requiredKeys: [] }
+  );
+
+/** @type {Record<string, Option>} */
+const RESILIENCE_OPTIONS = {
+  timeoutMs: integerOption("resilience.timeoutMs", {
+    min: 1,
+    tooLow: "resilience.timeoutMs must be greater than 0"
+  }),
+  maxRetries: integerOption("resilience.maxRetries", {
+    min: 0,
+    tooLow: "resilience.maxRetries must be greater than or equal to 0"
+  }),
+  retryDelayMs: integerOption("resilience.retryDelayMs", {
+    min: 0,
+    tooLow: "resilience.retryDelayMs must be greater than or equal to 0"
+  }),
+  errorThresholdPercentage: integerOption(
+    "resilience.errorThresholdPercentage",
+    {
+      min: 0,
+      tooLow: "resilience.errorThresholdPercentage must be between 0 and 100",
+      max: 100,
+      tooHigh: "resilience.errorThresholdPercentage must be between 0 and 100"
+    }
+  ),
+  resetTimeoutMs: integerOption("resilience.resetTimeoutMs", {
+    min: 1,
+    tooLow: "resilience.resetTimeoutMs must be greater than 0"
+  }),
+  volumeThreshold: integerOption("resilience.volumeThreshold", {
+    min: 1,
+    tooLow: "resilience.volumeThreshold must be greater than 0"
+  })
+};
+
+const STORE = {
   lookup: async () => ({ byKey: null, byFingerprint: null }),
   startProcessing: async () => {},
   complete: async () => {},
   close: async () => {}
-});
+};
 
-// Arbitrary for valid options (using fc.oneof with undefined, not fc.option which includes null)
-const validOptionsArbitrary = () =>
-  fc.record(
-    {
-      required: fc.oneof(fc.constant(undefined), fc.boolean()),
-      ttlMs: fc.oneof(
-        fc.constant(undefined),
-        fc.integer({ min: 1, max: ONE_YEAR_MS })
-      ),
-      excludeFields: fc.oneof(
-        fc.constant(undefined),
-        // validateExcludeFields rejects an entry of exactly "$." as an
-        // invalid JSONPath, so the valid-options model excludes it.
-        fc.array(fc.string().filter((s) => s !== "$."))
-      ),
-      store: fc.oneof(fc.constant(undefined), fc.constant(createMockStore())),
-      minKeyLength: fc.oneof(
-        fc.constant(undefined),
-        fc.integer({ min: 21, max: 255 })
-      ),
-      maxKeyLength: fc.oneof(
-        fc.constant(undefined),
-        fc.integer({ min: 21, max: 255 })
-      ),
-      resilience: fc.oneof(
-        fc.constant(undefined),
-        fc.record({
-          timeoutMs: fc.oneof(fc.constant(undefined), fc.integer({ min: 1 })),
-          maxRetries: fc.oneof(fc.constant(undefined), fc.integer({ min: 0 })),
-          retryDelayMs: fc.oneof(
-            fc.constant(undefined),
-            fc.integer({ min: 0 })
-          ),
-          errorThresholdPercentage: fc.oneof(
-            fc.constant(undefined),
-            fc.integer({ min: 0, max: 100 })
-          ),
-          resetTimeoutMs: fc.oneof(
-            fc.constant(undefined),
-            fc.integer({ min: 1 })
-          ),
-          volumeThreshold: fc.oneof(
-            fc.constant(undefined),
-            fc.integer({ min: 1 })
-          )
-        })
-      ),
-      errorFormatter: fc.oneof(fc.constant(undefined), fc.func(fc.anything()))
-    },
-    { withDeletedKeys: true }
-  );
+const excludeFields = fc.array(
+  fc.oneof(
+    fc.string().filter((field) => field !== "$."),
+    fc.constantFrom("$.a", null, undefined)
+  )
+);
 
-// Test: Valid options never throw
-test("validateIdempotencyOptions - valid options never throw", async (t) => {
-  await fc.assert(
-    fc.property(validOptionsArbitrary(), (options) => {
-      // Filter out cases where maxKeyLength < minKeyLength
-      if (
-        options.minKeyLength !== undefined &&
-        options.maxKeyLength !== undefined &&
-        options.maxKeyLength < options.minKeyLength
-      ) {
-        return true;
+/** Puts an entry at any position between valid entries */
+const excludeFieldsWith = (entry) =>
+  fc
+    .tuple(excludeFields, entry, excludeFields)
+    .map(([before, value, after]) => [...before, value, ...after]);
+
+/** @type {Record<string, Option>} */
+const OPTIONS = {
+  required: {
+    valid: fc.boolean(),
+    faults: [
+      nullFault("required"),
+      {
+        name: "not a boolean",
+        values: anythingExcept((value) => typeof value === "boolean"),
+        message: "required must be a boolean"
       }
-
-      try {
-        validateIdempotencyOptions(options);
-        return true;
-      } catch {
-        return false;
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("valid options never throw");
-});
-
-// Test: Null for any option throws
-test("validateIdempotencyOptions - null for required throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ required: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "required cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for required throws correctly");
-});
-
-test("validateIdempotencyOptions - null for ttlMs throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ ttlMs: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "ttlMs cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for ttlMs throws correctly");
-});
-
-test("validateIdempotencyOptions - null for excludeFields throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ excludeFields: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "excludeFields cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for excludeFields throws correctly");
-});
-
-test("validateIdempotencyOptions - null for store throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ store: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "store cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for store throws correctly");
-});
-
-test("validateIdempotencyOptions - null for minKeyLength throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ minKeyLength: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "minKeyLength cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for minKeyLength throws correctly");
-});
-
-test("validateIdempotencyOptions - null for maxKeyLength throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ maxKeyLength: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "maxKeyLength cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for maxKeyLength throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({ resilience: null });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.timeoutMs throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { timeoutMs: null }
-        });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience.timeoutMs cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.timeoutMs throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.maxRetries throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { maxRetries: null }
-        });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience.maxRetries cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.maxRetries throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.retryDelayMs throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { retryDelayMs: null }
-        });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience.retryDelayMs cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.retryDelayMs throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.errorThresholdPercentage throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { errorThresholdPercentage: null }
-        });
-        return false;
-      } catch (_err) {
-        return (
-          _err.message === "resilience.errorThresholdPercentage cannot be null"
-        );
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.errorThresholdPercentage throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.resetTimeoutMs throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { resetTimeoutMs: null }
-        });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience.resetTimeoutMs cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.resetTimeoutMs throws correctly");
-});
-
-test("validateIdempotencyOptions - null for resilience.volumeThreshold throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.anything(), () => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { volumeThreshold: null }
-        });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience.volumeThreshold cannot be null";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("null for resilience.volumeThreshold throws correctly");
-});
-
-// Test: Unknown options throw
-test("validateIdempotencyOptions - unknown options throw", async (t) => {
-  await fc.assert(
-    fc.property(
-      fc
-        .string({ minLength: 1 })
-        .filter(
-          (s) =>
-            ![
-              "required",
-              "ttlMs",
-              "excludeFields",
-              "store",
-              "minKeyLength",
-              "maxKeyLength",
-              "resilience",
-              "errorFormatter"
-            ].includes(s)
+    ]
+  },
+  ttlMs: integerOption("ttlMs", {
+    min: 1,
+    tooLow: "ttlMs must be greater than 0",
+    max: 31536000000,
+    tooHigh: "ttlMs must be less than or equal to 1 year (31536000000ms)"
+  }),
+  excludeFields: {
+    valid: excludeFields,
+    faults: [
+      nullFault("excludeFields"),
+      {
+        name: "not an array",
+        values: anythingExcept(Array.isArray),
+        message: "excludeFields must be an array"
+      },
+      {
+        name: "an entry that is not a string",
+        values: excludeFieldsWith(
+          anythingExcept((value) => typeof value === "string")
         ),
+        message: "excludeFields must contain only strings"
+      },
+      {
+        name: "a JSONPath without a field",
+        values: excludeFieldsWith(fc.constant("$.")),
+        message: "Invalid JSONPath: $."
+      }
+    ]
+  },
+  store: {
+    valid: fc.constant(STORE),
+    faults: [
+      nullFault("store"),
+      {
+        name: "not an object",
+        values: notAnObject,
+        message: "store must be an object"
+      },
+      ...["lookup", "startProcessing", "complete"].map((method) => ({
+        name: `no ${method} method`,
+        // fc.anything() makes no functions.
+        values: fc.anything().map((value) => ({ ...STORE, [method]: value })),
+        message: `store must have a ${method} method`
+      }))
+    ]
+  },
+  minKeyLength: integerOption("minKeyLength", {
+    min: 21,
+    tooLow: "minKeyLength must be at least 21 (nanoid default)",
+    max: 255,
+    tooHigh: "minKeyLength must be at most 255"
+  }),
+  maxKeyLength: integerOption("maxKeyLength", {
+    max: 255,
+    tooHigh: "maxKeyLength must be at most 255"
+  }),
+  errorFormatter: {
+    valid: fc.func(fc.anything()),
+    faults: [
+      nullFault("errorFormatter"),
+      {
+        name: "not a function",
+        values: anythingExcept((value) => typeof value === "function"),
+        message: "errorFormatter must be a function"
+      }
+    ]
+  },
+  resilience: {
+    valid: validValuesOf(RESILIENCE_OPTIONS),
+    faults: [
+      nullFault("resilience"),
+      {
+        name: "not an object",
+        values: notAnObject,
+        message: "resilience must be an object"
+      }
+    ]
+  }
+};
+
+const validConfig = validValuesOf(OPTIONS).map((config) =>
+  config.maxKeyLength < config.minKeyLength
+    ? { ...config, maxKeyLength: config.minKeyLength }
+    : config
+);
+
+// The computed keys are necessary: an assignment to `__proto__` adds no key.
+const withOption = (config, name, value) => ({ ...config, [name]: value });
+const withResilienceOption = (config, name, value) => ({
+  ...config,
+  resilience: { ...config.resilience, [name]: value }
+});
+
+const unknownNameFor = (options) =>
+  fc.string().filter((name) => !Object.hasOwn(options, name));
+
+const assertRejects = (options, message) =>
+  assert.throws(() => validateIdempotencyOptions(options), { message });
+
+test("validateIdempotencyOptions - accepts each valid configuration", (t) => {
+  fc.assert(fc.property(validConfig, validateIdempotencyOptions), {
+    numRuns: 1000
+  });
+  t.pass("no valid configuration was rejected");
+  t.end();
+});
+
+for (const [prefix, options, setOption] of [
+  ["", OPTIONS, withOption],
+  ["resilience.", RESILIENCE_OPTIONS, withResilienceOption]
+]) {
+  for (const [name, { faults }] of Object.entries(options)) {
+    for (const fault of faults) {
+      test(`validateIdempotencyOptions - rejects ${prefix}${name}: ${fault.name}`, (t) => {
+        fc.assert(
+          fc.property(validConfig, fault.values, (config, value) =>
+            assertRejects(setOption(config, name, value), fault.message)
+          )
+        );
+        t.pass(fault.message);
+        t.end();
+      });
+    }
+  }
+}
+
+test("validateIdempotencyOptions - rejects an unknown option", (t) => {
+  fc.assert(
+    fc.property(
+      validConfig,
+      unknownNameFor(OPTIONS),
       fc.anything(),
-      (key, value) => {
-        try {
-          validateIdempotencyOptions({ [key]: value });
-          return false;
-        } catch (_err) {
-          return _err.message === `Unknown option: ${key}`;
-        }
-      }
-    ),
-    { numRuns: 100 }
+      (config, name, value) =>
+        assertRejects(
+          withOption(config, name, value),
+          `Unknown option: ${name}`
+        )
+    )
   );
-  t.pass("unknown options throw correctly");
-});
-
-// Test: Boundary values for numeric options
-test("validateIdempotencyOptions - ttlMs boundary values", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({ ttlMs: value });
-        // If no error, value must be in valid range
-        return value >= 1 && value <= ONE_YEAR_MS;
-      } catch {
-        // Error expected for invalid values
-        return (
-          value <= 0 ||
-          value > ONE_YEAR_MS ||
-          !Number.isInteger(value) ||
-          !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("ttlMs boundary values validated");
-});
-
-test("validateIdempotencyOptions - minKeyLength boundary values", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({ minKeyLength: value });
-        // If no error, value must be in valid range
-        return value >= 21 && value <= 255;
-      } catch {
-        // Error expected for invalid values
-        return (
-          value < 21 ||
-          value > 255 ||
-          !Number.isInteger(value) ||
-          !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("minKeyLength boundary values validated");
-});
-
-test("validateIdempotencyOptions - maxKeyLength boundary values", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({ maxKeyLength: value });
-        // If no error, value must be <= 255
-        return value <= 255;
-      } catch {
-        // Error expected for invalid values
-        return (
-          value > 255 ||
-          !Number.isInteger(value) ||
-          !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("maxKeyLength boundary values validated");
-});
-
-// Test: Cross-field constraint - maxKeyLength >= minKeyLength
-test("validateIdempotencyOptions - maxKeyLength must be >= minKeyLength", async (t) => {
-  await fc.assert(
-    fc.property(
-      fc.integer({ min: 21, max: 255 }),
-      fc.integer({ min: 21, max: 255 }),
-      (min, max) => {
-        try {
-          validateIdempotencyOptions({
-            minKeyLength: min,
-            maxKeyLength: max
-          });
-          // If no error, max must be >= min
-          return max >= min;
-        } catch {
-          // Error expected when max < min
-          return max < min;
-        }
-      }
-    ),
-    { numRuns: 1000 }
-  );
-  t.pass("maxKeyLength >= minKeyLength constraint validated");
-});
-
-// Test: Wrong types throw
-test("validateIdempotencyOptions - required must be boolean", async (t) => {
-  await fc.assert(
-    fc.property(
-      fc.oneof(fc.string(), fc.integer(), fc.object(), fc.array(fc.anything())),
-      (value) => {
-        try {
-          validateIdempotencyOptions({ required: value });
-          return false;
-        } catch (_err) {
-          return _err.message === "required must be a boolean";
-        }
-      }
-    ),
-    { numRuns: 100 }
-  );
-  t.pass("required type validation works");
-});
-
-test("validateIdempotencyOptions - ttlMs must be a number", async (t) => {
-  await fc.assert(
-    fc.property(
-      fc.oneof(fc.string(), fc.boolean(), fc.object(), fc.array(fc.anything())),
-      (value) => {
-        try {
-          validateIdempotencyOptions({ ttlMs: value });
-          return false;
-        } catch (_err) {
-          return _err.message === "ttlMs must be a number";
-        }
-      }
-    ),
-    { numRuns: 100 }
-  );
-  t.pass("ttlMs type validation works");
-});
-
-test("validateIdempotencyOptions - store must be an object", async (t) => {
-  await fc.assert(
-    fc.property(fc.oneof(fc.string(), fc.integer(), fc.boolean()), (value) => {
-      try {
-        validateIdempotencyOptions({ store: value });
-        return false;
-      } catch (_err) {
-        return _err.message === "store must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("store type validation works");
-});
-
-test("validateIdempotencyOptions - store must not be an array", async (t) => {
-  await fc.assert(
-    fc.property(fc.array(fc.anything()), (value) => {
-      try {
-        validateIdempotencyOptions({ store: value });
-        return false;
-      } catch (_err) {
-        return _err.message === "store must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("store array validation works");
-});
-
-test("validateIdempotencyOptions - store must have required methods", async (t) => {
-  await fc.assert(
-    fc.property(
-      fc.record({
-        lookup: fc.option(fc.constant("not a function")),
-        startProcessing: fc.option(fc.constant("not a function")),
-        complete: fc.option(fc.constant("not a function"))
-      }),
-      (partialStore) => {
-        const store = {};
-        if (partialStore.lookup !== null) {
-          store.lookup = partialStore.lookup;
-        }
-        if (partialStore.startProcessing !== null) {
-          store.startProcessing = partialStore.startProcessing;
-        }
-        if (partialStore.complete !== null) {
-          store.complete = partialStore.complete;
-        }
-
-        try {
-          validateIdempotencyOptions({ store });
-          // Should only pass if all methods are functions
-          return (
-            typeof store.lookup === "function" &&
-            typeof store.startProcessing === "function" &&
-            typeof store.complete === "function"
-          );
-        } catch (_err) {
-          return (
-            _err.message.includes("store must have a") &&
-            _err.message.includes("method")
-          );
-        }
-      }
-    ),
-    { numRuns: 100 }
-  );
-  t.pass("store method validation works");
-});
-
-test("validateIdempotencyOptions - resilience must be an object", async (t) => {
-  await fc.assert(
-    fc.property(fc.oneof(fc.string(), fc.integer(), fc.boolean()), (value) => {
-      try {
-        validateIdempotencyOptions({ resilience: value });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("resilience type validation works");
-});
-
-test("validateIdempotencyOptions - resilience must not be an array", async (t) => {
-  await fc.assert(
-    fc.property(fc.array(fc.anything()), (value) => {
-      try {
-        validateIdempotencyOptions({ resilience: value });
-        return false;
-      } catch (_err) {
-        return _err.message === "resilience must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("resilience array validation works");
-});
-
-// Test: Resilience boundary values
-test("validateIdempotencyOptions - resilience.timeoutMs must be positive", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { timeoutMs: value }
-        });
-        return value > 0;
-      } catch {
-        return (
-          value <= 0 || !Number.isInteger(value) || !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.timeoutMs must be positive");
-});
-
-test("validateIdempotencyOptions - resilience.maxRetries must be non-negative", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { maxRetries: value }
-        });
-        return value >= 0;
-      } catch {
-        return (
-          value < 0 || !Number.isInteger(value) || !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.maxRetries must be non-negative");
-});
-
-test("validateIdempotencyOptions - resilience.retryDelayMs must be non-negative", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { retryDelayMs: value }
-        });
-        return value >= 0;
-      } catch {
-        return (
-          value < 0 || !Number.isInteger(value) || !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.retryDelayMs must be non-negative");
-});
-
-test("validateIdempotencyOptions - resilience.errorThresholdPercentage must be 0-100", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { errorThresholdPercentage: value }
-        });
-        return value >= 0 && value <= 100;
-      } catch {
-        return (
-          value < 0 ||
-          value > 100 ||
-          !Number.isInteger(value) ||
-          !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.errorThresholdPercentage must be 0-100");
-});
-
-test("validateIdempotencyOptions - resilience.resetTimeoutMs must be positive", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { resetTimeoutMs: value }
-        });
-        return value > 0;
-      } catch {
-        return (
-          value <= 0 || !Number.isInteger(value) || !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.resetTimeoutMs must be positive");
-});
-
-test("validateIdempotencyOptions - resilience.volumeThreshold must be positive", async (t) => {
-  await fc.assert(
-    fc.property(fc.integer(), (value) => {
-      try {
-        validateIdempotencyOptions({
-          resilience: { volumeThreshold: value }
-        });
-        return value > 0;
-      } catch {
-        return (
-          value <= 0 || !Number.isInteger(value) || !Number.isSafeInteger(value)
-        );
-      }
-    }),
-    { numRuns: 1000 }
-  );
-  t.pass("resilience.volumeThreshold must be positive");
-});
-
-// Test: Empty object and undefined are valid
-test("validateIdempotencyOptions - empty object is valid", async (t) => {
-  t.doesNotThrow(() => validateIdempotencyOptions({}));
+  t.pass("each unknown option was rejected");
   t.end();
 });
 
-test("validateIdempotencyOptions - undefined is valid", async (t) => {
-  t.doesNotThrow(() => validateIdempotencyOptions(undefined));
+test("validateIdempotencyOptions - accepts an unknown resilience option", (t) => {
+  fc.assert(
+    fc.property(
+      validConfig,
+      unknownNameFor(RESILIENCE_OPTIONS),
+      fc.anything(),
+      (config, name, value) =>
+        validateIdempotencyOptions(withResilienceOption(config, name, value))
+    ),
+    { examples: [[{}, "timeoutMS", undefined]] }
+  );
+  t.pass("each unknown resilience option was accepted");
   t.end();
 });
 
-test("validateIdempotencyOptions - no argument is valid", async (t) => {
-  t.doesNotThrow(() => validateIdempotencyOptions());
+test("validateIdempotencyOptions - rejects a maxKeyLength below minKeyLength", (t) => {
+  const lengths = integerFrom(22, 255).chain((min) =>
+    fc.tuple(fc.constant(min), integerFrom(21, min - 1))
+  );
+  fc.assert(
+    fc.property(validConfig, lengths, (config, [minKeyLength, maxKeyLength]) =>
+      assertRejects(
+        { ...config, minKeyLength, maxKeyLength },
+        "maxKeyLength must be greater than or equal to minKeyLength"
+      )
+    )
+  );
+  t.pass("each pair in the wrong order was rejected");
   t.end();
 });
 
-// Test: Non-object options throws
-test("validateIdempotencyOptions - null options throws", (t) => {
+test("validateIdempotencyOptions - rejects a maxKeyLength of 20 with the default minKeyLength", (t) => {
+  t.throws(
+    () => validateIdempotencyOptions({ minKeyLength: 21, maxKeyLength: 20 }),
+    { message: "maxKeyLength must be greater than or equal to minKeyLength" }
+  );
+  t.end();
+});
+
+test("validateIdempotencyOptions - rejects options that are not an object", (t) => {
+  fc.assert(
+    fc.property(notAnObject, (options) =>
+      assertRejects(options, "options must be an object")
+    )
+  );
   t.throws(() => validateIdempotencyOptions(null), {
     message: "options cannot be null"
   });
   t.end();
 });
 
-test("validateIdempotencyOptions - non-object options throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.oneof(fc.string(), fc.integer(), fc.boolean()), (value) => {
-      try {
-        validateIdempotencyOptions(value);
-        return false;
-      } catch (_err) {
-        return _err.message === "options must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("non-object options throws correctly");
-});
-
-test("validateIdempotencyOptions - array options throws", async (t) => {
-  await fc.assert(
-    fc.property(fc.array(fc.anything()), (value) => {
-      try {
-        validateIdempotencyOptions(value);
-        return false;
-      } catch (_err) {
-        return _err.message === "options must be an object";
-      }
-    }),
-    { numRuns: 100 }
-  );
-  t.pass("array options throws correctly");
+test("validateIdempotencyOptions - accepts no options", (t) => {
+  t.doesNotThrow(() => validateIdempotencyOptions());
+  t.doesNotThrow(() => validateIdempotencyOptions(undefined));
+  t.doesNotThrow(() => validateIdempotencyOptions({}));
+  t.end();
 });
