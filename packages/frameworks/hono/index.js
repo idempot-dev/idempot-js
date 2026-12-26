@@ -5,7 +5,10 @@
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
-import { createRequestFlow } from "@idempot/core/request-flow";
+import {
+  captureWebResponse,
+  createRequestFlow
+} from "@idempot/core/request-flow";
 
 /**
  * Hono middleware for idempotency
@@ -40,11 +43,7 @@ export function idempotency(options) {
 
     await next();
 
-    await outcome.complete({
-      status: c.res.status,
-      headers: Object.fromEntries(c.res.headers),
-      body: await c.res.clone().arrayBuffer()
-    });
+    await outcome.complete(await captureWebResponse(c.res));
   };
 
   middleware.circuit = circuit;

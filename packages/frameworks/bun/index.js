@@ -5,7 +5,10 @@
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
-import { createRequestFlow } from "@idempot/core/request-flow";
+import {
+  captureWebResponse,
+  createRequestFlow
+} from "@idempot/core/request-flow";
 
 /**
  * Create an idempotency wrapper for Bun `Request => Response` handlers.
@@ -62,11 +65,7 @@ export const idempotency = (options) => {
 
       const response = await handler(...args);
 
-      await outcome.complete({
-        status: response.status,
-        headers: Object.fromEntries(response.headers.entries()),
-        body: await response.clone().arrayBuffer()
-      });
+      await outcome.complete(await captureWebResponse(response));
 
       return response;
     };
