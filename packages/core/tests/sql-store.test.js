@@ -4,6 +4,7 @@ import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
+  createPostgresIndexes,
   createPostgresTableSql,
   isDuplicateKeyError,
   missingPostgresIndexes,
@@ -215,6 +216,104 @@ test("createPostgresTableSql - uses the name as it is", async (t) => {
   t.match(sql, "CHECK (status IN ('processing', 'complete'))");
   t.match(sql, "expires_at BIGINT NOT NULL");
 });
+
+/**
+ * Run createPostgresIndexes on a table without indexes.
+ * @param {import("tap").Test} t
+ * @param {Object} [options] - replace the options of createPostgresIndexes
+ * @param {string[]} [existing]
+ */
+async function createIndexes(t, options, existing = []) {
+  const logged = t.capture(console, "error");
+  const statements = [];
+  await createPostgresIndexes(existing, {
+    table: '"app".idempotency_records',
+    create: async (statement) => {
+      statements.push(statement);
+    },
+    findIndexes: async () => [],
+    isClosed: () => false,
+    ...options
+  });
+  return { statements, logs: logged().map(({ args }) => args) };
+}
+
+const rejectWith = (message) => async () => {
+  throw Object.assign(new Error(message), { client: { password: "secret" } });
+};
+
+test("createPostgresIndexes - creates only the missing indexes", async (t) => {
+  const fingerprint =
+    'CREATE INDEX idx_fingerprint ON "app".idempotency_records(fingerprint)';
+  const expiresAt =
+    'CREATE INDEX idx_expires_at ON "app".idempotency_records(expires_at)';
+
+  t.same(await createIndexes(t), {
+    statements: [fingerprint, expiresAt],
+    logs: []
+  });
+  const { statements } = await createIndexes(t, {}, [
+    "idempotency_records_pkey",
+    "idx_fingerprint"
+  ]);
+  t.same(statements, [expiresAt]);
+});
+
+test("createPostgresIndexes - logs the indexes that are still missing", async (t) => {
+  const attempts = [];
+  const { logs } = await createIndexes(t, {
+    create: async (statement) => {
+      attempts.push(statement);
+      await rejectWith("lock timeout")();
+    },
+    findIndexes: async () => ["idx_expires_at"]
+  });
+
+  t.equal(attempts.length, 2, "tries each index one time");
+  t.equal(logs.length, 1);
+  const [message, error] = logs[0];
+  t.equal(
+    message,
+    "The idempotency store is slower, because indexes are missing: idx_fingerprint"
+  );
+  t.equal(error.message, "lock timeout");
+  t.equal(error.client, undefined);
+});
+
+test("createPostgresIndexes - logs nothing if another instance created the indexes", async (t) => {
+  const { logs } = await createIndexes(t, {
+    create: rejectWith("already exists"),
+    findIndexes: async () => ["idx_fingerprint", "idx_expires_at"]
+  });
+  t.same(logs, []);
+});
+
+test("createPostgresIndexes - logs the cause if it cannot look for the indexes", async (t) => {
+  const { logs } = await createIndexes(t, {
+    create: rejectWith("lock timeout"),
+    findIndexes: rejectWith("connection lost")
+  });
+
+  t.equal(logs.length, 1);
+  const [message, error] = logs[0];
+  t.equal(message, "Failed to look for the indexes of the idempotency table:");
+  t.equal(error.message, "connection lost");
+  t.equal(error.client, undefined);
+});
+
+for (const [name, findIndexes] of [
+  ["a missing index", async () => []],
+  ["a failed look for the indexes", rejectWith("connection lost")]
+]) {
+  test(`createPostgresIndexes - does not log ${name} after close`, async (t) => {
+    const { logs } = await createIndexes(t, {
+      create: rejectWith("connection lost"),
+      findIndexes,
+      isClosed: () => true
+    });
+    t.same(logs, []);
+  });
+}
 
 test("SQLITE_SCHEMA - creates the table and its indexes one time", async (t) => {
   const db = new Database(":memory:");

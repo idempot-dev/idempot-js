@@ -8,14 +8,14 @@
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
-import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
+import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
+  createPostgresIndexes,
   createPostgresTableSql,
   isDuplicateKeyError,
-  missingPostgresIndexes,
   prepareMysqlTable,
   toRecord
 } from "@idempot/core/sql-store";
@@ -225,7 +225,7 @@ export class BunSqlIdempotencyStore {
       return;
     }
     return this.#setup.ready(async () => {
-      const missingIndexes = await this.#onSetupConnection(
+      const postgresIndexes = await this.#onSetupConnection(
         (connection, retryLocked) =>
           retryLocked(() =>
             this.isMySQL
@@ -237,8 +237,8 @@ export class BunSqlIdempotencyStore {
           )
       );
       // Operations do not wait for the indexes.
-      if (missingIndexes) {
-        void this.#createPostgresIndexes(missingIndexes);
+      if (postgresIndexes) {
+        void this.#createPostgresIndexes(postgresIndexes);
       }
     });
   }
@@ -267,7 +267,7 @@ export class BunSqlIdempotencyStore {
 
   /**
    * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<Array<{name: string, column: string}>>} the missing indexes
+   * @returns {Promise<string[]>} the names of the indexes that existed
    */
   async #preparePostgresTable(connection) {
     // The CREATE statements need more privileges, and CREATE INDEX locks the
@@ -278,53 +278,27 @@ export class BunSqlIdempotencyStore {
       await this.#createPostgresTable(connection);
     }
 
-    return missingPostgresIndexes(indexes);
+    return indexes;
   }
 
   /**
-   * Create indexes, each on its own connection with its own limit.
-   * @param {Array<{name: string, column: string}>} indexes
+   * Create the missing indexes, each on its own connection with its own limit.
+   * @param {string[]} existing - names of the indexes that exist
    * @returns {Promise<void>} never rejects
    */
-  async #createPostgresIndexes(indexes) {
-    let failure;
-    for (const { name, column } of indexes) {
-      try {
-        await this.#onSetupConnection((connection) =>
-          connection.unsafe(
-            `${POSTGRES_LOCK_LIMIT}CREATE INDEX ${name} ON idempotency_records(${column})`
-          )
-        );
-      } catch (error) {
-        failure = error;
-      }
-    }
-    if (!failure) {
-      return;
-    }
-
-    try {
-      // Another instance can create the indexes at the same time.
-      const missing = missingPostgresIndexes(
-        await this.#onSetupConnection((connection) =>
+  #createPostgresIndexes(existing) {
+    return createPostgresIndexes(existing, {
+      table: "idempotency_records",
+      create: (statement) =>
+        this.#onSetupConnection((connection) =>
+          connection.unsafe(POSTGRES_LOCK_LIMIT + statement)
+        ),
+      findIndexes: () =>
+        this.#onSetupConnection((connection) =>
           this.#postgresIndexes(connection)
-        )
-      ).map(({ name }) => name);
-      if (missing.length > 0 && !this.#setup.closed) {
-        console.error(
-          `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
-          toLoggable(failure)
-        );
-      }
-    } catch (error) {
-      if (this.#setup.closed) {
-        return;
-      }
-      console.error(
-        "Failed to look for the indexes of the idempotency table:",
-        toLoggable(error)
-      );
-    }
+        ),
+      isClosed: () => this.#setup.closed
+    });
   }
 
   /**
