@@ -467,22 +467,27 @@ test("fastify - survives a header value that cannot be converted to a string", a
   );
 });
 
-test("fastify - stores a repeated header as a string", async (t) => {
-  const { store, completed } = createCaptureTestStore();
-  const app = Fastify();
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store }) },
-    async (_request, reply) => reply.header("X-Repeated", ["a", "b"]).send("ok")
-  );
+for (const [name, value, stored] of [
+  ["a repeated header", ["a", "b"], "a,b"],
+  ["a number", 5, "5"]
+]) {
+  test(`fastify - stores the header value of ${name}`, async (t) => {
+    const { store, completed } = createCaptureTestStore();
+    const app = Fastify();
+    app.post(
+      "/test",
+      { preHandler: idempotency({ store }) },
+      async (_request, reply) => reply.header("X-Test", value).send("ok")
+    );
 
-  await app.inject({
-    method: "POST",
-    url: "/test",
-    headers: { "idempotency-key": RACE_KEY }
+    await app.inject({
+      method: "POST",
+      url: "/test",
+      headers: { "idempotency-key": RACE_KEY }
+    });
+    t.strictSame((await completed).headers["x-test"], stored);
   });
-  t.equal((await completed).headers["x-repeated"], "a,b");
-});
+}
 
 for (const [scenario, store] of replayTestStores()) {
   test(`fastify - keeps only the current cookies on ${scenario}`, async (t) => {
