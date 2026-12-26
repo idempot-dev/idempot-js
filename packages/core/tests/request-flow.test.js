@@ -62,6 +62,15 @@ const PROBLEMS = {
     retryable: false,
     idempotency_key: KEY
   },
+  nestedTooDeeply: {
+    type: "https://js.idempot.dev/problems#body-nested-too-deeply",
+    title: "Request body is nested too deeply",
+    detail:
+      "The request body has too many nested levels. Send a body with fewer levels.",
+    status: 400,
+    retryable: false,
+    idempotency_key: KEY
+  },
   storeUnavailable: {
     type: "https://js.idempot.dev/problems#store-unavailable",
     title: "Service temporarily unavailable",
@@ -441,15 +450,25 @@ test("begin - does not read the body for an invalid key", async (t) => {
 
 const nestedArrays = (levels) => "[".repeat(levels) + "]".repeat(levels);
 
-test("begin - a body with too many nested levels", async (t) => {
-  const { store, calls } = createRecordingStore();
-  const { begin } = createRequestFlow({ store });
+for (const [name, readBody] of [
+  ["text", () => nestedArrays(20_000)],
+  ["a parsed body", () => JSON.stringify(JSON.parse(nestedArrays(20_000)))]
+]) {
+  test(`begin - refuses ${name} with too many nested levels`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    const { begin } = createRequestFlow({ store });
 
-  await t.rejects(begin(request({ readBody: () => nestedArrays(20_000) })), {
-    name: "RangeError"
+    assertProblem(
+      t,
+      await begin(request({ readBody })),
+      PROBLEMS.nestedTooDeeply
+    );
+    t.strictSame(calls, []);
+
+    const corrected = await begin(request());
+    t.equal(corrected.kind, "run", "the key is still free");
   });
-  t.strictSame(calls, []);
-});
+}
 
 test("begin - accepts a body with 1000 nested levels", async (t) => {
   const { begin } = createRequestFlow({ store: createRecordingStore().store });

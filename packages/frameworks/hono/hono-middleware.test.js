@@ -267,7 +267,10 @@ runAdapterTests({
         const res = await app.request(url.toString(), {
           method: options.method,
           headers,
-          body: options.body ? JSON.stringify(options.body) : options.body
+          body:
+            options.body && typeof options.body === "object"
+              ? JSON.stringify(options.body)
+              : options.body
         });
 
         const contentType = res.headers.get("content-type") || "";

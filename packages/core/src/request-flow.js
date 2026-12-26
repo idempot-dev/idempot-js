@@ -9,6 +9,7 @@ import {
   conflictErrorResponse,
   keyValidationErrorResponse,
   missingKeyResponse,
+  nestedTooDeeplyResponse,
   storeUnavailableResponse
 } from "./problem-json.js";
 import { withResilience } from "./resilience.js";
@@ -145,6 +146,19 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
 }
 
 /**
+ * True for the error that Node and Bun throw if the recursion is too deep. Other
+ * errors are also a `RangeError`, for example for an invalid date.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isStackOverflow(error) {
+  return (
+    error instanceof RangeError &&
+    error.message.startsWith("Maximum call stack size exceeded")
+  );
+}
+
+/**
  * Makes the request flow for the framework adapters. For each request, an
  * adapter calls `begin` before the handler and does what the outcome tells it.
  *
@@ -154,7 +168,9 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
  * middleware added, and a later body parser then fails or finds no body. The
  * other adapters can always use `await`.
  *
- * If `readBody` throws or rejects, the promise rejects with the same error.
+ * If `readBody` throws or rejects, the promise rejects with the same error. The
+ * exception is a stack overflow: its cause is a body with too many nested
+ * levels, so the outcome is a problem.
  *
  * This module is internal: only the adapters of idempot-js use it, and it can
  * change in each release.
@@ -225,10 +241,17 @@ export function createRequestFlow(options) {
    * @returns {Promise<FlowOutcome>}
    */
   const claimKey = async ({ key, instance, readBody, refuse }) => {
-    const fingerprint = await generateFingerprint(
-      await readBody(),
-      excludeFields
-    );
+    let fingerprint;
+    try {
+      fingerprint = await generateFingerprint(await readBody(), excludeFields);
+    } catch (error) {
+      if (!isStackOverflow(error)) {
+        throw error;
+      }
+      return refuse(
+        nestedTooDeeplyResponse({ status: 400, instance, idempotencyKey: key })
+      );
+    }
 
     const refuseUnavailable = () =>
       refuse(storeUnavailableResponse({ status: 503, instance }));
