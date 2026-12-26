@@ -971,16 +971,36 @@ test("PostgresIdempotencyStore - does not report an index that another instance 
 });
 
 test("PostgresIdempotencyStore - a connection lost while the indexes are created is not thrown", async (t) => {
+  const logged = t.capture(console, "error");
   const pool = createProvisionedPool(["idempotency_records"], () => {
     pool.query = async () => {
-      throw new Error("connection lost");
+      throw errorWithSecret("connection lost");
     };
-    throw new Error("connection lost");
+    throw new Error("timeout");
   });
   const store = new PostgresIdempotencyStore({ pool });
   // tap fails the test on an unhandled rejection.
-  await t.resolves(store.initSchema());
+  await store.lookup("key", "fp").catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
+
+  t.same(logged(), []);
+});
+
+test("PostgresIdempotencyStore - logs no missing index after close", async (t) => {
+  const logged = t.capture(console, "error");
+  const pool = createProvisionedPool(["idempotency_records"], () => {
+    void store.close();
+    pool.query = async () => {
+      throw new Error("Cannot use a pool after calling end on the pool");
+    };
+    throw new Error("Connection terminated");
+  });
+  const store = new PostgresIdempotencyStore({ pool });
+  await store.lookup("key", "fp").catch(() => {});
+  await new Promise((resolve) => setImmediate(resolve));
+
+  t.ok(pool.end.calledOnce);
+  t.same(logged(), []);
 });
 
 /**
