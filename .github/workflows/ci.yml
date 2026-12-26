@@ -111,7 +111,7 @@ jobs:
           persist-credentials: false
       - name: Check spec matches website
         run: |
-          curl -sL \
+          curl --fail --silent --show-error --location --retry 6 --max-time 30 \
             https://raw.githubusercontent.com/idempot-dev/website/main/docs/specs/idempotency.feature \
             -o /tmp/website.feature
           tail -n +5 tests/spec/idempotency.feature > /tmp/local.feature
