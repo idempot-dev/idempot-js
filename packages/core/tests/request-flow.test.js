@@ -439,6 +439,43 @@ test("begin - does not read the body for an invalid key", async (t) => {
   );
 });
 
+const nestedArrays = (levels) => "[".repeat(levels) + "]".repeat(levels);
+
+test("begin - a body with too many nested levels", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({ store });
+
+  await t.rejects(begin(request({ readBody: () => nestedArrays(20_000) })), {
+    name: "RangeError"
+  });
+  t.strictSame(calls, []);
+});
+
+test("begin - accepts a body with 1000 nested levels", async (t) => {
+  const { begin } = createRequestFlow({ store: createRecordingStore().store });
+
+  const outcome = await begin(request({ readBody: () => nestedArrays(1000) }));
+  t.equal(outcome.kind, "run");
+});
+
+test("begin - rejects with an error of readBody", async (t) => {
+  const error = new RangeError("Invalid time value");
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({ store });
+
+  await t.rejects(
+    begin(
+      request({
+        readBody: () => {
+          throw error;
+        }
+      })
+    ),
+    error
+  );
+  t.strictSame(calls, []);
+});
+
 for (const method of ["POST", "PATCH"]) {
   test(`begin - claims the key of a ${method} request, and complete saves the response`, async (t) => {
     const { store, calls } = createRecordingStore();

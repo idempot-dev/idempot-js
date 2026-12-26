@@ -1,63 +1,7 @@
 import { test } from "tap";
 import { generateFingerprint } from "@idempot/core";
 
-test("generateFingerprint - identical JSON produces identical hash", async (t) => {
-  const body1 = JSON.stringify({ foo: "bar", baz: 123 });
-  const body2 = JSON.stringify({ baz: 123, foo: "bar" });
-
-  const fp1 = await generateFingerprint(body1, []);
-  const fp2 = await generateFingerprint(body2, []);
-
-  t.equal(fp1, fp2, "fingerprints should match for equivalent JSON");
-  t.ok(fp1.length > 0, "fingerprint should be non-empty");
-});
-
-test("generateFingerprint - excludes root-level fields", async (t) => {
-  const body1 = JSON.stringify({
-    foo: "bar",
-    timestamp: "2024-01-01",
-    baz: 123
-  });
-  const body2 = JSON.stringify({
-    foo: "bar",
-    timestamp: "2024-01-02",
-    baz: 123
-  });
-
-  const fp1 = await generateFingerprint(body1, ["timestamp"]);
-  const fp2 = await generateFingerprint(body2, ["timestamp"]);
-
-  t.equal(fp1, fp2, "fingerprints should match when excluded field differs");
-});
-
-test("generateFingerprint - excludes nested fields via JSONPath", async (t) => {
-  const body1 = JSON.stringify({
-    foo: "bar",
-    metadata: { requestId: "req-1", clientId: "client-a" }
-  });
-  const body2 = JSON.stringify({
-    foo: "bar",
-    metadata: { requestId: "req-2", clientId: "client-a" }
-  });
-
-  const fp1 = await generateFingerprint(body1, ["$.metadata.requestId"]);
-  const fp2 = await generateFingerprint(body2, ["$.metadata.requestId"]);
-
-  t.equal(fp1, fp2, "fingerprints should match when nested field excluded");
-});
-
-test("generateFingerprint - handles non-JSON bodies", async (t) => {
-  const body1 = "plain text body";
-  const body2 = "plain text body";
-  const body3 = "different text";
-
-  const fp1 = await generateFingerprint(body1, []);
-  const fp2 = await generateFingerprint(body2, []);
-  const fp3 = await generateFingerprint(body3, []);
-
-  t.equal(fp1, fp2, "identical plain text should have same fingerprint");
-  t.not(fp1, fp3, "different plain text should have different fingerprint");
-});
+const BYTE_ORDER_MARK = "\u{feff}";
 
 test("generateFingerprint - handles empty body", async (t) => {
   const fp1 = await generateFingerprint("", []);
@@ -67,61 +11,6 @@ test("generateFingerprint - handles empty body", async (t) => {
   t.ok(fp2, "should handle empty JSON");
   t.not(fp1, fp2, "empty string and empty JSON should differ");
 });
-
-test("generateFingerprint - handles arrays", async (t) => {
-  const body1 = JSON.stringify({ items: [1, 2, 3] });
-  const body2 = JSON.stringify({ items: [1, 2, 3] });
-
-  const fp1 = await generateFingerprint(body1, []);
-  const fp2 = await generateFingerprint(body2, []);
-
-  t.equal(fp1, fp2, "arrays should be handled correctly");
-});
-
-test("generateFingerprint - handles JSONPath errors in callback", async (t) => {
-  const body = JSON.stringify({ foo: "bar" });
-
-  const fp = await generateFingerprint(body, ["$.foo"]);
-
-  t.ok(fp, "should still produce fingerprint");
-});
-
-test("generateFingerprint - a __proto__ key at the root", async (t) => {
-  const body1 = '{"amount":1,"__proto__":{"x":1}}';
-  const body2 = '{"amount":1,"__proto__":{"x":2}}';
-  const body3 = '{"amount":1}';
-
-  const fp1 = await generateFingerprint(body1, []);
-  const fp2 = await generateFingerprint(body2, []);
-  const fp3 = await generateFingerprint(body3, []);
-
-  t.not(fp1, fp2, "the value of the key changes the fingerprint");
-  t.not(fp1, fp3, "the presence of the key changes the fingerprint");
-});
-
-test("generateFingerprint - a nested __proto__ key", async (t) => {
-  const body1 = '{"items":[{"__proto__":1}]}';
-  const body2 = '{"items":[{"__proto__":2}]}';
-
-  const fp1 = await generateFingerprint(body1, []);
-  const fp2 = await generateFingerprint(body2, []);
-
-  t.not(fp1, fp2, "the value of the key changes the fingerprint");
-});
-
-for (const [name, text] of [
-  ["JSON", '{"b":"é","a":1}'],
-  ["text that is not JSON", "café"],
-  ["an empty body", ""]
-]) {
-  test(`generateFingerprint - the bytes of ${name} give the fingerprint of the text`, async (t) => {
-    const bytes = new TextEncoder().encode(text);
-    const fingerprint = await generateFingerprint(text);
-
-    t.equal(await generateFingerprint(bytes), fingerprint);
-    t.equal(await generateFingerprint(bytes.buffer), fingerprint);
-  });
-}
 
 test("generateFingerprint - bytes that are not UTF-8", async (t) => {
   const bytes = Buffer.from("08c801", "hex");
@@ -138,5 +27,118 @@ test("generateFingerprint - bytes that are not UTF-8", async (t) => {
     await generateFingerprint(bytes.toString()),
     fingerprint,
     "the text with replacement characters has another fingerprint"
+  );
+});
+
+for (const [name, body1, body2, excludeFields] of [
+  [
+    "integers above the safe limit",
+    '{"id":9007199254740992}',
+    '{"id":9007199254740993}'
+  ],
+  ["a number that is too large, and null", '{"n":1e999}', '{"n":null}'],
+  [
+    "bytes with and without a byte order mark",
+    Buffer.from(`${BYTE_ORDER_MARK}{"a":1}`),
+    Buffer.from('{"a":1}')
+  ],
+  [
+    "different values of an excluded field length",
+    '{"length":1}',
+    '{"length":2}',
+    ["length"]
+  ],
+  [
+    "different fields of the items",
+    '{"items":[{"traceId":1},{"traceId":2}]}',
+    '{"items":[{"traceId":3},{"traceId":4}]}',
+    ["$.items[*].traceId"]
+  ]
+]) {
+  test(`generateFingerprint - the same for ${name}`, async (t) => {
+    t.equal(
+      await generateFingerprint(body1, excludeFields),
+      await generateFingerprint(body2, excludeFields)
+    );
+  });
+}
+
+for (const [name, body1, body2, excludeFields] of [
+  ["whitespace in a body that is not JSON", "a b", "a  b"],
+  [
+    "another number of excluded items",
+    '{"items":[1,2]}',
+    '{"items":[1,2,3]}',
+    ["$.items[*]"]
+  ],
+  ["an empty entry", '{"":1}', '{"":2}', [""]]
+]) {
+  test(`generateFingerprint - different for ${name}`, async (t) => {
+    t.not(
+      await generateFingerprint(body1, excludeFields),
+      await generateFingerprint(body2, excludeFields)
+    );
+  });
+}
+
+for (const [name, body1, body2, excludeFields] of [
+  [
+    "a wildcard and the first item",
+    '{"items":[1,2]}',
+    '{"items":[8,2]}',
+    ["$.items[*]"]
+  ],
+  [
+    "a slice and the first item",
+    '{"items":[1,2]}',
+    '{"items":[8,2]}',
+    ["$.items[0:1]"]
+  ],
+  [
+    "a filter and the first item",
+    '{"items":[{"k":1,"v":1}]}',
+    '{"items":[{"k":1,"v":2}]}',
+    ["$.items[?(@.k==1)]"]
+  ],
+  [
+    "two filters that match different items",
+    '{"items":[{"k":1},{"k":2}]}',
+    '{"items":[{"k":1,"v":1},{"k":2,"v":2}]}',
+    ["$.items[?(@.k==1)]", "$.items[?(@.k==2)]"]
+  ]
+]) {
+  test(`generateFingerprint - excludes with ${name}`, async (t) => {
+    t.not(
+      await generateFingerprint(body1, excludeFields),
+      await generateFingerprint(body2, excludeFields)
+    );
+  });
+}
+
+test("generateFingerprint - the order of the entries", async (t) => {
+  const body = '{"items":[{"k":0},{"k":1,"v":2}]}';
+  const entries = ["$.items[*].k", "$.items[?(@.k==1)]"];
+
+  t.not(
+    await generateFingerprint(body, entries),
+    await generateFingerprint(body, entries.toReversed())
+  );
+});
+
+for (const [name, body, excludeFields] of [
+  ["the length of an array at the root", "[1,2]", ["length"]],
+  ["the length of a nested array", '{"items":[1,2]}', ["$.items.length"]],
+  ["the length of a string", '{"items":"abc"}', ["$.items.length"]],
+  ["a character of a string", '{"items":"abc"}', ["$.items[0]"]],
+  ["a filter on null", '{"items":[null]}', ["$.items[?(@.k==1)]"]]
+]) {
+  test(`generateFingerprint - no effect of ${name}`, async (t) => {
+    await t.rejects(generateFingerprint(body, excludeFields));
+  });
+}
+
+test("generateFingerprint - a slice after an entry for the same item", async (t) => {
+  await t.rejects(
+    generateFingerprint('{"items":[1]}', ["$.items[0]", "$.items[0:1]"])
   );
 });

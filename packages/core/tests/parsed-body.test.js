@@ -24,6 +24,7 @@ for (const [scenario, body, text] of [
   ["a string", "text", "text"],
   ["an empty string", "", ""],
   ["null", null, ""],
+  ["0", 0, ""],
   ["undefined", undefined, ""]
 ]) {
   test(`gives the text of ${scenario} that a parser read`, async (t) => {
