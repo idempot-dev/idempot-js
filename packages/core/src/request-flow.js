@@ -28,6 +28,7 @@ import {
   validateIdempotencyOptions
 } from "./validation.js";
 
+export { captureWebResponse } from "./capture-web-response.js";
 export { createParsedBodyReader } from "./parsed-body.js";
 
 /**

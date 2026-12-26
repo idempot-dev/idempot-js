@@ -38,6 +38,7 @@ idempot-js/
 │   │   ├── src/
 │   │   │   ├── request-flow.js  # Request flow for all framework adapters
 │   │   │   ├── parsed-body.js   # Body text for adapters with a body parser
+│   │   │   ├── capture-web-response.js # Capture of a web Response
 │   │   │   ├── sql-store.js     # Tables and row conversion for the SQL stores
 │   │   │   ├── fingerprint.js   # Request fingerprinting
 │   │   │   ├── validation.js    # Key validation & conflict detection
@@ -96,6 +97,8 @@ Makes all decisions about a request: whether idempotency applies, whether the ke
 An adapter imports it from `@idempot/core/request-flow`. This path is internal, and its interface can change in each release. For the reason, see [Request Flow in Core](#request-flow-in-core).
 
 The same path exports `createParsedBodyReader`, for a framework that parses the body before the middleware runs. It gives the text of the body, and logs a warning if the client sent a body that no parser read.
+
+It also exports `captureWebResponse`, for a framework that uses the web `Response`. It gives the status, the headers and the body bytes for `complete`, and the body of the response stays readable.
 
 ### sql-store.js
 
@@ -493,6 +496,7 @@ With apple/container, the containers use arm64 architecture (native to Apple Sil
 3. If `begin` gives a promise, wait for it. In a framework such as Express, do not use `await` for an outcome that is not a promise, because a later body parser can then lose the body
 4. Do what the outcome tells the adapter, and obey the rule in [Request Flow in Core](#request-flow-in-core)
 5. Capture the status, the headers and the body bytes of the handler's response for `complete`
+   - For a web `Response`, use `captureWebResponse`. For a Node `ServerResponse`, use `captureNodeResponse`
 6. Expose `circuit` for monitoring
 7. Run the shared tests with `runAdapterTests()`, and write integration tests
 
