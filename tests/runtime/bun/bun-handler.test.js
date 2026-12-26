@@ -1,7 +1,9 @@
+import { serve } from "bun";
 import { expect, test } from "bun:test";
 import { RACE_KEY } from "../../../packages/core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
+  createRecordingStore,
   trackCompletion,
   TEST_COOKIES,
   replayTestStores
@@ -93,3 +95,63 @@ for (const [name, { status, body, type }] of Object.entries({
     expect(await replay.bytes()).toEqual(await first.bytes());
   });
 }
+
+/**
+ * Send a request to a handler that `Bun.serve` calls for `/orders/:id`, and
+ * get the text of the response.
+ */
+async function sendToRoute(handler, { headers, body }) {
+  const server = serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    routes: { "/orders/:id": handler }
+  });
+  try {
+    const res = await fetch(new URL("/orders/7", server.url), {
+      method: "POST",
+      headers: { Cookie: "session=abc", ...headers },
+      body
+    });
+    return await res.text();
+  } finally {
+    await server.stop(true);
+  }
+}
+
+for (const [name, headers, expected] of [
+  [
+    "a claimed key",
+    { "Idempotency-Key": RACE_KEY },
+    { id: null, session: null, address: null }
+  ],
+  ["a missing optional key", {}, { id: "7", session: "abc", address: null }]
+]) {
+  test(`gives the handler the params, the cookies and the server for ${name}`, async () => {
+    const { store } = createRecordingStore();
+    const handler = idempotency({ store, required: false })((req, server) =>
+      Response.json({
+        id: req.params?.id ?? null,
+        session: req.cookies?.get("session") ?? null,
+        address: server?.requestIP(req)?.address ?? null
+      })
+    );
+
+    const text = await sendToRoute(handler, { headers, body: "{}" });
+    expect(JSON.parse(text)).toEqual(expected);
+  });
+}
+
+test("gives the handler the bytes of a binary body", async () => {
+  const { store } = createRecordingStore();
+  let received;
+  const handler = idempotency({ store })(async (req) => {
+    received = Buffer.from(await req.arrayBuffer()).toString("hex");
+    return new Response();
+  });
+
+  await sendToRoute(handler, {
+    headers: { "Idempotency-Key": RACE_KEY },
+    body: Buffer.from("fffe0080", "hex")
+  });
+  expect(received).toBe("efbfbdefbfbd00efbfbd");
+});

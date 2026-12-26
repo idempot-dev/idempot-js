@@ -190,7 +190,6 @@ test("bun - non-key-exists error from startProcessing stays 503", async (t) => {
   t.equal(res.status, 503, "unrelated store error stays a 503");
 });
 
-/** A request with a body that shows if the adapter read it. */
 function requestWithBody({ method = "POST", key, body = "{}" }) {
   return new Request("http://localhost/test", {
     method,
@@ -200,7 +199,7 @@ function requestWithBody({ method = "POST", key, body = "{}" }) {
   });
 }
 
-for (const [name, request, bodyUsed] of [
+for (const [name, request, expected] of [
   ["reads the body for a valid key", { key: RACE_KEY }, true],
   ["does not read the body for an invalid key", { key: "short" }, false],
   ["does not read the body without an optional key", {}, false],
@@ -216,9 +215,18 @@ for (const [name, request, bodyUsed] of [
       () => new Response()
     );
 
-    const req = requestWithBody(request);
-    await handler(req);
-    t.equal(req.bodyUsed, bodyUsed);
+    let isRead = false;
+    const body = new ReadableStream(
+      {
+        pull: (controller) => {
+          isRead = true;
+          controller.close();
+        }
+      },
+      { highWaterMark: 0 }
+    );
+    await handler(requestWithBody({ ...request, body }));
+    t.equal(isRead, expected);
   });
 }
 
