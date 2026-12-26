@@ -248,6 +248,21 @@ for (const [name, body] of [
   });
 }
 
+test("bun - different binary bodies have the same fingerprint", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const handler = idempotency({ store })(() => new Response());
+
+  for (const hex of ["08c801", "08c901"]) {
+    const body = Buffer.from(hex, "hex");
+    await handler(requestWithBody({ key: RACE_KEY, body }));
+  }
+  const [first, second] = calls
+    .filter(([method]) => method === "lookup")
+    .map(([, , fingerprint]) => fingerprint);
+  t.type(first, "string");
+  t.equal(first, second);
+});
+
 test("bun - does not save an error from the handler", async (t) => {
   const { store, calls } = createRecordingStore();
   const handlerError = new Error("handler failed");
