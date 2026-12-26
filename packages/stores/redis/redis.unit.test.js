@@ -13,20 +13,6 @@ import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
 const RACE_KEY = "race-key-12345678901234567890";
 const RACE_FP = "race-fp-12345678901234567890";
 
-test("RedisIdempotencyStore - startProcessing on existing key throws IdempotencyKeyExistsError", async (t) => {
-  const client = createFakeRedisClient();
-  const store = new RedisIdempotencyStore({ client });
-
-  await store.startProcessing(RACE_KEY, RACE_FP, 60000);
-
-  await t.rejects(
-    store.startProcessing(RACE_KEY, RACE_FP, 60000),
-    IdempotencyKeyExistsError,
-    "loser should reject with IdempotencyKeyExistsError"
-  );
-  t.end();
-});
-
 test("RedisIdempotencyStore - loser does not overwrite winner's record", async (t) => {
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client });

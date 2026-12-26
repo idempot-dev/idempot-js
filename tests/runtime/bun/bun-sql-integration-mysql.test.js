@@ -11,8 +11,7 @@ import {
   generateIdempotencyKey,
   generateTestId,
   makeRequest,
-  recordCreates,
-  testRowCounts
+  recordCreates
 } from "./shared/bun-sql-integration.js";
 
 // The dev containers publish MySQL on 3307, while CI uses the default, so the
@@ -60,8 +59,6 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     await mysqlConnection.end();
     server.close();
   });
-
-  testRowCounts(() => store);
 
   runStoreTests({
     name: "bun-sql mysql",

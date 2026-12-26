@@ -71,17 +71,6 @@ test("MysqlIdempotencyStore - uses batched lookup when pool supports multiple st
   t.end();
 });
 
-test("MysqlIdempotencyStore - finds the key and the fingerprint in different rows", async (t) => {
-  const store = new MysqlIdempotencyStore({ pool: createFakeMysqlPool() });
-  t.teardown(() => store.close());
-  await store.startProcessing("key-1", "fp-1", 60000);
-  await store.startProcessing("key-2", "fp-2", 60000);
-
-  const { byKey, byFingerprint } = await store.lookup("key-2", "fp-1");
-  t.equal(byKey.key, "key-2");
-  t.equal(byFingerprint.key, "key-1");
-});
-
 test("MysqlIdempotencyStore - expiresAt with a pool that returns large numbers as strings", async (t) => {
   const pool = createFakeMysqlPool();
   const store = new MysqlIdempotencyStore({ pool });
@@ -95,29 +84,6 @@ test("MysqlIdempotencyStore - expiresAt with a pool that returns large numbers a
 
   const { byKey } = await store.lookup("key", "fp");
   t.equal(byKey.expiresAt, 9999999999999);
-});
-
-test("MysqlIdempotencyStore - does not return expired records", async (t) => {
-  const pool = createFakeMysqlPool();
-  const store = new MysqlIdempotencyStore({ pool });
-
-  // Negative TTL inserts an already-expired record; the purge may reclaim
-  // it and the expiry guard must hide it either way.
-  await store.startProcessing("expired-key", "expired-fp", -1000);
-
-  const byKey = await store.lookup("expired-key", "other-fp");
-  t.equal(byKey.byKey, null, "expired record should not be found by key");
-
-  await store.startProcessing("expired-key-2", "expired-fp-2", -1000);
-  const byFingerprint = await store.lookup("other-key", "expired-fp-2");
-  t.equal(
-    byFingerprint.byFingerprint,
-    null,
-    "expired record should not be found by fingerprint"
-  );
-
-  await store.close();
-  t.end();
 });
 
 test("MysqlIdempotencyStore - does not return an expired record the purge could not reclaim", async (t) => {
@@ -179,23 +145,6 @@ test("MysqlIdempotencyStore - close calls pool.end", async (t) => {
   t.end();
 });
 
-test("MysqlIdempotencyStore - startProcessing on existing key throws IdempotencyKeyExistsError", async (t) => {
-  const { IdempotencyKeyExistsError } = await import("@idempot/core");
-  const pool = createFakeMysqlPool();
-  const store = new MysqlIdempotencyStore({ pool });
-
-  await store.startProcessing("dup-key", "fp-1", 60000);
-
-  await t.rejects(
-    store.startProcessing("dup-key", "fp-2", 60000),
-    IdempotencyKeyExistsError,
-    "duplicate insert should throw IdempotencyKeyExistsError"
-  );
-
-  await store.close();
-  t.end();
-});
-
 test("MysqlIdempotencyStore - startProcessing propagates non-constraint driver errors", async (t) => {
   const pool = createFakeMysqlPool();
   const store = new MysqlIdempotencyStore({ pool });
@@ -225,47 +174,6 @@ test("MysqlIdempotencyStore - startProcessing translates message-only duplicate 
     store.startProcessing("key", "fp", 60000),
     IdempotencyKeyExistsError,
     "message-only duplicate errors should be translated"
-  );
-
-  await store.close();
-  t.end();
-});
-
-test("MysqlIdempotencyStore - startProcessing reclaims an expired row for the same key", async (t) => {
-  const { IdempotencyKeyExistsError } = await import("@idempot/core");
-  const pool = createFakeMysqlPool();
-  const store = new MysqlIdempotencyStore({ pool });
-
-  pool.__store.set("stale-key", {
-    key: "stale-key",
-    fingerprint: "old-fp",
-    status: "complete",
-    response_status: 200,
-    response_headers: "{}",
-    response_body: "old",
-    expires_at: Date.now() - 1000
-  });
-
-  // Different fingerprint: an expired row must be reclaimable regardless of
-  // the old payload, exactly like a purged row would be.
-  await store.startProcessing("stale-key", "new-fp", 60000);
-
-  t.ok(pool.__store.has("stale-key"), "row should exist");
-  const record = pool.__store.get("stale-key");
-  t.equal(record.status, "processing", "reclaimed row must be processing");
-  t.equal(
-    record.fingerprint,
-    "new-fp",
-    "reclaimed row carries the new fingerprint"
-  );
-  t.equal(record.response_status, null, "stale response must be cleared");
-  t.equal(record.response_body, null, "stale response body must be cleared");
-
-  // A live row must still be a conflict: the reclaim only touches expired rows.
-  await t.rejects(
-    store.startProcessing("stale-key", "other-fp", 60000),
-    IdempotencyKeyExistsError,
-    "live row must still raise IdempotencyKeyExistsError"
   );
 
   await store.close();

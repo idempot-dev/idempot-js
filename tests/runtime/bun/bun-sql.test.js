@@ -70,24 +70,6 @@ describe("BunSqlIdempotencyStore", () => {
     store = new BunSqlIdempotencyStore("sqlite://:memory:");
   });
 
-  describe("initialization", () => {
-    test("creates store with default path", async () => {
-      const defaultStore = new BunSqlIdempotencyStore();
-      expect(defaultStore).toBeDefined();
-      await defaultStore.close();
-    });
-
-    test("creates store with custom connection string", async () => {
-      const customStore = new BunSqlIdempotencyStore(":memory:");
-      expect(customStore).toBeDefined();
-      await customStore.close();
-    });
-
-    test("creates store with memory database", () => {
-      expect(store).toBeDefined();
-    });
-  });
-
   describe("database type", () => {
     test.each([
       ["postgres://u:p@h/app", ["PostgreSQL"]],
@@ -307,41 +289,6 @@ describe("BunSqlIdempotencyStore", () => {
   });
 
   describe("lookup", () => {
-    test("returns null for non-existent key", async () => {
-      const result = await store.lookup("non-existent", "fingerprint123");
-
-      expect(result.byKey).toBeNull();
-      expect(result.byFingerprint).toBeNull();
-    });
-
-    test("finds record by key after insert", async () => {
-      await store.startProcessing("key1", "fp1", 60000);
-
-      const result = await store.lookup("key1", "fp1");
-
-      expect(result.byKey).not.toBeNull();
-      expect(result.byKey.key).toBe("key1");
-      expect(result.byKey.fingerprint).toBe("fp1");
-      expect(result.byKey.status).toBe("processing");
-    });
-
-    test("finds record by fingerprint", async () => {
-      await store.startProcessing("key1", "fp1", 60000);
-
-      const result = await store.lookup("different-key", "fp1");
-
-      expect(result.byFingerprint).not.toBeNull();
-      expect(result.byFingerprint.fingerprint).toBe("fp1");
-    });
-
-    test("cleans up expired records during lookup", async () => {
-      await store.startProcessing("expired-key", "fp1", -1000);
-
-      const result = await store.lookup("expired-key", "fp1");
-
-      expect(result.byKey).toBeNull();
-    });
-
     test("does not return an expired record the purge could not reclaim", async () => {
       // More expired rows than the LIMIT 10 purge can reclaim, with the
       // target expiring last so it survives; only the guard can hide it.
@@ -360,30 +307,9 @@ describe("BunSqlIdempotencyStore", () => {
       const byFingerprint = await store.lookup("other-key", "target-fp");
       expect(byFingerprint.byFingerprint).toBeNull();
     });
-
-    test("does not return expired records by fingerprint", async () => {
-      // Negative TTL inserts an already-expired record; the purge may
-      // reclaim it and the expiry guard must hide it either way.
-      await store.startProcessing("expired-key", "expired-fp", -1000);
-
-      const result = await store.lookup("other-key", "expired-fp");
-
-      expect(result.byKey).toBeNull();
-      expect(result.byFingerprint).toBeNull();
-    });
   });
 
   describe("startProcessing", () => {
-    test("creates processing record", async () => {
-      await store.startProcessing("key1", "fp1", 60000);
-
-      const result = await store.lookup("key1", "fp1");
-
-      expect(result.byKey).not.toBeNull();
-      expect(result.byKey.status).toBe("processing");
-      expect(result.byKey.response).toBeUndefined();
-    });
-
     test("stores correct expiration time", async () => {
       const ttlMs = 60000;
       const beforeTime = Date.now() + ttlMs;
@@ -397,81 +323,12 @@ describe("BunSqlIdempotencyStore", () => {
       expect(result.byKey.expiresAt).toBeLessThanOrEqual(afterTime);
     });
 
-    test("throws IdempotencyKeyExistsError on duplicate key", async () => {
-      await store.startProcessing("dup-key", "fp1", 60000);
-
-      await expect(
-        store.startProcessing("dup-key", "fp2", 60000)
-      ).rejects.toThrow("Idempotency key already exists: dup-key");
-    });
-
-    test("reclaims an expired row for the same key", async () => {
-      await store.startProcessing("stale-key", "old-fp", 60000);
-      await store.complete("stale-key", {
-        status: 200,
-        headers: {},
-        body: "old"
-      });
-
-      // Force the record to look expired.
-      store.db
-        .prepare("UPDATE idempotency_records SET expires_at = ? WHERE key = ?")
-        .run(Date.now() - 1000, "stale-key");
-
-      // Different fingerprint: an expired row must be reclaimable regardless
-      // of the old payload, exactly like a purged row would be.
-      await store.startProcessing("stale-key", "new-fp", 60000);
-
-      const result = await store.lookup("stale-key", "new-fp");
-      expect(result.byKey).not.toBeNull();
-      expect(result.byKey.status).toBe("processing");
-      expect(result.byKey.fingerprint).toBe("new-fp");
-      expect(result.byKey.response).toBeUndefined();
-
-      // A live row must still be a conflict.
-      await expect(
-        store.startProcessing("stale-key", "other-fp", 60000)
-      ).rejects.toThrow("Idempotency key already exists: stale-key");
-    });
-
     test("propagates non-constraint driver errors unchanged", async () => {
       // A NOT NULL violation (fingerprint undefined) is not a duplicate-key
       // constraint; it must propagate rather than be translated to 409.
       await expect(
         store.startProcessing("fresh-key", undefined, 60000)
       ).rejects.toThrow(/NOT NULL/);
-    });
-  });
-
-  describe("complete", () => {
-    test("updates record to complete with response", async () => {
-      await store.startProcessing("key1", "fp1", 60000);
-
-      await store.complete("key1", {
-        status: 201,
-        headers: { "content-type": "application/json" },
-        body: '{"id":"123"}'
-      });
-
-      const result = await store.lookup("key1", "fp1");
-
-      expect(result.byKey.status).toBe("complete");
-      expect(result.byKey.response).not.toBeUndefined();
-      expect(result.byKey.response.status).toBe(201);
-      expect(result.byKey.response.headers).toEqual({
-        "content-type": "application/json"
-      });
-      expect(result.byKey.response.body).toBe('{"id":"123"}');
-    });
-
-    test("throws error for non-existent key", async () => {
-      await expect(
-        store.complete("non-existent", {
-          status: 200,
-          headers: {},
-          body: ""
-        })
-      ).rejects.toThrow("No record found for key: non-existent");
     });
   });
 
@@ -1055,41 +912,7 @@ describe("BunSqlIdempotencyStore", () => {
     });
   });
 
-  describe("close", () => {
-    test("closes database connection", () => {
-      const tempStore = new BunSqlIdempotencyStore("sqlite://:memory:");
-
-      expect(() => tempStore.close()).not.toThrow();
-    });
-  });
-
   describe("behavior parity with SqliteIdempotencyStore", () => {
-    test("handles complex response data", async () => {
-      await store.startProcessing("key1", "fp1", 60000);
-
-      const complexResponse = {
-        status: 201,
-        headers: {
-          "content-type": "application/json",
-          "x-custom-header": "value",
-          "cache-control": "no-cache"
-        },
-        body: JSON.stringify({
-          id: "order-123",
-          items: [{ name: "widget", qty: 5 }],
-          total: 100.5
-        })
-      };
-
-      await store.complete("key1", complexResponse);
-
-      const result = await store.lookup("key1", "fp1");
-
-      expect(result.byKey.response.status).toBe(201);
-      expect(result.byKey.response.headers).toEqual(complexResponse.headers);
-      expect(result.byKey.response.body).toBe(complexResponse.body);
-    });
-
     test("handles multiple concurrent operations", async () => {
       const operations = [];
 
