@@ -73,3 +73,17 @@ test("markdown-formatter - include idempotency_key when present", (t) => {
   t.ok(result.includes('idempotency_key: "my-key-123"'));
   t.end();
 });
+
+test("markdown-formatter - a key with quotes and a backslash", (t) => {
+  const result = formatAsMarkdown({
+    type: "https://example.com/probs/conflict",
+    title: "Conflict",
+    status: 409,
+    instance: "urn:uuid:test-abc",
+    retryable: false,
+    idempotency_key: '"my-key\\123"'
+  });
+
+  t.match(result, 'idempotency_key: ""my-key\\123""\n');
+  t.end();
+});
