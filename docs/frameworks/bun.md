@@ -100,6 +100,30 @@ Bun.serve({
 });
 ```
 
+## Errors in the Handler
+
+If the handler throws an error, the wrapper does not save a response. Bun sends its error response to the client. Retries with the same key get a `409` until the record expires, by default after 24 hours.
+
+To give retries the same error response, catch the error in the handler and return a response:
+
+```javascript
+Bun.serve({
+  routes: {
+    "/orders": withIdempotency(async (req) => {
+      try {
+        const order = await createOrder(await req.json());
+        return Response.json(order, { status: 201 });
+      } catch (error) {
+        console.error(error);
+        return Response.json({ error: "Order failed" }, { status: 500 });
+      }
+    })
+  }
+});
+```
+
+The wrapper saves this response and replays it. Until the record expires, the handler does not run again for the same key.
+
 ## Circuit Breaker
 
 The wrapper exposes the underlying circuit breaker for monitoring:
