@@ -32,14 +32,15 @@ See `proposal.md` for the motivation. These facts come from probes on Node 24.20
 
 ### 1. Find all matches first, then delete
 
-For a body that is an object or an array, the code first finds the matches of all JSONPaths in the unmodified body, with `resultType: "all"` and `ignoreEvalErrors: true`. It then deletes the fields at the root and the matches with `Reflect.deleteProperty`. It skips a match if its parent is not an object, or if it has no `parentProperty`, as for `$.items~`.
+For a body that is an object or an array, the code first finds the matches of all JSONPaths in the unmodified body, with `ignoreEvalErrors: true`. It searches two times, with `resultType: "parent"` and with `resultType: "parentProperty"`, and the two results have the same order. It then deletes the fields at the root and the matches with `Reflect.deleteProperty`. It skips a match if its parent is not an object, or if it has no `parentProperty`, as for `$.items~`.
 
 No search sees a hole, so the order of the entries has no effect. The first item and the `length` of an array need no special case. All other bodies have no fields, so `excludeFields` has no effect on them.
 
-In a prototype, 5,000 random combinations of bodies and entries caused no error. With four entries and a body of approximately 400 bytes, a fingerprint took 22 to 25 µs. The current code took 18 to 24 µs.
+In a prototype, 5,000 random combinations of bodies and entries caused no error. With four entries and a small body, a fingerprint took 18 µs, and 15 µs before the change.
 
 Alternatives:
 
+- One search with `resultType: "all"`. It also makes the path of each match, which takes quadratic time for nested matches. With `$..a` and a body of 96 kB, it took 3.7 seconds, and the two searches took 0.3 seconds.
 - Delete in the callback with `Reflect.deleteProperty`. A later filter or slice then fails on the hole, also for configurations that work today.
 - Write `null` in place of an excluded item. The order of the entries then still has an effect.
 
@@ -100,6 +101,8 @@ The new tests go in before the fixes and pass on the current code. They pin the 
 
 - [Fingerprints change for some users at the upgrade] → Only a wildcard, a slice, a filter, or entries whose order had an effect can change a fingerprint. During a rolling upgrade, old and new instances also disagree on such a body. The commit message and the documentation say this.
 - [A filter with a mistake that is not a syntax error, for example an unknown function, now excludes nothing without an error] → The documentation says that a filter that fails does not match.
+- [A search with `$..` goes through all of the body, also through excluded fields] → A body with too many nested levels in an excluded field can get a `400`. The old code accepted it if the entry for that field came first. Only a body with some thousands of levels is affected.
+- [A script expression such as `$.a[(@.length-1)]` still causes an error for an empty array] → The documentation says not to use it, and gives `$.a[-1:]`.
 - [The runtime changes the text of the error] → The client gets a `500` again, as it does today. A test on Node and a test on Bun fail in that case.
 - [The limit depends on the stack that is already in use] → The same body can get a `400` at one time and be accepted at a different time. No key is claimed for a `400`, so a retry is safe.
 - [A `toJSON` method of the application never ends its recursion] → The client gets the `400`, although the application has the fault. This hides an error, but only for an application that fails on each such request.

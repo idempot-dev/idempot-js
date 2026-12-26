@@ -64,7 +64,7 @@ The fingerprint SHALL use the JavaScript value of a JSON number. Numbers that be
 
 ### Requirement: Excluded fields do not change the fingerprint
 
-If an entry of `excludeFields` matches a field of an object, the fingerprint SHALL be the same as without that field. An entry without the prefix `$.` matches a field at the root of the body. An entry with that prefix is a JSONPath. The order of the entries SHALL NOT change the fingerprint.
+If an entry of `excludeFields` matches a field of an object, the fingerprint SHALL be the same as without that field. An entry without the prefix `$.` matches a field at the root of the body. An entry with that prefix is a JSONPath. An empty entry has no effect. A filter applies to the original body, also to fields that other entries exclude. The order of the entries SHALL NOT change the fingerprint.
 
 #### Scenario: Field at the root
 
