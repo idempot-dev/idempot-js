@@ -33,7 +33,6 @@ export { createParsedBodyReader } from "./parsed-body.js";
 
 /**
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
- * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
@@ -159,7 +158,7 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
  *
  * This module is internal: only the adapters of idempot-js use it, and it can
  * change in each release.
- * @param {IdempotencyOptions & { store: IdempotencyStore }} options
+ * @param {IdempotencyOptions} options
  * @returns {{begin: (request: FlowRequest) => FlowOutcome | Promise<FlowOutcome>, circuit: IdempotencyCircuit}}
  * @throws {Error} if there is no store or an option is invalid
  */

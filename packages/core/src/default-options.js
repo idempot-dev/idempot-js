@@ -10,7 +10,7 @@ import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
  * @property {boolean} [required] - Whether the Idempotency-Key header is required for all requests
  * @property {number} [ttlMs] - Time-to-live in milliseconds for idempotency records
  * @property {string[]} [excludeFields] - Body fields to exclude when generating the request fingerprint
- * @property {IdempotencyStore} [store] - The storage backend for persisting idempotency records
+ * @property {IdempotencyStore} store - The storage backend for persisting idempotency records
  * @property {number} [maxKeyLength] - Maximum allowed length for the Idempotency-Key header value
  * @property {number} [minKeyLength] - Minimum allowed length for the Idempotency-Key header value (default: 21)
  * @property {ResilienceOptions} [resilience] - Circuit breaker and retry configuration for store operations
