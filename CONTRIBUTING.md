@@ -89,6 +89,9 @@ pnpm run test:container:exec pnpm verify
 their ports in `REDIS_PORT`, `POSTGRES_PORT` and `MYSQL_PORT`. To use a different
 server, set its variable. If you set all three, no container starts.
 
+The tap, Cucumber and Bun suites run at the same time. The first suite that fails
+stops the others.
+
 `pnpm verify:fast` runs only the static checks and needs no services.
 
 The git hooks use neither in full. `pre-commit` runs lint-staged plus a fast unit
