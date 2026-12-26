@@ -6,6 +6,8 @@ This project maintains high code quality through automated checks that run on ev
 
 ### Automatic Checks
 
+`pnpm install` enables the git hooks. CI sets `HUSKY=0`, which prevents this.
+
 **Pre-commit hook** — runs automatically on every `git commit`:
 
 - `lint-staged` formats and lints staged files (ESLint + Prettier)
