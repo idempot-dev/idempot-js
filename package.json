@@ -78,7 +78,7 @@
     "example:redis": "node examples/redis-app.js",
     "example:bun": "bun run examples/bun-basic-app.js",
     "example:bun:sqlite": "bun run examples/bun-sql-app.js",
-    "test:bun": "bun test tests/runtime/bun/",
+    "test:bun": "bun test --parallel tests/runtime/bun/",
     "test:bun:coverage": "bun test tests/runtime/bun/ --coverage",
     "test:integration": "./scripts/container.sh exec pnpm run test:integration:run",
     "test:integration:run": "node tests/integration/shared/prereqs.js && tap --disable-coverage tests/integration/",
