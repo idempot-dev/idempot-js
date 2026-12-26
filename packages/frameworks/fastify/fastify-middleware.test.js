@@ -324,7 +324,7 @@ runAdapterTests({
       teardown: async () => {}
     };
   },
-  createMiddleware: (options) => idempotency(options),
+  createMiddleware: idempotency,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" })
 });
 
@@ -857,7 +857,7 @@ test("fastify - the handler can read a multipart file after a claim", async (t) 
 
 runDisconnectTests({
   name: "fastify",
-  createMiddleware: (options) => idempotency(options),
+  createMiddleware: idempotency,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
   listen: async (middleware, handler) => {
     const app = Fastify();
