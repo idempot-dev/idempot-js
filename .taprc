@@ -12,4 +12,4 @@ exclude:
   - "**/node_modules/**"
   - "**/shared/*.js"
   - "tests/integration/shared/"
-  - "tests/runtime/bun/bun-sql-integration.test.js"
+  - "tests/runtime/bun/bun-sql-integration-*.test.js"

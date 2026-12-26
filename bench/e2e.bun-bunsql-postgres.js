@@ -10,7 +10,7 @@ let schemaCounter = 0;
 /**
  * Create a store in a fresh, uniquely named schema so each phase (warmup
  * and timed) starts with an empty table. The schema is pre-created via
- * pg (same as tests/runtime/bun/bun-sql-integration.test.js) and handed
+ * pg (same as tests/runtime/bun/bun-sql-integration-postgres.test.js) and handed
  * to the store through the connection string's search_path.
  */
 async function createStore() {
