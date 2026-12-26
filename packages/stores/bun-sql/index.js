@@ -18,16 +18,13 @@ import {
   toClaimError,
   toRecord
 } from "@idempot/core/sql-store";
-import { StoreSetup } from "@idempot/core/store-setup";
+import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
 const POSTGRES_SCHEME = /^\s*postgres(ql)?:\/\//i;
 const MYSQL_SCHEME = /^\s*(mysql2?|mariadb):\/\//i;
 const SERVER_ADDRESS = /^(?!\s*(sqlite|file):)[^/]*@/i;
 
-// Shorter than the limit of the setup (5 seconds), so that attempts without a
-// reply leave the pool first.
-const CONNECT_TIMEOUT_SECONDS = 4;
 const CONNECT_TIMEOUT_OPTIONS = [
   "connectionTimeout",
   "connection_timeout",
@@ -117,7 +114,7 @@ export class BunSqlIdempotencyStore {
       (name) => options[name] !== undefined
     )
       ? options
-      : { ...options, connectionTimeout: CONNECT_TIMEOUT_SECONDS };
+      : { ...options, connectionTimeout: CONNECT_TIMEOUT_MS / 1000 };
 
     if (this.isSqlite) {
       if (SERVER_ADDRESS.test(connectionString)) {
