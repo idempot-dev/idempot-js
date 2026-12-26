@@ -166,7 +166,7 @@ These functions return an [RFC 9457](https://datatracker.ietf.org/doc/html/rfc94
 | Export                               | Description                                                                                    |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
 | `selectResponseFormat(acceptHeader)` | Returns the media type for an error response. The default is `application/problem+json`.       |
-| `parseAcceptHeader(acceptHeader)`    | Returns a list of `{ type, q }`, with the highest `q` first.                                   |
+| `parseAcceptHeader(acceptHeader)`    | Returns a list of `{ type, q }`, with the highest `q` first. The types are in lower case.      |
 | `SUPPORTED_FORMATS`                  | The supported media types: `application/problem+json`, `application/json` and `text/markdown`. |
 | `formatAsMarkdown(problem)`          | Converts a problem object to Markdown with YAML frontmatter.                                   |
 

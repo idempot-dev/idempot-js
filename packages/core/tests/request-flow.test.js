@@ -336,6 +336,17 @@ for (const [name, flowRequest, problem] of [
   });
 }
 
+test("begin - sends the problem if the client accepts no format", (t) => {
+  const { begin } = createRequestFlow({ store: createRecordingStore().store });
+
+  assertProblem(
+    t,
+    begin(withoutKey({ accept: "*/*;q=0" })),
+    PROBLEMS.missingKey
+  );
+  t.end();
+});
+
 test("begin - the errorFormatter cannot change the status", async (t) => {
   const { begin } = createRequestFlow({
     store: createRecordingStore().store,

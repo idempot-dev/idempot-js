@@ -14,7 +14,8 @@ export const SUPPORTED_FORMATS = [
 /**
  * Parse Accept header into sorted list of media types with q-values
  * @param {string} acceptHeader - The Accept header value
- * @returns {Array<{type: string, q: number}>} Sorted by q descending
+ * @returns {Array<{type: string, q: number}>} Sorted by q descending. The types
+ *   are in lower case. A type with `q: 0` is not acceptable to the client.
  */
 export function parseAcceptHeader(acceptHeader) {
   if (!acceptHeader || acceptHeader.trim() === "") {
@@ -23,13 +24,13 @@ export function parseAcceptHeader(acceptHeader) {
 
   const types = acceptHeader.split(",").map((part) => {
     const [type, ...params] = part.trim().split(";");
-    const typeClean = type.trim();
+    const typeClean = type.trim().toLowerCase();
 
     // Parse q-value, default to 1.0
     let q = 1;
     for (const param of params) {
       const [key, value] = param.trim().split("=");
-      if (key.trim() === "q" && value) {
+      if (key.trim().toLowerCase() === "q" && value) {
         const qValue = parseFloat(value.trim());
         if (!isNaN(qValue) && qValue >= 0 && qValue <= 1) {
           q = qValue;
@@ -45,39 +46,37 @@ export function parseAcceptHeader(acceptHeader) {
 }
 
 /**
- * Select best response format based on Accept header
+ * The media ranges that match a format, most specific first
+ * @param {string} format
+ * @returns {string[]}
+ */
+function rangesFor(format) {
+  return [format, `${format.split("/")[0]}/*`, "*/*"];
+}
+
+/**
+ * Select the response format with the rules of RFC 9110, section 12.5.1: the
+ * most specific media range that matches a format gives its weight.
  * @param {string} acceptHeader - The Accept header value
- * @returns {string} Selected format
+ * @returns {string} The default, if the client accepts no supported format
  */
 export function selectResponseFormat(acceptHeader) {
-  const parsed = parseAcceptHeader(acceptHeader);
+  const accepted = parseAcceptHeader(acceptHeader);
+  const weights = SUPPORTED_FORMATS.map((format) => {
+    const [mostSpecific] = rangesFor(format).flatMap(
+      // The highest weight comes first, also for a repeated media range.
+      (range) => accepted.find(({ type }) => type === range) ?? []
+    );
+    return mostSpecific?.q ?? 0;
+  });
+  const highest = Math.max(...weights);
+  const best = SUPPORTED_FORMATS.filter((_, i) => weights[i] === highest);
 
-  if (parsed.length === 0) {
-    return "application/problem+json";
-  }
-
-  // Check each preferred type in order
-  for (const { type } of parsed) {
-    // Wildcard fallback
-    if (type === "*/*") {
-      return "application/problem+json";
-    }
-
-    // Direct match
-    if (SUPPORTED_FORMATS.includes(type)) {
-      return type;
-    }
-
-    // Check for type/* wildcard (e.g., application/*)
-    if (type.endsWith("/*")) {
-      const prefix = type.slice(0, -1);
-      const match = SUPPORTED_FORMATS.find((fmt) => fmt.startsWith(prefix));
-      if (match) {
-        return match;
-      }
-    }
-  }
-
-  // No match found, use default
-  return "application/problem+json";
+  // For the same weight, the first media range in the header decides.
+  const [selected] = accepted
+    .filter(({ q }) => q > 0 && q === highest)
+    .flatMap(({ type }) =>
+      best.filter((format) => rangesFor(format).includes(type))
+    );
+  return selected ?? "application/problem+json";
 }
