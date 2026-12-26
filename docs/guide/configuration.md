@@ -24,8 +24,8 @@ An unknown option causes an error when you create the middleware, also in `resil
 | `store`          | `IdempotencyStore` | **required**          | Storage backend for persisting idempotency records                   |
 | `required`       | `boolean`          | `true`                | Whether requests must include an `Idempotency-Key` header            |
 | `ttlMs`          | `number`           | `86400000` (24 hours) | Time-to-live in milliseconds for idempotency records                 |
-| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys                          |
-| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys                          |
+| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255          |
+| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255          |
 | `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint       |
 | `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                              |
 | `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body |

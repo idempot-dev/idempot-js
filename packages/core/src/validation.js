@@ -13,7 +13,7 @@ const KNOWN_RESILIENCE_OPTIONS = Object.keys(DEFAULT_OPTIONS.resilience);
  * Bounds for the `minKeyLength` and `maxKeyLength` options. They limit what a
  * user can configure, and do not change when a default changes.
  */
-const LOWEST_MIN_KEY_LENGTH = 21;
+const LOWEST_KEY_LENGTH = 21;
 const HIGHEST_KEY_LENGTH = 255;
 
 /**
@@ -277,9 +277,9 @@ export function validateIdempotencyOptions(options = {}) {
   // Validate minKeyLength: integer within the bounds
   validateOptional(options, "minKeyLength", (v, name) => {
     validateInteger(v, name);
-    if (v < LOWEST_MIN_KEY_LENGTH) {
+    if (v < LOWEST_KEY_LENGTH) {
       throw new Error(
-        `${name} must be at least ${LOWEST_MIN_KEY_LENGTH} (nanoid default)`
+        `${name} must be at least ${LOWEST_KEY_LENGTH} (nanoid default)`
       );
     }
     if (v > HIGHEST_KEY_LENGTH) {
@@ -287,9 +287,12 @@ export function validateIdempotencyOptions(options = {}) {
     }
   });
 
-  // Validate maxKeyLength: integer up to the bound
+  // Validate maxKeyLength: integer within the bounds
   validateOptional(options, "maxKeyLength", (v, name) => {
     validateInteger(v, name);
+    if (v < LOWEST_KEY_LENGTH) {
+      throw new Error(`${name} must be at least ${LOWEST_KEY_LENGTH}`);
+    }
     if (v > HIGHEST_KEY_LENGTH) {
       throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
     }
