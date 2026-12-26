@@ -259,6 +259,16 @@ test("createPostgresIndexes - creates only the missing indexes", async (t) => {
   t.same(statements, [expiresAt]);
 });
 
+test("createPostgresIndexes - limits the wait of each statement for its lock", async (t) => {
+  const limits = [];
+  await createIndexes(t, {
+    create: async (_statement, lockTimeoutMs) => {
+      limits.push(lockTimeoutMs);
+    }
+  });
+  t.same(limits, [100, 100]);
+});
+
 test("createPostgresIndexes - logs the indexes that are still missing", async (t) => {
   const attempts = [];
   const { logs } = await createIndexes(t, {

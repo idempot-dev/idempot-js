@@ -35,10 +35,8 @@ const CONNECT_TIMEOUT_OPTIONS = [
   "connect_timeout"
 ];
 
-// The wait for the lock of an index blocks the writes of all instances, so keep
-// it well below the default store timeout of the middlewares (500 ms). Without
-// a limit, a blocked statement stays on the server after its connection closes.
-const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
+// The setup tries again after a lock error, so an attempt can be short.
+const TABLE_LOCK_TIMEOUT_MS = 100;
 
 // bun:sqlite is synchronous, so the wait for a lock blocks the event loop, and
 // the waits of concurrent operations add up. With this value, the three attempts
@@ -47,6 +45,17 @@ const POSTGRES_LOCK_LIMIT = "SET LOCAL lock_timeout = '100ms'; ";
 const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
+
+/**
+ * Limit the wait of a PostgreSQL statement for a lock. Without a limit, a
+ * blocked statement stays on the server after its connection closes.
+ * @param {string} statement
+ * @param {number} lockTimeoutMs
+ * @returns {string}
+ */
+function withLockLimit(statement, lockTimeoutMs) {
+  return `SET LOCAL lock_timeout = '${lockTimeoutMs}ms'; ${statement}`;
+}
 
 /**
  * @param {any} result - of a write on PostgreSQL or MySQL
@@ -288,9 +297,9 @@ export class BunSqlIdempotencyStore {
   #createPostgresIndexes(existing) {
     return createPostgresIndexes(existing, {
       table: "idempotency_records",
-      create: (statement) =>
+      create: (statement, lockTimeoutMs) =>
         this.#onSetupConnection((connection) =>
-          connection.unsafe(POSTGRES_LOCK_LIMIT + statement)
+          connection.unsafe(withLockLimit(statement, lockTimeoutMs))
         ),
       findIndexes: () =>
         this.#onSetupConnection((connection) =>
@@ -322,7 +331,10 @@ export class BunSqlIdempotencyStore {
   async #createPostgresTable(connection) {
     try {
       await connection.unsafe(
-        POSTGRES_LOCK_LIMIT + createPostgresTableSql("idempotency_records")
+        withLockLimit(
+          createPostgresTableSql("idempotency_records"),
+          TABLE_LOCK_TIMEOUT_MS
+        )
       );
     } catch (error) {
       // The table can exist here: another instance created it at the same

@@ -19,9 +19,6 @@ import { PreparedStatementPool } from "./prepared-statement-pool.js";
 const require = createRequire(import.meta.url);
 
 const SETUP_TIMEOUT_MS = 5000;
-// CREATE INDEX blocks the writes of all instances while it waits for its lock.
-// Keep the wait well below the store timeout of the middlewares (500 ms).
-const INDEX_LOCK_TIMEOUT_MS = 100;
 // pg.Pool closes a client whose query fails, so each new attempt costs a
 // connection.
 const TABLE_LOCK_TIMEOUT_MS = 1000;
@@ -276,7 +273,8 @@ export class PostgresIdempotencyStore {
     // instance tries again.
     void createPostgresIndexes(existing, {
       table: `${this.quotedSchemaIdentifier}.idempotency_records`,
-      create: (statement) => this.#create(statement, INDEX_LOCK_TIMEOUT_MS),
+      create: (statement, lockTimeoutMs) =>
+        this.#create(statement, lockTimeoutMs),
       findIndexes: () => this.#existingObjects(),
       isClosed: () => this.#closed
     });

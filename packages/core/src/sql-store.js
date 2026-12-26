@@ -216,6 +216,10 @@ function missingPostgresIndexes(existing) {
   })).filter(({ name }) => !existing.includes(name));
 }
 
+// The wait for the lock of an index blocks the writes of all instances, so keep
+// it well below the default store timeout of the middlewares (500 ms).
+const INDEX_LOCK_TIMEOUT_MS = 100;
+
 /**
  * Create the indexes that the table in PostgreSQL still needs, with one attempt
  * for each. If one of them is still missing after that, or if the store cannot
@@ -223,9 +227,9 @@ function missingPostgresIndexes(existing) {
  * @param {string[]} existing - names of the indexes that exist
  * @param {Object} options
  * @param {string} options.table - the name in SQL, as for createPostgresTableSql
- * @param {(statement: string) => Promise<any>} options.create - runs a CREATE
- *   INDEX statement. It must limit the wait for the lock, because that wait
- *   blocks the writes of all instances.
+ * @param {(statement: string, lockTimeoutMs: number) => Promise<any>} options.create -
+ *   runs a CREATE INDEX statement that waits for its lock for at most
+ *   `lockTimeoutMs`
  * @param {() => Promise<string[]>} options.findIndexes - gives the names of the
  *   indexes that exist now
  * @param {() => boolean} options.isClosed - nothing is logged if the store is
@@ -240,7 +244,10 @@ export async function createPostgresIndexes(
   // Without IF NOT EXISTS, which hides that another table uses the name.
   for (const { name, column } of missingPostgresIndexes(existing)) {
     try {
-      await create(`CREATE INDEX ${name} ON ${table}(${column})`);
+      await create(
+        `CREATE INDEX ${name} ON ${table}(${column})`,
+        INDEX_LOCK_TIMEOUT_MS
+      );
     } catch (error) {
       failure = error;
     }
