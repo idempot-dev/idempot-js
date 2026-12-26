@@ -231,12 +231,15 @@ for (const [version, createApp] of [
   ["4", express4],
   ["5", express]
 ]) {
-  for (const [name, thrown, message] of [
-    ["an error", new Error("cannot make JSON"), "cannot make JSON"],
-    // Express continues with the next handler if it gets no error.
-    ["a thrown undefined", undefined, "The idempotency middleware failed"]
+  // Express does not call the error handler for the last four values.
+  for (const thrown of [
+    new Error("cannot make JSON"),
+    undefined,
+    null,
+    "route",
+    "router"
   ]) {
-    test(`express - gives ${name} to the error handler of Express ${version}`, async (t) => {
+    test(`express - gives a thrown ${thrown} to the error handler of Express ${version}`, async (t) => {
       const app = createApp();
       app.use((req, _res, next) => {
         req.body = {
@@ -251,15 +254,18 @@ for (const [version, createApp] of [
         idempotency({ store: createRecordingStore().store }),
         (_req, res) => res.send("called the handler")
       );
+      let received;
       app.use((error, _req, res, _next) => {
-        res.status(500).send(error.message);
+        received = error;
+        res.status(500).end();
       });
       const { post, close } = await serve(app);
       t.teardown(close);
 
-      const { status, body } = await post(RACE_KEY);
+      const { status } = await post(RACE_KEY);
       t.equal(status, 500);
-      t.equal(body.toString(), message);
+      t.ok(received instanceof Error);
+      t.equal(thrown instanceof Error ? received : received?.cause, thrown);
     });
   }
 }

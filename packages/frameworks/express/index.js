@@ -66,7 +66,12 @@ export function idempotency(options) {
           captureNodeResponse(res, undefined, outcome.complete);
       }
     } catch (error) {
-      next(error || new Error("The idempotency middleware failed"));
+      // `next` reads some primitives as routing instructions, for example "route".
+      next(
+        error && typeof error === "object"
+          ? error
+          : new Error("The idempotency middleware failed", { cause: error })
+      );
       return;
     }
     next();
