@@ -591,7 +591,9 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
         ]
       ]);
       expect(creates).toEqual([
-        expect.stringContaining("CREATE INDEX idx_fingerprint")
+        expect.stringContaining(
+          "lock_timeout = '100ms'; CREATE INDEX idx_fingerprint"
+        )
       ]);
       expect(await indexNames()).toEqual(["idx_expires_at"]);
 
