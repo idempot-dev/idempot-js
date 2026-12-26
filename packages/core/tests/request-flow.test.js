@@ -167,6 +167,9 @@ test("createRequestFlow - rejects invalid options in a fixed order", (t) => {
   t.throws(() => createRequestFlow({ store, excludeFields: "a", unknown: 1 }), {
     message: "excludeFields must be an array"
   });
+  t.throws(() => createRequestFlow({ store, excludeFields: null }), {
+    message: "excludeFields must be an array"
+  });
   t.throws(() => createRequestFlow({ store, unknown: 1 }), {
     message: "Unknown option: unknown"
   });
