@@ -4,6 +4,7 @@
  * it, and it can change in each release. It must not import a database driver.
  *
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
+ * @typedef {import("./store/interface.js").LookupResult} LookupResult
  */
 
 import { IdempotencyKeyExistsError } from "./errors.js";
@@ -99,7 +100,7 @@ export function toRecord(row) {
  * @param {any[]} rows
  * @param {string} key
  * @param {string} fingerprint
- * @returns {{byKey: IdempotencyRecord | null, byFingerprint: IdempotencyRecord | null}}
+ * @returns {LookupResult}
  */
 export function selectRecords(rows, key, fingerprint) {
   // The key is unique, but rows of concurrent requests can have the same
