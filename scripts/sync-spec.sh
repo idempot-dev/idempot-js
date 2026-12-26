@@ -7,6 +7,12 @@ set -e
 URL="https://raw.githubusercontent.com/idempot-dev/website/main/docs/specs/idempotency.feature"
 TARGET="tests/spec/idempotency.feature"
 
+# Download first, so that a failed download does not change the target.
+DOWNLOAD="$(mktemp)"
+trap 'rm -f "$DOWNLOAD"' EXIT
+curl --fail --silent --show-error --location --retry 6 --max-time 30 \
+  "$URL" -o "$DOWNLOAD"
+
 # Create header comment with sync metadata
 cat > "$TARGET" << 'HEADER'
 # AUTO-GENERATED: Synced from idempot-dev/website
@@ -16,6 +22,6 @@ cat > "$TARGET" << 'HEADER'
 HEADER
 
 # Append the actual feature file content
-curl -sL "$URL" >> "$TARGET"
+cat "$DOWNLOAD" >> "$TARGET"
 
 echo "Spec synced from website repo to $TARGET"
