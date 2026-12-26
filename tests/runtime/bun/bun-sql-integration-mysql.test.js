@@ -1,0 +1,487 @@
+import { sleep } from "bun";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { serve } from "@hono/node-server";
+import mysql from "mysql2/promise";
+import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
+import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
+import {
+  createApp,
+  expectRecoveryFromStall,
+  expectSavedResponse,
+  generateIdempotencyKey,
+  generateTestId,
+  makeRequest,
+  recordCreates,
+  testRowCounts
+} from "./shared/bun-sql-integration.js";
+
+// The dev containers publish MySQL on 3307, while CI uses the default, so the
+// port comes from the same variable the tap suites read.
+const MYSQL_PORT = process.env.MYSQL_PORT ?? "3306";
+const MYSQL_URL = `mysql://idempot:idempot@localhost:${MYSQL_PORT}/test`;
+
+describe("BunSqlIdempotencyStore with MySQL", () => {
+  let server;
+  let port;
+  let store;
+  let mysqlConnection;
+
+  beforeEach(async () => {
+    mysqlConnection = await mysql.createConnection({
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "idempot",
+      password: "idempot",
+      allowPublicKeyRetrieval: true,
+      database: "test"
+    });
+    // A stopped run can leave the table.
+    await mysqlConnection.query("DROP TABLE IF EXISTS idempotency_records");
+
+    // Bun >= 1.4 refuses the MySQL caching_sha2_password RSA public-key
+    // handshake over insecure connections unless explicitly allowed.
+    store = new BunSqlIdempotencyStore(MYSQL_URL, {
+      allowPublicKeyRetrieval: true
+    });
+    const app = createApp(store);
+
+    server = serve({
+      fetch: app.fetch,
+      port: 0
+    });
+
+    await new Promise((resolve) => server.on("listening", resolve));
+    port = server.address().port;
+  });
+
+  afterEach(async () => {
+    await store.close();
+    await mysqlConnection.query("DROP TABLE IF EXISTS idempotency_records");
+    await mysqlConnection.end();
+    server.close();
+  });
+
+  testRowCounts(() => store);
+
+  runStoreTests({
+    name: "bun-sql mysql",
+    test,
+    createStore: () =>
+      new BunSqlIdempotencyStore(MYSQL_URL, { allowPublicKeyRetrieval: true })
+  });
+
+  test("first request creates record", async () => {
+    const key = generateIdempotencyKey();
+
+    const response = await makeRequest(port, {
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ success: true, body: { foo: "bar" } });
+
+    const [rows] = await mysqlConnection.query(
+      "SELECT * FROM idempotency_records WHERE `key` = ?",
+      [key]
+    );
+
+    expect(rows.length).toBe(1);
+    expect(rows[0].key).toBe(key);
+    expect(rows[0].status).toBe("complete");
+  });
+
+  test("duplicate request returns cached response", async () => {
+    const key = generateIdempotencyKey();
+
+    const response1 = await makeRequest(port, {
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
+
+    const response2 = await makeRequest(port, {
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
+
+    expect(response1.status).toBe(200);
+    expect(response2.status).toBe(200);
+    expect(response2.headers["x-idempotent-replayed"]).toBe("true");
+  });
+
+  test("lookup hides an expired record the purge could not reclaim", async () => {
+    // More expired rows than the LIMIT 10 purge can reclaim, so an expired
+    // record can survive the purge; the expiry guard must still hide it by
+    // key and by fingerprint on the MySQL backend.
+    for (let i = 0; i < 20; i++) {
+      await store.startProcessing(
+        `backlog-${i}`,
+        `backlog-fp-${i}`,
+        -100000 + i
+      );
+    }
+    await store.startProcessing("target-key", "target-fp", -1);
+
+    const byKey = await store.lookup("target-key", "other-fp");
+    expect(byKey.byKey).toBeNull();
+
+    const byFingerprint = await store.lookup("other-key", "target-fp");
+    expect(byFingerprint.byFingerprint).toBeNull();
+  });
+
+  test("conflict with same fingerprint different key", async () => {
+    const key1 = generateIdempotencyKey();
+    const key2 = generateIdempotencyKey();
+
+    const response1 = await makeRequest(port, {
+      idempotencyKey: key1,
+      body: { foo: "bar" }
+    });
+    // The middleware awaits store.complete() before responding, so the
+    // conflict row is committed by the time response1 arrives. Asserting
+    // response1 here keeps a transient first-request failure (which would
+    // otherwise surface as a confusing "expected 409, got 200" below)
+    // diagnosable.
+    expect(response1.status).toBe(200);
+
+    const response2 = await makeRequest(port, {
+      idempotencyKey: key2,
+      body: { foo: "bar" }
+    });
+
+    expect(response2.status).toBe(409);
+  });
+
+  test("recovers from a stalled setup", async () => {
+    await expectRecoveryFromStall(
+      (port) =>
+        new BunSqlIdempotencyStore(MYSQL_URL.replace(MYSQL_PORT, port), {
+          allowPublicKeyRetrieval: true,
+          max: 1
+        }),
+      MYSQL_PORT,
+      "SHOW INDEX"
+    );
+  }, 15000);
+
+  describe("schema setup", () => {
+    const rootOptions = {
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "root",
+      password: "rootpass",
+      allowPublicKeyRetrieval: true
+    };
+    let log;
+
+    beforeEach(() => {
+      log = spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => log.mockRestore());
+
+    function createStore(options) {
+      return new BunSqlIdempotencyStore(MYSQL_URL, {
+        allowPublicKeyRetrieval: true,
+        ...options
+      });
+    }
+
+    async function indexNames() {
+      const [rows] = await mysqlConnection.query(
+        "SHOW INDEX FROM idempotency_records"
+      );
+      return rows.map(({ Key_name }) => Key_name).sort();
+    }
+
+    /**
+     * Create the table on another connection, which takes some seconds and
+     * blocks only this table.
+     * @param {number} seconds
+     * @returns {Promise<{stop: () => Promise<void>}>}
+     */
+    async function createTableSlowly(seconds) {
+      // The user of mysqlConnection can stop only its own connections.
+      const connection = await mysql.createConnection({
+        ...rootOptions,
+        user: "idempot",
+        password: "idempot",
+        database: "test"
+      });
+      const done = connection
+        .query(
+          `CREATE TABLE idempotency_records (
+             \`key\` VARCHAR(255) PRIMARY KEY,
+             fingerprint VARCHAR(255) NOT NULL,
+             status VARCHAR(50) NOT NULL,
+             response_status INT,
+             response_headers TEXT,
+             response_body TEXT,
+             expires_at BIGINT NOT NULL,
+             INDEX (fingerprint),
+             INDEX (expires_at)
+           ) SELECT 'other' AS \`key\`, 'other' AS fingerprint,
+               'processing' AS status, SLEEP(${seconds}) AS response_status,
+               ${Date.now() + 60000} AS expires_at`
+        )
+        .catch(() => {});
+      await sleep(300);
+      return {
+        async stop() {
+          await mysqlConnection.query(`KILL ${connection.threadId}`);
+          await done;
+          connection.destroy();
+        }
+      };
+    }
+
+    test("creates the missing table with its indexes", async () => {
+      await store.lookup("key", "fp");
+      const second = createStore();
+      await second.lookup("key", "fp");
+      await second.close();
+
+      expect(await indexNames()).toEqual([
+        "PRIMARY",
+        "idx_expires_at",
+        "idx_fingerprint"
+      ]);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    test("instances that start together do not fail", async () => {
+      const instances = Array.from({ length: 12 }, () =>
+        createStore({ max: 2 })
+      );
+
+      const results = await Promise.allSettled(
+        instances.map((instance) => instance.lookup("key", "fp"))
+      );
+      await Promise.all(instances.map((instance) => instance.close()));
+
+      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    test("waits while another connection creates the table", async () => {
+      const other = await createTableSlowly(3);
+      try {
+        const { byKey } = await store.lookup("other", "fp");
+        expect(byKey.key).toBe("other");
+        expect(log).not.toHaveBeenCalled();
+      } finally {
+        await other.stop();
+      }
+    }, 10000);
+
+    test("a blocked setup leaves no statement on the server", async () => {
+      const other = await createTableSlowly(30);
+      const instances = Array.from({ length: 3 }, () => createStore());
+      try {
+        const results = await Promise.allSettled(
+          instances.map((instance) => instance.lookup("key", "fp"))
+        );
+        for (const { reason } of results) {
+          expect(reason.message).toContain("did not finish");
+          expect(reason.cause.errno).toBe(1205);
+        }
+
+        await sleep(2000);
+        const [waiting] = await mysqlConnection.query(
+          "SELECT info FROM information_schema.processlist WHERE state LIKE 'Waiting for%lock' AND info LIKE '%idempotency_records'"
+        );
+        expect(waiting).toEqual([]);
+      } finally {
+        await other.stop();
+        await Promise.all(instances.map((instance) => instance.close()));
+      }
+    }, 15000);
+
+    test("the setup does not change the lock limit of the pool", async () => {
+      const instance = createStore({ max: 1 });
+      await instance.lookup("key", "fp");
+      const [row] = await instance.db.unsafe(
+        "SELECT @@SESSION.lock_wait_timeout = @@GLOBAL.lock_wait_timeout AS same"
+      );
+      await instance.close();
+
+      expect(Number(row.same)).toBe(1);
+    });
+
+    test("reports missing indexes and does not change the table", async () => {
+      await store.lookup("key", "fp");
+      // The second column of an index does not help the queries of the store.
+      await mysqlConnection.query(
+        `ALTER TABLE idempotency_records
+           DROP INDEX idx_fingerprint,
+           DROP INDEX idx_expires_at,
+           ADD INDEX idx_status (status, expires_at),
+           MODIFY response_body TEXT`
+      );
+      const definition = async () => {
+        const [[row]] = await mysqlConnection.query(
+          "SHOW CREATE TABLE idempotency_records"
+        );
+        return row["Create Table"];
+      };
+      const before = await definition();
+
+      const instance = createStore();
+      await instance.lookup("key", "fp");
+      await instance.close();
+
+      expect(log.mock.calls).toEqual([
+        [expect.stringMatching(/no index on: fingerprint, expires_at$/)]
+      ]);
+      expect(await definition()).toBe(before);
+    });
+
+    test("accepts indexes with other names", async () => {
+      await store.lookup("key", "fp");
+      await mysqlConnection.query(
+        "ALTER TABLE idempotency_records RENAME INDEX idx_fingerprint TO other_name"
+      );
+
+      const instance = createStore();
+      await instance.lookup("key", "fp");
+      await instance.close();
+
+      expect(await indexNames()).toEqual([
+        "PRIMARY",
+        "idx_expires_at",
+        "other_name"
+      ]);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    test("saves all Unicode text in a latin1 database", async () => {
+      const admin = await mysql.createConnection(rootOptions);
+      const database = generateTestId();
+      await admin.query(`CREATE DATABASE ${database} CHARACTER SET latin1`);
+      const instance = new BunSqlIdempotencyStore(
+        `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`,
+        { allowPublicKeyRetrieval: true }
+      );
+      const text = "😀 日本";
+      const response = { status: 200, headers: { "x-name": text }, body: text };
+
+      try {
+        await instance.startProcessing("key", "fp", 60000);
+        await instance.complete("key", response);
+        const { byKey } = await instance.lookup("key", "fp");
+        expect(byKey.response).toEqual(response);
+      } finally {
+        await instance.close();
+        await admin.query(`DROP DATABASE ${database}`);
+        await admin.end();
+      }
+    });
+  });
+
+  test("saves a response larger than 64 KB", async () => {
+    const body = "x".repeat(70000);
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", { status: 200, headers: {}, body });
+
+    const { byKey } = await store.lookup("key", "fp");
+    expect(byKey.response.body).toBe(body);
+  });
+
+  test("keys that differ only in case are different keys", async () => {
+    await store.startProcessing("CaseKey-1", "fp-1", 60000);
+
+    expect((await store.lookup("casekey-1", "fp-2")).byKey).toBeNull();
+    await store.startProcessing("casekey-1", "fp-2", 60000);
+
+    const { byKey } = await store.lookup("CaseKey-1", "x");
+    expect(byKey.fingerprint).toBe("fp-1");
+  });
+
+  test("reads the headers from a JSON column", async () => {
+    await store.lookup("key", "fp");
+    await mysqlConnection.query(
+      "ALTER TABLE idempotency_records MODIFY response_headers JSON"
+    );
+    await store.startProcessing("key", "fp", 60000);
+    await store.complete("key", {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+      body: "ok"
+    });
+
+    const { byKey } = await store.lookup("key", "fp");
+    expect(byKey.response.headers).toEqual({ "content-type": "text/plain" });
+  });
+
+  test("a user with only data privileges can use an existing table", async () => {
+    // Create the table and the indexes.
+    await store.lookup("key", "fp");
+    const user = generateTestId();
+    const admin = await mysql.createConnection({
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "root",
+      password: "rootpass",
+      allowPublicKeyRetrieval: true,
+      database: "test"
+    });
+    await admin.query(`CREATE USER ${user} IDENTIFIED BY 'idempot'`);
+    await admin.query(
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${user}`
+    );
+    const limited = new BunSqlIdempotencyStore(
+      MYSQL_URL.replace("idempot:", `${user}:`),
+      { allowPublicKeyRetrieval: true }
+    );
+
+    const creates = recordCreates(limited);
+    try {
+      await limited.startProcessing("limited", "limited", 60000);
+      const { byKey } = await limited.lookup("limited", "limited");
+      expect(byKey.status).toBe("processing");
+      expect(creates).toEqual([]);
+
+      await admin.query("DROP TABLE idempotency_records");
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      const denied = new BunSqlIdempotencyStore(
+        MYSQL_URL.replace("idempot:", `${user}:`),
+        { allowPublicKeyRetrieval: true }
+      );
+      const lookup = denied.lookup("key", "fp");
+      await expect(lookup).rejects.toThrow("CREATE command denied");
+      expect(log).toHaveBeenCalledTimes(1);
+      log.mockRestore();
+      await denied.close();
+    } finally {
+      await limited.close();
+      await admin.query(`DROP USER ${user}`);
+      await admin.end();
+    }
+  });
+});
+
+describe("BunSqlIdempotencyStore with the name of another database type", () => {
+  test("uses a MySQL database with postgres in its name", async () => {
+    const database = `postgres_${generateTestId()}`;
+    const admin = await mysql.createConnection({
+      host: "localhost",
+      port: Number(MYSQL_PORT),
+      user: "root",
+      password: "rootpass",
+      allowPublicKeyRetrieval: true
+    });
+    await admin.query(`CREATE DATABASE ${database}`);
+    const store = new BunSqlIdempotencyStore(
+      `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`,
+      { allowPublicKeyRetrieval: true }
+    );
+
+    try {
+      await expectSavedResponse(store);
+    } finally {
+      await store.close();
+      await admin.query(`DROP DATABASE ${database}`);
+      await admin.end();
+    }
+  });
+});

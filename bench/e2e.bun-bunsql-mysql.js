@@ -11,7 +11,7 @@ const MYSQL_URL = `mysql://idempot:idempot@localhost:${MYSQL_PORT}/test`;
  * starts empty. The bun-sql store uses a fixed table name
  * (idempotency_records), so isolation comes from dropping the table
  * before the new store's lazy ensureSchema() creates it (same teardown
- * shape as tests/runtime/bun/bun-sql-integration.test.js).
+ * shape as tests/runtime/bun/bun-sql-integration-mysql.test.js).
  */
 async function createStore() {
   const connection = await mysql.createConnection({

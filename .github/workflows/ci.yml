@@ -263,7 +263,7 @@ jobs:
       - name: Run Bun tests
         run: pnpm run test:bun
       - name: Run Bun SQL integration tests
-        run: bun test tests/runtime/bun/bun-sql-integration.test.js
+        run: bun test tests/runtime/bun/bun-sql-integration-
 
   spec-compliance:
     name: Spec Compliance (Cucumber)
