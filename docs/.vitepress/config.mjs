@@ -133,7 +133,8 @@ export default defineConfig({
       "/guide/": docsSidebar,
       "/frameworks/": docsSidebar,
       "/stores/": docsSidebar,
-      "/reference/": docsSidebar
+      "/reference/": docsSidebar,
+      "/problems": docsSidebar
     },
     socialLinks: [{ icon: "github", link: "https://github.com/idempot-dev/idempot-js" }],
     footer: {
