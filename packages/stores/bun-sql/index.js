@@ -8,15 +8,14 @@
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
-import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
   createPostgresIndexes,
   createPostgresTableSql,
-  isDuplicateKeyError,
   prepareMysqlTable,
+  toClaimError,
   toRecord
 } from "@idempot/core/sql-store";
 import { StoreSetup } from "@idempot/core/store-setup";
@@ -489,13 +488,7 @@ export class BunSqlIdempotencyStore {
         }
       }
     } catch (error) {
-      if (isDuplicateKeyError(error)) {
-        throw new IdempotencyKeyExistsError(
-          `Idempotency key already exists: ${key}`,
-          { cause: error }
-        );
-      }
-      throw error;
+      throw toClaimError(error, key);
     }
   }
 

@@ -6,12 +6,11 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
-  isDuplicateKeyError,
   prepareMysqlTable,
-  selectRecords
+  selectRecords,
+  toClaimError
 } from "@idempot/core/sql-store";
 import { StoreSetup } from "@idempot/core/store-setup";
 
@@ -242,13 +241,7 @@ export class MysqlIdempotencyStore {
         [key, fingerprint, now + ttlMs]
       );
     } catch (error) {
-      if (isDuplicateKeyError(error)) {
-        throw new IdempotencyKeyExistsError(
-          `Idempotency key already exists: ${key}`,
-          { cause: error }
-        );
-      }
-      throw error;
+      throw toClaimError(error, key);
     }
   }
 

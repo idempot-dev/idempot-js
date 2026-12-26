@@ -6,13 +6,12 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   POSTGRES_LOCK_NOT_AVAILABLE,
   createPostgresIndexes,
   createPostgresTableSql,
-  isDuplicateKeyError,
-  selectRecords
+  selectRecords,
+  toClaimError
 } from "@idempot/core/sql-store";
 import { SetupFailureLog } from "@idempot/core/store-setup";
 import { PreparedStatementPool } from "./prepared-statement-pool.js";
@@ -476,13 +475,7 @@ export class PostgresIdempotencyStore {
         values: [key, fingerprint, now + ttlMs]
       });
     } catch (error) {
-      if (isDuplicateKeyError(error)) {
-        throw new IdempotencyKeyExistsError(
-          `Idempotency key already exists: ${key}`,
-          { cause: error }
-        );
-      }
-      throw error;
+      throw toClaimError(error, key);
     }
   }
 
