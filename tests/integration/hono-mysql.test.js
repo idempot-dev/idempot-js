@@ -231,7 +231,7 @@ t.test(
     await store.startProcessing(key, fp, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
-    // the loser's re-lookup runs -> KTD2 says the loser still gets a 409.
+    // the loser's re-lookup runs. The loser still gets a 409.
     const wrapped = createLostRaceStore(store, { missRecheck: true });
     const app = createHonoMysqlApp(wrapped);
     const server = serve({ fetch: app.fetch, port: 0 });
@@ -244,7 +244,7 @@ t.test(
     });
     server.close();
 
-    t.equal(response.status, 409, "no-record re-lookup returns 409 per KTD2");
+    t.equal(response.status, 409, "no-record re-lookup returns 409");
     t.equal(response.body.retryable, true, "conflict is retryable");
   }
 );

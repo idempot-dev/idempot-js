@@ -11,7 +11,7 @@
  *   - Subsequent `lookup`s delegate to the real store (the reroute re-lookup),
  *     unless `missRecheck` is set, in which case the re-lookup also resolves
  *     null to simulate the winner's record having expired (TTL) before the
- *     loser re-checked (KTD2: 409).
+ *     loser re-checked. The loser then gets a 409.
  *
  * All other store operations pass straight through to the underlying store.
  */

@@ -231,7 +231,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     await store.startProcessing(key, fp, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
-    // the loser's re-lookup runs -> KTD2 says the loser still gets a 409.
+    // the loser's re-lookup runs. The loser still gets a 409.
     const wrapped = createLostRaceStore(store, { missRecheck: true });
     const raceApp = createApp(wrapped);
     const raceServer = serve({ fetch: raceApp.fetch, port: 0 });
