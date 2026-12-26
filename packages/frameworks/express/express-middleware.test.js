@@ -48,13 +48,13 @@ test("express - returns markdown format when Accept: text/markdown", async (t) =
         }
       },
       (res) => {
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        let responseText = "";
+        res.on("data", (chunk) => (responseText += chunk));
         res.on("end", () => {
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            body: data
+            body: responseText
           });
         });
       }
@@ -100,8 +100,8 @@ test("express - returns JSON format when Accept: application/json", async (t) =>
         }
       },
       (res) => {
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        let responseText = "";
+        res.on("data", (chunk) => (responseText += chunk));
         res.on("end", () => {
           const contentType = res.headers["content-type"] || "";
           const isJson =
@@ -110,7 +110,7 @@ test("express - returns JSON format when Accept: application/json", async (t) =>
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            body: isJson ? JSON.parse(data) : data
+            body: isJson ? JSON.parse(responseText) : responseText
           });
         });
       }
@@ -149,13 +149,13 @@ async function postTestRequest(app) {
         }
       },
       (res) => {
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        let responseText = "";
+        res.on("data", (chunk) => (responseText += chunk));
         res.on("end", () => {
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            body: data
+            body: responseText
           });
         });
       }
@@ -493,20 +493,20 @@ runAdapterTests({
           }
 
           const req = http.request(reqOptions, (res) => {
-            let data = "";
-            res.on("data", (chunk) => (data += chunk));
+            let responseText = "";
+            res.on("data", (chunk) => (responseText += chunk));
             res.on("end", () => {
               const contentType = res.headers["content-type"] || "";
               let body;
 
               if (contentType.includes("json")) {
                 try {
-                  body = JSON.parse(data);
+                  body = JSON.parse(responseText);
                 } catch {
-                  body = data;
+                  body = responseText;
                 }
               } else {
-                body = data;
+                body = responseText;
               }
 
               resolve({

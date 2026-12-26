@@ -338,11 +338,11 @@ runAdapterTests({
 
           return new Promise((resolve) => {
             const res = {
-              send: (data) => {
-                if (typeof data === "string") {
-                  resolve(new Response(data));
+              send: (payload) => {
+                if (typeof payload === "string") {
+                  resolve(new Response(payload));
                 } else {
-                  resolve(Response.json(data));
+                  resolve(Response.json(payload));
                 }
               }
             };
