@@ -1,5 +1,6 @@
 import { test } from "tap";
 import { formatAsMarkdown } from "../src/markdown-formatter.js";
+import { missingKeyResponse } from "../src/problem-json.js";
 
 test("markdown-formatter - format problem JSON as markdown with YAML frontmatter", (t) => {
   const problem = {
@@ -84,6 +85,27 @@ test("markdown-formatter - a key with quotes and a backslash", (t) => {
     idempotency_key: '"my-key\\123"'
   });
 
-  t.match(result, 'idempotency_key: ""my-key\\123""\n');
+  t.match(result, 'idempotency_key: "\\"my-key\\\\123\\""\n');
+  t.end();
+});
+
+test("markdown-formatter - a key with control characters that YAML does not permit", (t) => {
+  const result = formatAsMarkdown({
+    type: "https://example.com/probs/conflict",
+    title: "Conflict",
+    status: 409,
+    instance: "urn:uuid:test-abc",
+    retryable: false,
+    idempotency_key: "my-key-\x7f\x80\x9f\xa1"
+  });
+
+  t.match(result, 'idempotency_key: "my-key-\\x7f\\x80\\x9f\xa1"\n');
+  t.end();
+});
+
+test("markdown-formatter - a problem without a status and an instance", (t) => {
+  const result = formatAsMarkdown(missingKeyResponse());
+
+  t.match(result, "status: undefined\ninstance: undefined\n");
   t.end();
 });

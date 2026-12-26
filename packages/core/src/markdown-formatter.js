@@ -5,6 +5,19 @@
  */
 
 /**
+ * Write a value in YAML. A JSON string is also a YAML string, except that YAML
+ * does not permit some control characters that JSON does not escape.
+ * @param {string | number | boolean | undefined} value
+ * @returns {string}
+ */
+function toYamlValue(value) {
+  return String(JSON.stringify(value)).replace(
+    /[\x7f-\x9f]/g,
+    (character) => `\\x${character.charCodeAt(0).toString(16)}`
+  );
+}
+
+/**
  * Convert a problem details object to markdown format
  * @param {Object} problem - RFC 9457 problem details
  * @param {string} problem.type - Problem type URI
@@ -40,10 +53,7 @@ export function formatAsMarkdown(problem) {
   }
 
   const yamlLines = Object.entries(frontmatter).map(([key, value]) => {
-    if (typeof value === "string") {
-      return `${key}: "${value}"`;
-    }
-    return `${key}: ${value}`;
+    return `${key}: ${toYamlValue(value)}`;
   });
 
   // Build guidance based on retryable flag
