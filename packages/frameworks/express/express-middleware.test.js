@@ -131,18 +131,6 @@ test("express - returns JSON format when Accept: application/json", async (t) =>
   await store.close();
 });
 
-// --- Lost-race reroute: startProcessing throws IdempotencyKeyExistsError ---
-
-async function raceRequest(store) {
-  const app = express();
-  app.use(express.json());
-  app.post("/test", idempotency({ store, required: true }), (req, res) =>
-    res.json({ ok: true })
-  );
-
-  return postTestRequest(app);
-}
-
 async function postTestRequest(app) {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
@@ -180,37 +168,6 @@ async function postTestRequest(app) {
   server.close();
   return response;
 }
-
-test("express - lost race with winner still processing returns 409", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: { status: "processing" }
-  });
-  const response = await raceRequest(store);
-
-  t.equal(response.status, 409, "loser should get 409 conflict");
-  t.match(
-    JSON.parse(response.body).type,
-    /#section-2\.6$/,
-    "conflict references spec section 2.6"
-  );
-});
-
-test("express - lost race with winner complete replays cached response 200", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: {
-      status: "complete",
-      response: {
-        status: 200,
-        headers: { "content-type": "application/json" },
-        body: '{"winner":true}'
-      }
-    }
-  });
-  const response = await raceRequest(store);
-
-  t.equal(response.status, 200, "loser should get 200 replay");
-  t.equal(response.body, '{"winner":true}', "replays winner body");
-});
 
 for (const [scenario, store] of replayTestStores()) {
   test(`express - keeps only the current cookies on ${scenario}`, async (t) => {
@@ -255,33 +212,6 @@ test("express - keeps original cookies without storing them", async (t) => {
     },
     body: "sent response"
   });
-});
-
-test("express - lost race re-lookup finds no record returns 409", async (t) => {
-  const store = createRaceStubStore({ secondLookup: null });
-  const response = await raceRequest(store);
-
-  t.equal(response.status, 409, "no-record re-lookup returns 409 per KTD2");
-});
-
-test("express - lost race re-lookup throws returns 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    relookupError: new Error("connection refused")
-  });
-  const response = await raceRequest(store);
-
-  t.equal(response.status, 503, "re-lookup failure stays a 503");
-});
-
-test("express - non-key-exists error from startProcessing stays 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    startError: new Error("connection refused")
-  });
-  const response = await raceRequest(store);
-
-  t.equal(response.status, 503, "unrelated store error stays a 503");
 });
 
 async function serve(app) {

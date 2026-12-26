@@ -9,10 +9,7 @@ import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
 import { generateFingerprint } from "@idempot/core";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
-import {
-  createRaceStubStore,
-  RACE_KEY
-} from "../../core/tests/race-store-helper.js";
+import { RACE_KEY } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
   createRecordingStore,
@@ -558,75 +555,6 @@ test("fastify - stores a repeated header as a string", async (t) => {
   t.equal((await completed).headers["x-repeated"], "a,b");
 });
 
-// --- Lost-race reroute: startProcessing throws IdempotencyKeyExistsError ---
-
-test("fastify - lost race with winner still processing returns 409", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: { status: "processing" }
-  });
-  const app = Fastify();
-
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store, required: true }) },
-    async () => {
-      return { ok: true };
-    }
-  );
-
-  const response = await app.inject({
-    method: "POST",
-    url: "/test",
-    payload: {},
-    headers: {
-      "Content-Type": "application/json",
-      "idempotency-key": RACE_KEY
-    }
-  });
-
-  t.equal(response.statusCode, 409, "loser should get 409 conflict");
-  t.match(
-    response.json().type,
-    /#section-2\.6$/,
-    "conflict references spec section 2.6"
-  );
-});
-
-test("fastify - lost race with winner complete replays cached response 200", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: {
-      status: "complete",
-      response: {
-        status: 200,
-        headers: { "content-type": "application/json" },
-        body: '{"winner":true}'
-      }
-    }
-  });
-  const app = Fastify();
-
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store, required: true }) },
-    async () => {
-      return { ok: true };
-    }
-  );
-
-  const response = await app.inject({
-    method: "POST",
-    url: "/test",
-    payload: {},
-    headers: {
-      "Content-Type": "application/json",
-      "idempotency-key": RACE_KEY
-    }
-  });
-
-  t.equal(response.statusCode, 200, "loser should get 200 replay");
-  t.equal(response.body, '{"winner":true}', "replays winner body");
-});
-
 for (const [scenario, store] of replayTestStores()) {
   test(`fastify - keeps only the current cookies on ${scenario}`, async (t) => {
     const app = Fastify();
@@ -685,87 +613,6 @@ test("fastify - keeps original cookies without storing them", async (t) => {
     },
     body: "sent response"
   });
-});
-
-test("fastify - lost race re-lookup finds no record returns 409", async (t) => {
-  const store = createRaceStubStore({ secondLookup: null });
-  const app = Fastify();
-
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store, required: true }) },
-    async () => {
-      return { ok: true };
-    }
-  );
-
-  const response = await app.inject({
-    method: "POST",
-    url: "/test",
-    payload: {},
-    headers: {
-      "Content-Type": "application/json",
-      "idempotency-key": RACE_KEY
-    }
-  });
-
-  t.equal(response.statusCode, 409, "no-record re-lookup returns 409 per KTD2");
-});
-
-test("fastify - lost race re-lookup throws returns 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    relookupError: new Error("connection refused")
-  });
-  const app = Fastify();
-
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store, required: true }) },
-    async () => {
-      return { ok: true };
-    }
-  );
-
-  const response = await app.inject({
-    method: "POST",
-    url: "/test",
-    payload: {},
-    headers: {
-      "Content-Type": "application/json",
-      "idempotency-key": RACE_KEY
-    }
-  });
-
-  t.equal(response.statusCode, 503, "re-lookup failure stays a 503");
-});
-
-test("fastify - non-key-exists error from startProcessing stays 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    startError: new Error("connection refused")
-  });
-  const app = Fastify();
-
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store, required: true }) },
-    async () => {
-      return { ok: true };
-    }
-  );
-
-  const response = await app.inject({
-    method: "POST",
-    url: "/test",
-    payload: {},
-    headers: {
-      "Content-Type": "application/json",
-      "idempotency-key": RACE_KEY
-    }
-  });
-
-  t.equal(response.statusCode, 503, "unrelated store error stays a 503");
 });
 
 // The parts of @fastify/multipart also have properties with the names "fields"

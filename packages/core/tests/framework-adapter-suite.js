@@ -1269,7 +1269,9 @@ export function runAdapterTests(adapter) {
     const { mount, request, teardown } = await adapter.setup();
     const middleware = adapter.createMiddleware({ store });
 
+    let callCount = 0;
     mount("POST", "/test", middleware, async (req, res) => {
+      callCount++;
       return res.send({ message: "created" });
     });
 
@@ -1283,6 +1285,7 @@ export function runAdapterTests(adapter) {
     );
 
     t.equal(response.status, 409, "should return a conflict");
+    t.equal(callCount, 0, "handler should not be called");
     t.same(logged(), [], "should not log a warning");
 
     await teardown();
