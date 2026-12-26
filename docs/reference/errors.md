@@ -204,7 +204,16 @@ Returned when the idempotency store is temporarily unavailable (circuit breaker 
 
 ## Content Negotiation
 
-Request different response formats using the `Accept` header:
+Request different response formats using the `Accept` header.
+
+The middleware follows the rules of [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1) for weights and wildcards:
+
+- The most specific entry gives the weight of a format. For example, `text/*;q=0.9, text/markdown;q=0.1` gives Markdown the weight 0.1.
+- The weight 0 refuses a format. For example, `application/problem+json;q=0, */*` selects `application/json`.
+- If formats have the same weight, the first entry in the header that has this weight and matches one of them decides. If it matches more than one of them, the order is `application/problem+json`, `application/json`, `text/markdown`.
+- Other parameters have no effect. For example, `text/markdown;charset=iso-8859-1;q=0` refuses Markdown in each character set.
+
+If the client accepts none of these formats, the default applies, as for a request without an `Accept` header.
 
 ### JSON Format
 

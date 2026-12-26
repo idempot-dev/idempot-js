@@ -34,9 +34,13 @@ for (const [name, header, expected] of [
   [
     "an uppercase media type",
     "TEXT/Markdown",
-    [{ type: "TEXT/Markdown", q: 1 }]
+    [{ type: "text/markdown", q: 1 }]
   ],
-  ["an uppercase q", "text/markdown;Q=0.5", [{ type: "text/markdown", q: 1 }]],
+  [
+    "an uppercase q",
+    "text/markdown;Q=0.5",
+    [{ type: "text/markdown", q: 0.5 }]
+  ],
   [
     "whitespace",
     " text/markdown\t; q = 0.5 ",
@@ -86,6 +90,7 @@ for (const [header, expected] of [
   ["text/*", MARKDOWN],
   ["application/*", PROBLEM],
   ["text/html", PROBLEM],
+  [", text/markdown,", MARKDOWN],
   ["image/*", PROBLEM],
   // Different weights
   ["application/json;q=0.8, text/markdown;q=0.9", MARKDOWN],
@@ -94,7 +99,7 @@ for (const [header, expected] of [
     MARKDOWN
   ],
   // The most specific media range
-  ["text/*;q=0.9, text/markdown;q=0.1, application/json;q=0.5", MARKDOWN],
+  ["text/*;q=0.9, text/markdown;q=0.1, application/json;q=0.5", JSON_FORMAT],
   // The same weight
   ["text/markdown, application/json", MARKDOWN],
   ["application/json, text/plain, */*", JSON_FORMAT],
@@ -103,17 +108,25 @@ for (const [header, expected] of [
   ["*/*, application/*", PROBLEM],
   ["*/*;q=0.1, text/markdown, application/json", MARKDOWN],
   [
+    "*/*;q=0.9, text/markdown;q=0.5, application/json;q=0.5, application/problem+json;q=0.5",
+    MARKDOWN
+  ],
+  [
     "text/markdown;q=0.1, application/json;q=0.9, text/markdown;q=0.9",
     JSON_FORMAT
   ],
   // A weight of 0
-  ["application/problem+json;q=0, */*", PROBLEM],
-  ["text/markdown;q=0", MARKDOWN],
+  ["application/problem+json;q=0, */*", JSON_FORMAT],
+  ["text/markdown;q=0", PROBLEM],
   ["*/*;q=0", PROBLEM],
   // Letter case
-  ["TEXT/Markdown", PROBLEM],
-  ["text/markdown;Q=0.1, application/json;q=0.5", MARKDOWN],
+  ["TEXT/Markdown", MARKDOWN],
+  ["text/markdown;Q=0.1, application/json;q=0.5", JSON_FORMAT],
   // Other parameters and invalid weights
+  [
+    "text/*;q=0.9, text/markdown;charset=iso-8859-1;q=0, application/json;q=0.5",
+    JSON_FORMAT
+  ],
   ["application/json;version=1", JSON_FORMAT],
   ["application/json;q=0.5, text/markdown;q=abc", MARKDOWN],
   ["application/json;q=0.5abc, text/markdown;q=0.6", MARKDOWN],

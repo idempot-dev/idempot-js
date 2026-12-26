@@ -50,36 +50,44 @@ const expectedFormat = (ranges) => {
   return matches(type)[0];
 };
 
-const mediaType = fc.constantFrom(...FORMATS, "text/html");
-const anyRange = fc.oneof(
-  mediaType,
-  fc.constantFrom("*/*", "application/*", "text/*", "image/*")
+const mediaRange = fc.tuple(
+  fc.constantFrom(
+    ...FORMATS,
+    "text/html",
+    "*/*",
+    "application/*",
+    "text/*",
+    "image/*"
+  ),
+  fc.constantFrom(0, 0.001, 0.1, 0.5, 0.9, 1)
 );
-const weightAboveZero = fc.constantFrom(0.001, 0.1, 0.5, 0.9, 1);
 
-test("property: without weights, the format follows the spec", async () =>
+const space = fc.constantFrom("", " ", "\t");
+/** Writes a media range with random letter case and optional whitespace */
+const written = mediaRange.chain(([type, q]) =>
+  fc
+    .record({
+      type: fc.mixedCase(fc.constant(type)),
+      name: fc.constantFrom("q", "Q"),
+      omitWeight: fc.boolean(),
+      spaces: fc.array(space, { minLength: 6, maxLength: 6 })
+    })
+    .map(({ type: text, name, omitWeight, spaces: s }) => ({
+      range: [type, q],
+      text:
+        omitWeight && q === 1
+          ? `${s[0]}${text}${s[1]}`
+          : `${s[0]}${text}${s[1]};${s[2]}${name}${s[3]}=${s[4]}${q}${s[5]}`
+    }))
+);
+
+test("property: the format follows the spec", async () =>
   fc.assert(
-    fc.property(fc.array(anyRange, { maxLength: 6 }), (types) => {
+    fc.property(fc.array(written, { maxLength: 6 }), (items) => {
       assert.equal(
-        selectResponseFormat(types.join(", ")),
-        expectedFormat(types.map((type) => [type, 1]))
+        selectResponseFormat(items.map(({ text }) => text).join(",")),
+        expectedFormat(items.map(({ range }) => range))
       );
     }),
-    { numRuns: 1000 }
-  ));
-
-test("property: without wildcards, the format follows the spec", async () =>
-  fc.assert(
-    fc.property(
-      fc.array(fc.tuple(mediaType, weightAboveZero), { maxLength: 6 }),
-      (ranges) => {
-        assert.equal(
-          selectResponseFormat(
-            ranges.map(([type, q]) => `${type};q=${q}`).join(", ")
-          ),
-          expectedFormat(ranges)
-        );
-      }
-    ),
     { numRuns: 1000 }
   ));
