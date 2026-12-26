@@ -114,11 +114,11 @@ For the options and their defaults, see [Configuration](/guide/configuration#con
 
 ### Request
 
-| Export                                      | Description                                                                                                                                                                   |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shouldProcessRequest(method)`              | Returns `true` for `POST` and `PATCH`.                                                                                                                                        |
-| `validateIdempotencyKey(key, options?)`     | Checks the length of the key and rejects commas. `options` accepts `minKeyLength` and `maxKeyLength`. Returns `{ valid, error? }`.                                            |
-| `generateFingerprint(body, excludeFields?)` | Returns a promise for the xxHash64 hash of the body string. For a JSON body, it removes the excluded fields and sorts the keys first. It does not use the method or the path. |
+| Export                                      | Description                                                                                                                                                                                                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shouldProcessRequest(method)`              | Returns `true` for `POST` and `PATCH`.                                                                                                                                                                                                                              |
+| `validateIdempotencyKey(key, options?)`     | Checks the length of the key and rejects commas. `options` accepts `minKeyLength` and `maxKeyLength`. Returns `{ valid, error? }`.                                                                                                                                  |
+| `generateFingerprint(body, excludeFields?)` | Returns a promise for the xxHash64 hash of the body, which can be a string or bytes. Bytes that are valid UTF-8 give the same hash as the string. For a JSON body, it removes the excluded fields and sorts the keys first. It does not use the method or the path. |
 
 ### Lookup result
 

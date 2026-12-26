@@ -46,8 +46,10 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * @property {string} method - In upper case
  * @property {(name: string) => string | undefined} getHeader - Gets the value
  *   of a header. The name is in lower case.
- * @property {() => string | Promise<string>} readBody - Gets the body as text.
- *   The flow calls it at most one time, and only for a request with a valid key.
+ * @property {() => string | ArrayBuffer | Promise<string | ArrayBuffer>} readBody -
+ *   Gets the body as text or as bytes. Give the bytes if they are available: a
+ *   conversion to text can lose data. The flow calls it at most one time, and
+ *   only for a request with a valid key.
  */
 
 /**

@@ -298,7 +298,7 @@ for (const [name, body] of [
   });
 }
 
-test("hono - different binary bodies have the same fingerprint", async (t) => {
+test("hono - different binary bodies have different fingerprints", async (t) => {
   const { store, calls } = createRecordingStore();
   const app = new Hono();
   app.post("/test", idempotency({ store }), (c) => c.body(null));
@@ -311,7 +311,7 @@ test("hono - different binary bodies have the same fingerprint", async (t) => {
     .filter(([method]) => method === "lookup")
     .map(([, , fingerprint]) => fingerprint);
   t.type(first, "string");
-  t.equal(first, second);
+  t.not(first, second);
 });
 
 test("hono - the handler gets the bytes of a binary body", async (t) => {
@@ -323,7 +323,7 @@ test("hono - the handler gets the bytes of a binary body", async (t) => {
 
   const body = Buffer.from("fffe0080", "hex");
   const res = await app.request(requestWithBody({ key: RACE_KEY, body }));
-  t.equal(await res.text(), "efbfbdefbfbd00efbfbd");
+  t.equal(await res.text(), "fffe0080");
 });
 
 test("hono - an error from the body stream reaches the framework", async (t) => {

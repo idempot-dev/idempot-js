@@ -19,7 +19,7 @@ export function idempotency(options) {
     const outcome = await begin({
       method: c.req.method,
       getHeader: (name) => c.req.header(name),
-      readBody: () => c.req.text()
+      readBody: () => c.req.arrayBuffer()
     });
 
     switch (outcome.kind) {

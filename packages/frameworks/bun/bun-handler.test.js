@@ -248,7 +248,7 @@ for (const [name, body] of [
   });
 }
 
-test("bun - different binary bodies have the same fingerprint", async (t) => {
+test("bun - different binary bodies have different fingerprints", async (t) => {
   const { store, calls } = createRecordingStore();
   const handler = idempotency({ store })(() => new Response());
 
@@ -260,7 +260,7 @@ test("bun - different binary bodies have the same fingerprint", async (t) => {
     .filter(([method]) => method === "lookup")
     .map(([, , fingerprint]) => fingerprint);
   t.type(first, "string");
-  t.equal(first, second);
+  t.not(first, second);
 });
 
 test("bun - does not save an error from the handler", async (t) => {
