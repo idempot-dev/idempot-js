@@ -348,6 +348,6 @@ runAdapterTests({
       teardown: async () => {}
     };
   },
-  createMiddleware: (options) => idempotency(options),
+  createMiddleware: idempotency,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" })
 });

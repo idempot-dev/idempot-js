@@ -534,13 +534,13 @@ runAdapterTests({
       }
     };
   },
-  createMiddleware: (options) => idempotency(options),
+  createMiddleware: idempotency,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" })
 });
 
 runDisconnectTests({
   name: "express",
-  createMiddleware: (options) => idempotency(options),
+  createMiddleware: idempotency,
   createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
   listen: async (middleware, handler) => {
     const app = express();
