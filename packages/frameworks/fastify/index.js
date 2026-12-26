@@ -132,7 +132,7 @@ function toPlain(value) {
 
 /**
  * Fastify middleware for idempotency
- * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
+ * @param {IdempotencyOptions} options - Middleware options
  * @returns {((request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {

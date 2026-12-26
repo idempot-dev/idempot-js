@@ -31,7 +31,7 @@ import {
  *   }
  * });
  *
- * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Idempotency options
+ * @param {IdempotencyOptions} options - Idempotency options
  * @returns {(<Args extends [req: Request, ...rest: any[]]>(handler: (...args: Args) => Response | Promise<Response>) => (...args: Args) => Promise<Response>) & { circuit: IdempotencyCircuit }}
  */
 export const idempotency = (options) => {
