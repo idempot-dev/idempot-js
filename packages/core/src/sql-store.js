@@ -6,6 +6,8 @@
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  */
 
+import { toLoggable } from "./to-loggable.js";
+
 // lookup() reads by fingerprint, and the purge reads by expires_at.
 const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
@@ -196,4 +198,58 @@ export function missingPostgresIndexes(existing) {
     name: `idx_${column}`,
     column
   })).filter(({ name }) => !existing.includes(name));
+}
+
+/**
+ * Create the indexes that the table in PostgreSQL still needs, with one attempt
+ * for each. If one of them is still missing after that, or if the store cannot
+ * find that out, log the cause. Operations do not have to wait for this.
+ * @param {string[]} existing - names of the indexes that exist
+ * @param {Object} options
+ * @param {string} options.table - the name in SQL, as for createPostgresTableSql
+ * @param {(statement: string) => Promise<any>} options.create - runs a CREATE
+ *   INDEX statement. It must limit the wait for the lock, because that wait
+ *   blocks the writes of all instances.
+ * @param {() => Promise<string[]>} options.findIndexes - gives the names of the
+ *   indexes that exist now
+ * @param {() => boolean} options.isClosed - nothing is logged if the store is
+ *   closed
+ * @returns {Promise<void>} never rejects
+ */
+export async function createPostgresIndexes(
+  existing,
+  { table, create, findIndexes, isClosed }
+) {
+  let failure;
+  // Without IF NOT EXISTS, which hides that another table uses the name.
+  for (const { name, column } of missingPostgresIndexes(existing)) {
+    try {
+      await create(`CREATE INDEX ${name} ON ${table}(${column})`);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (!failure) {
+    return;
+  }
+
+  /** @type {(message: string, error: unknown) => void} */
+  const report = (message, error) => {
+    if (!isClosed()) {
+      console.error(message, toLoggable(error));
+    }
+  };
+  try {
+    // Another instance can create the indexes at the same time.
+    const missing = missingPostgresIndexes(await findIndexes());
+    if (missing.length > 0) {
+      const names = missing.map(({ name }) => name).join(", ");
+      report(
+        `The idempotency store is slower, because indexes are missing: ${names}`,
+        failure
+      );
+    }
+  } catch (error) {
+    report("Failed to look for the indexes of the idempotency table:", error);
+  }
 }
