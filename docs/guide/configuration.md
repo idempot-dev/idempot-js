@@ -156,7 +156,7 @@ Do not use a script expression such as `$.items[(@.length-1)]`, because it cause
 
 A filter sees the original body, also the fields that other entries exclude.
 
-#### Upgrade from `@idempot/core` 1.12.6 or earlier
+#### Upgrade from `@idempot/core` 1.12.7 or earlier
 
 In these versions, a wildcard, a slice or a filter does not exclude the first item of an array. A wildcard or a filter also does not exclude a field with an empty name, and the order of the entries can have an effect. After the upgrade, the fingerprint of a request with such entries can change. A retry of a request from before the upgrade then gets a `422` until the record expires.
 
