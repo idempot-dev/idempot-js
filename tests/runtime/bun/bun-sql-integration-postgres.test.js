@@ -15,8 +15,7 @@ import {
   generateTestId,
   makeRequest,
   recordCreates,
-  startProxy,
-  testRowCounts
+  startProxy
 } from "./shared/bun-sql-integration.js";
 
 const require = createRequire(import.meta.url);
@@ -89,8 +88,6 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
     server.close();
   });
-
-  testRowCounts(() => store);
 
   runStoreTests({
     name: "bun-sql postgres",

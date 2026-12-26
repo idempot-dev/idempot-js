@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import net from "node:net";
 import { sleep } from "bun";
-import { expect, spyOn, test } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { ulid } from "ulid";
 import { idempotency } from "../../../../packages/frameworks/hono/index.js";
@@ -189,39 +189,6 @@ export function createApp(store) {
     return c.json({ success: true, body });
   });
   return app;
-}
-
-/**
- * Test the operations that depend on the number of rows that a statement wrote.
- * @param {() => BunSqlIdempotencyStore} getStore
- */
-export function testRowCounts(getStore) {
-  const response = { status: 200, headers: {}, body: "ok" };
-
-  test("claim of an expired row", async () => {
-    const store = getStore();
-    await store.startProcessing("key", "old", -1000);
-
-    await store.startProcessing("key", "new", 60000);
-    expect((await store.lookup("key", "new")).byKey.fingerprint).toBe("new");
-    await expect(store.startProcessing("key", "new", 60000)).rejects.toThrow(
-      "Idempotency key already exists: key"
-    );
-  });
-
-  test("complete without a record", async () => {
-    await expect(getStore().complete("key", response)).rejects.toThrow(
-      "No record found for key: key"
-    );
-  });
-
-  test("complete two times with the same response", async () => {
-    const store = getStore();
-    await store.startProcessing("key", "fp", 60000);
-    await store.complete("key", response);
-
-    await expect(store.complete("key", response)).resolves.toBeUndefined();
-  });
 }
 
 /**

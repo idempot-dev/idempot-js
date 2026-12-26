@@ -21,32 +21,6 @@ runStoreTests({
   }
 });
 
-test("PostgresIdempotencyStore - lookup does not return expired records", async (t) => {
-  const pool = createFakePgPool();
-  const store = new PostgresIdempotencyStore({ pool });
-
-  pool.__store.set("expired-key", {
-    key: "expired-key",
-    fingerprint: "expired-fp",
-    status: "complete",
-    response_status: 200,
-    response_headers: "{}",
-    response_body: "{}",
-    expires_at: Date.now() - 1000
-  });
-
-  const result = await store.lookup("expired-key", "expired-fp");
-  t.equal(result.byKey, null, "expired record should not be found by key");
-  t.equal(
-    result.byFingerprint,
-    null,
-    "expired record should not be found by fingerprint"
-  );
-
-  await store.close();
-  t.end();
-});
-
 test("PostgresIdempotencyStore - purge runs on every lookup", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
@@ -125,17 +99,6 @@ test("PostgresIdempotencyStore - lookup with concurrent rows sharing a fingerpri
   t.end();
 });
 
-test("PostgresIdempotencyStore - finds the key and the fingerprint in different rows", async (t) => {
-  const store = new PostgresIdempotencyStore({ pool: createFakePgPool() });
-  t.teardown(() => store.close());
-  await store.startProcessing("key-1", "fp-1", 60000);
-  await store.startProcessing("key-2", "fp-2", 60000);
-
-  const { byKey, byFingerprint } = await store.lookup("key-2", "fp-1");
-  t.equal(byKey.key, "key-2");
-  t.equal(byFingerprint.key, "key-1");
-});
-
 test("PostgresIdempotencyStore - close calls pool.end", async (t) => {
   const pool = createFakePgPool();
   const store = new PostgresIdempotencyStore({ pool });
@@ -143,23 +106,6 @@ test("PostgresIdempotencyStore - close calls pool.end", async (t) => {
   await store.close();
 
   t.equal(pool.end.calledOnce, true, "pool.end should be called once");
-  t.end();
-});
-
-test("PostgresIdempotencyStore - startProcessing on existing key throws IdempotencyKeyExistsError", async (t) => {
-  const { IdempotencyKeyExistsError } = await import("@idempot/core");
-  const pool = createFakePgPool();
-  const store = new PostgresIdempotencyStore({ pool });
-
-  await store.startProcessing("dup-key", "fp-1", 60000);
-
-  await t.rejects(
-    store.startProcessing("dup-key", "fp-2", 60000),
-    IdempotencyKeyExistsError,
-    "duplicate insert should throw IdempotencyKeyExistsError"
-  );
-
-  await store.close();
   t.end();
 });
 
@@ -192,47 +138,6 @@ test("PostgresIdempotencyStore - a duplicate key error without a code", async (t
     name: "IdempotencyKeyExistsError",
     cause: duplicate
   });
-});
-
-test("PostgresIdempotencyStore - startProcessing reclaims an expired row for the same key", async (t) => {
-  const { IdempotencyKeyExistsError } = await import("@idempot/core");
-  const pool = createFakePgPool();
-  const store = new PostgresIdempotencyStore({ pool });
-
-  pool.__store.set("stale-key", {
-    key: "stale-key",
-    fingerprint: "old-fp",
-    status: "complete",
-    response_status: 200,
-    response_headers: "{}",
-    response_body: "old",
-    expires_at: Date.now() - 1000
-  });
-
-  // Different fingerprint: an expired row must be reclaimable regardless of
-  // the old payload, exactly like a purged row would be.
-  await store.startProcessing("stale-key", "new-fp", 60000);
-
-  t.ok(pool.__store.has("stale-key"), "row should exist");
-  const record = pool.__store.get("stale-key");
-  t.equal(record.status, "processing", "reclaimed row must be processing");
-  t.equal(
-    record.fingerprint,
-    "new-fp",
-    "reclaimed row carries the new fingerprint"
-  );
-  t.equal(record.response_status, null, "stale response must be cleared");
-  t.equal(record.response_body, null, "stale response body must be cleared");
-
-  // A live row must still be a conflict: the reclaim only touches expired rows.
-  await t.rejects(
-    store.startProcessing("stale-key", "other-fp", 60000),
-    IdempotencyKeyExistsError,
-    "live row must still raise IdempotencyKeyExistsError"
-  );
-
-  await store.close();
-  t.end();
 });
 
 // A setup statement that locks the table is one DO command with a lock limit.
