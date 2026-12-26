@@ -928,6 +928,8 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       allowPublicKeyRetrieval: true,
       database: "test"
     });
+    // A stopped run can leave the table.
+    await mysqlConnection.query("DROP TABLE IF EXISTS idempotency_records");
 
     // Bun >= 1.4 refuses the MySQL caching_sha2_password RSA public-key
     // handshake over insecure connections unless explicitly allowed.
