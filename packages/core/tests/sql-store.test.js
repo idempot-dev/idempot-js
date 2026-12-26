@@ -7,7 +7,6 @@ import {
   createPostgresIndexes,
   createPostgresTableSql,
   isDuplicateKeyError,
-  missingPostgresIndexes,
   prepareMysqlTable,
   selectRecords,
   toRecord
@@ -345,18 +344,6 @@ test("SQLITE_SCHEMA - creates the table and its indexes one time", async (t) => 
 test("the lock errors have the codes of the databases", async (t) => {
   t.same(MYSQL_LOCK_ERRORS, [1205, 1213]);
   t.equal(POSTGRES_LOCK_NOT_AVAILABLE, "55P03");
-});
-
-test("missingPostgresIndexes - gives the indexes that do not exist", async (t) => {
-  const fingerprint = { name: "idx_fingerprint", column: "fingerprint" };
-  const expiresAt = { name: "idx_expires_at", column: "expires_at" };
-
-  t.same(missingPostgresIndexes(["idempotency_records_pkey"]), [
-    fingerprint,
-    expiresAt
-  ]);
-  t.same(missingPostgresIndexes(["idx_fingerprint"]), [expiresAt]);
-  t.same(missingPostgresIndexes(["idx_expires_at", "idx_fingerprint"]), []);
 });
 
 for (const error of [

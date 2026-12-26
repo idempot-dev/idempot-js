@@ -225,7 +225,7 @@ On PostgreSQL, the Bun SQL store SHALL release the waiting operations before it 
 
 ### Requirement: A failed index creation does not stop the store
 
-If an index is still missing after the attempt to create it, the store SHALL log its name and the cause. If the store cannot find out which indexes exist, it SHALL log the cause. A failed attempt SHALL NOT end the process or make an operation fail.
+If an index is still missing after the attempt to create it, the store SHALL log its name and the cause. If the store cannot find out which indexes exist, it SHALL log the cause. A failed attempt SHALL NOT end the process or make an operation fail. This requirement also applies to the PostgreSQL store.
 
 #### Scenario: Connection lost during the index creation
 

@@ -970,7 +970,7 @@ test("PostgresIdempotencyStore - does not report an index that another instance 
   t.equal(logged().length, 0);
 });
 
-test("PostgresIdempotencyStore - a connection lost while the indexes are created is not thrown", async (t) => {
+test("PostgresIdempotencyStore - logs a connection lost while the indexes are created, and does not throw", async (t) => {
   const logged = t.capture(console, "error");
   const pool = createProvisionedPool(["idempotency_records"], () => {
     pool.query = async () => {
@@ -983,7 +983,12 @@ test("PostgresIdempotencyStore - a connection lost while the indexes are created
   await store.lookup("key", "fp").catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
 
-  t.same(logged(), []);
+  const messages = logged();
+  t.equal(messages.length, 1);
+  const [message, error] = messages[0].args;
+  t.match(message, /^Failed to look for the indexes/);
+  t.equal(error.message, "connection lost");
+  t.equal(error.client, undefined);
 });
 
 test("PostgresIdempotencyStore - logs no missing index after close", async (t) => {

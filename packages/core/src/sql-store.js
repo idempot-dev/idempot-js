@@ -193,7 +193,7 @@ export function createPostgresTableSql(table) {
  *   have no effect.
  * @returns {Array<{name: string, column: string}>}
  */
-export function missingPostgresIndexes(existing) {
+function missingPostgresIndexes(existing) {
   return INDEXED_COLUMNS.map((column) => ({
     name: `idx_${column}`,
     column

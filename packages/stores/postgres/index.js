@@ -6,12 +6,12 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyKeyExistsError, toLoggable } from "@idempot/core";
+import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   POSTGRES_LOCK_NOT_AVAILABLE,
+  createPostgresIndexes,
   createPostgresTableSql,
   isDuplicateKeyError,
-  missingPostgresIndexes,
   selectRecords
 } from "@idempot/core/sql-store";
 import { SetupFailureLog } from "@idempot/core/store-setup";
@@ -273,9 +273,14 @@ export class PostgresIdempotencyStore {
       return;
     }
     this.#indexesStarted = true;
-    // Operations do not wait for the indexes. An error here means that the
-    // connection is lost or closed. The next instance tries again.
-    this.#createIndexes(existing).catch(() => {});
+    // Operations do not wait for the indexes. If one is still missing, the next
+    // instance tries again.
+    void createPostgresIndexes(existing, {
+      table: `${this.quotedSchemaIdentifier}.idempotency_records`,
+      create: (statement) => this.#create(statement, INDEX_LOCK_TIMEOUT_MS),
+      findIndexes: () => this.#existingObjects(),
+      isClosed: () => this.#closed
+    });
   }
 
   /**
@@ -365,38 +370,6 @@ export class PostgresIdempotencyStore {
       if (!existing.includes("idempotency_records")) {
         throw error;
       }
-    }
-  }
-
-  /**
-   * @param {string[]} existing - names of the indexes that exist
-   * @returns {Promise<void>}
-   */
-  async #createIndexes(existing) {
-    let failure;
-    // Without IF NOT EXISTS, which hides that another table uses the name.
-    for (const { name, column } of missingPostgresIndexes(existing)) {
-      try {
-        await this.#create(
-          `CREATE INDEX ${name} ON ${this.quotedSchemaIdentifier}.idempotency_records(${column})`,
-          INDEX_LOCK_TIMEOUT_MS
-        );
-      } catch (error) {
-        failure = error;
-      }
-    }
-    if (!failure) {
-      return;
-    }
-    // Another instance can create the indexes at the same time.
-    const missing = missingPostgresIndexes(await this.#existingObjects()).map(
-      ({ name }) => name
-    );
-    if (missing.length > 0) {
-      console.error(
-        `The idempotency store is slower, because indexes are missing: ${missing.join(", ")}`,
-        toLoggable(failure)
-      );
     }
   }
 
