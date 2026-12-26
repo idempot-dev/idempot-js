@@ -220,7 +220,7 @@ middleware.circuit.on("open", () => {
 
 When the circuit breaker is open or all attempts fail:
 
-- Requests return HTTP 503 with `{ "error": "Service temporarily unavailable" }`
+- Requests return HTTP 503 with the problem type [Store unavailable](/problems#store-unavailable)
 - Your application can continue serving read-only operations
 - The circuit tests recovery automatically after `resetTimeoutMs`
 
