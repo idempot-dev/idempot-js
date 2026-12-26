@@ -24,7 +24,6 @@ import {
   IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
   reconcileLookup,
   shouldProcessRequest,
-  validateExcludeFields,
   validateIdempotencyKey,
   validateIdempotencyOptions
 } from "./validation.js";
@@ -186,7 +185,6 @@ export function createRequestFlow(options) {
         "Use SqliteIdempotencyStore({ path: ':memory:' }) for development"
     );
   }
-  validateExcludeFields(opts.excludeFields);
   validateIdempotencyOptions(opts);
   const { required, ttlMs, excludeFields, minKeyLength, maxKeyLength } = opts;
   const { errorFormatter } = opts;
