@@ -113,6 +113,9 @@ importers:
       semantic-release:
         specifier: ^25.0.9
         version: 25.0.9(typescript@6.0.3)
+      sinon:
+        specifier: ^21.1.2
+        version: 21.1.2
       tap:
         specifier: ^21.8.2
         version: 21.8.2(@types/node@22.20.8)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@6.0.3)

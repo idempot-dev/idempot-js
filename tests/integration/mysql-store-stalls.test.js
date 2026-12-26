@@ -1,9 +1,10 @@
 import { once } from "node:events";
 import net from "node:net";
-import { mock } from "node:test";
-import { setImmediate, setTimeout as sleep } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import t from "tap";
 import mysql2 from "mysql2";
+// The default ESM build of sinon does not fake node:timers, which mysql2 uses.
+import sinon from "sinon/lib/sinon.js";
 import { MysqlIdempotencyStore } from "../../packages/stores/mysql/node-mysql.js";
 import { generateTableName } from "./shared/mysql-helpers.js";
 import { nodeMysqlOptions } from "./shared/mysql.js";
@@ -76,40 +77,23 @@ function createStore(port) {
   });
 }
 
-/**
- * Replace setTimeout, also in mysql2, so that a test can pass a time limit
- * without a wait. The sockets stay real.
- * @param {object} t
- * @returns {{passLimit: (operation: Promise<any>, isStalled: () => boolean, ms: number) => Promise<void>, restore: () => void}}
- *   passLimit() moves the time forward by `ms` when the operation is stalled
- */
-function mockTimeouts(t) {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  t.teardown(() => mock.timers.reset());
-  return {
-    async passLimit(operation, isStalled, ms) {
-      operation.catch(() => {});
-      while (!isStalled()) {
-        await setImmediate();
-      }
-      mock.timers.tick(ms);
-    },
-    restore: () => mock.timers.reset()
-  };
-}
-
 t.test("a stalled setup does not keep the only connection", async (t) => {
   t.capture(console, "error");
-  const timeouts = mockTimeouts(t);
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
   const server = await startServer(t);
   const store = createStore(server.port);
   const connections = [];
   store.pool.on("connection", (connection) => connections.push(connection));
 
   const claim = store.startProcessing("key", "fp", 60000);
-  await timeouts.passLimit(claim, () => server.queries.length > 0, 5000);
+  claim.catch(() => {});
+  while (server.queries.length === 0) {
+    await sleep(10);
+  }
+  await clock.tickAsync(5000);
   await t.rejects(claim, /did not finish/);
-  timeouts.restore();
+  clock.restore();
   t.equal(server.queries.length, 1);
   t.equal(connections[0].stream.destroyed, true, "leaves no socket open");
 
@@ -141,7 +125,8 @@ t.test("close ends while the setup is stalled", async (t) => {
 
 t.test("recovers from connection attempts without a reply", async (t) => {
   t.capture(console, "error");
-  const timeouts = mockTimeouts(t);
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
   const options = nodeMysqlOptions(generateTableName());
   const sockets = new Set();
   let silent = true;
@@ -166,21 +151,33 @@ t.test("recovers from connection attempts without a reply", async (t) => {
     port: proxy.address().port,
     connectionLimit: 1
   });
-  t.teardown(async () => {
-    await store.pool.query(`DROP TABLE IF EXISTS \`${options.tableName}\``);
-    await store.close();
+  const disconnect = () => {
     for (const socket of sockets) {
       socket.destroy();
     }
+  };
+  t.teardown(async () => {
+    await store.pool.query(`DROP TABLE IF EXISTS \`${options.tableName}\``);
+    await store.close();
+    disconnect();
     proxy.close();
   });
 
   for (const attempt of [1, 2]) {
     const lookup = store.lookup("key", "fp");
-    await timeouts.passLimit(lookup, () => attempts === attempt, 4000);
-    await t.rejects(lookup, { code: "ETIMEDOUT" });
+    lookup.catch(() => {});
+    while (attempts < attempt) {
+      await sleep(10);
+    }
+    await clock.tickAsync(5000);
+    if (!(await t.rejects(lookup, { code: "ETIMEDOUT" }))) {
+      // The attempt still has the only place in the pool, so end it.
+      silent = false;
+      disconnect();
+      return;
+    }
   }
-  timeouts.restore();
+  clock.restore();
   silent = false;
 
   t.same(await store.lookup("key", "fp"), { byKey: null, byFingerprint: null });
