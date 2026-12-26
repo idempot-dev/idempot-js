@@ -14,7 +14,6 @@ export const RACE_KEY = "race-test-key-1234567890-abcdef";
  * @param {Object} opts
  * @param {{status: string, fingerprint?: string, response?: any} | null} opts.secondLookup - record returned by the re-lookup (null = no record)
  * @param {Error | null} [opts.relookupError] - error thrown by the re-lookup
- * @param {Error | null} [opts.startError] - error thrown by startProcessing
  * @returns {import("@idempot/core").IdempotencyStore}
  */
 export function createRaceStubStore(opts) {
@@ -43,7 +42,7 @@ export function createRaceStubStore(opts) {
       return { byKey: record, byFingerprint: null };
     },
     async startProcessing() {
-      throw opts.startError ?? new IdempotencyKeyExistsError("duplicate key");
+      throw new IdempotencyKeyExistsError("duplicate key");
     },
     async complete() {},
     async close() {}

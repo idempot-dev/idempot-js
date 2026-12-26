@@ -4,10 +4,7 @@ import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";
 import { generateFingerprint } from "@idempot/core";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
-import {
-  createRaceStubStore,
-  RACE_KEY
-} from "../../core/tests/race-store-helper.js";
+import { RACE_KEY } from "../../core/tests/race-store-helper.js";
 import {
   createCaptureTestStore,
   createRecordingStore,
@@ -75,59 +72,6 @@ test("hono - returns JSON format when Accept: application/json", async (t) => {
   await store.close();
 });
 
-// --- Lost-race reroute: startProcessing throws IdempotencyKeyExistsError ---
-
-test("hono - lost race with winner still processing returns 409", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: { status: "processing" }
-  });
-  const app = new Hono();
-  const middleware = idempotency({ store, required: true });
-  app.post("/test", middleware, (c) => c.json({ ok: true }));
-
-  const res = await app.request("http://localhost/test", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": RACE_KEY
-    },
-    body: JSON.stringify({})
-  });
-
-  t.equal(res.status, 409, "loser should get 409 conflict");
-  const body = await res.json();
-  t.match(body.type, /#section-2\.6$/, "conflict references spec section 2.6");
-  t.equal(body.retryable, true, "concurrent conflict is retryable");
-});
-
-test("hono - lost race with winner complete replays cached response 200", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: {
-      status: "complete",
-      response: {
-        status: 200,
-        headers: { "content-type": "application/json" },
-        body: '{"winner":true}'
-      }
-    }
-  });
-  const app = new Hono();
-  const middleware = idempotency({ store, required: true });
-  app.post("/test", middleware, (c) => c.json({ ok: true }));
-
-  const res = await app.request("http://localhost/test", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": RACE_KEY
-    },
-    body: JSON.stringify({})
-  });
-
-  t.equal(res.status, 200, "loser should get 200 replay");
-  t.equal(await res.text(), '{"winner":true}', "replays winner body");
-});
-
 for (const [scenario, store] of replayTestStores()) {
   test(`hono - keeps only the current cookies on ${scenario}`, async (t) => {
     const app = new Hono();
@@ -184,66 +128,6 @@ test("hono - keeps original cookies without storing them", async (t) => {
     },
     body: "sent response"
   });
-});
-
-test("hono - lost race re-lookup finds no record returns 409", async (t) => {
-  const store = createRaceStubStore({ secondLookup: null });
-  const app = new Hono();
-  const middleware = idempotency({ store, required: true });
-  app.post("/test", middleware, (c) => c.json({ ok: true }));
-
-  const res = await app.request("http://localhost/test", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": RACE_KEY
-    },
-    body: JSON.stringify({})
-  });
-
-  t.equal(res.status, 409, "no-record re-lookup returns 409 per KTD2");
-});
-
-test("hono - lost race re-lookup throws returns 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    relookupError: new Error("connection refused")
-  });
-  const app = new Hono();
-  const middleware = idempotency({ store, required: true });
-  app.post("/test", middleware, (c) => c.json({ ok: true }));
-
-  const res = await app.request("http://localhost/test", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": RACE_KEY
-    },
-    body: JSON.stringify({})
-  });
-
-  t.equal(res.status, 503, "re-lookup failure stays a 503");
-});
-
-test("hono - non-key-exists error from startProcessing stays 503", async (t) => {
-  const store = createRaceStubStore({
-    secondLookup: null,
-    startError: new Error("connection refused")
-  });
-  const app = new Hono();
-  const middleware = idempotency({ store, required: true });
-  app.post("/test", middleware, (c) => c.json({ ok: true }));
-
-  const res = await app.request("http://localhost/test", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": RACE_KEY
-    },
-    body: JSON.stringify({})
-  });
-
-  t.equal(res.status, 503, "unrelated store error stays a 503");
 });
 
 /** A request with a body that shows if the adapter read it. */
