@@ -96,6 +96,23 @@ for (const [name, { status, body, type }] of Object.entries({
   });
 }
 
+test("refuses a body with too many nested levels", async () => {
+  const { store, calls } = createRecordingStore();
+  const handler = idempotency({ store })(
+    async () => new Response("called the handler")
+  );
+  const request = new Request("http://localhost/test", {
+    method: "POST",
+    headers: { "Idempotency-Key": RACE_KEY },
+    body: "[".repeat(200_000) + "]".repeat(200_000)
+  });
+
+  const res = await handler(request);
+  expect(res.status).toBe(400);
+  expect((await res.json()).title).toBe("Request body is nested too deeply");
+  expect(calls).toEqual([]);
+});
+
 /**
  * Send a request to a handler that `Bun.serve` calls for `/orders/:id`, and
  * get the text of the response.

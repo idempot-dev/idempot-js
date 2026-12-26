@@ -82,6 +82,28 @@ Returned when the key fails validation (too short, too long, or contains commas)
 - Ensure keys don't contain commas
 - Keys must be between 21-255 characters
 
+**Body Nested Too Deeply**
+
+Returned when the JSON body has more nested levels than the runtime can process. The middleware does not claim the key, and the handler does not run.
+
+```json
+{
+  "type": "https://js.idempot.dev/problems#body-nested-too-deeply",
+  "title": "Request body is nested too deeply",
+  "detail": "The request body has too many nested levels. Send a body with fewer levels.",
+  "status": 400,
+  "instance": "urn:uuid:efg321...",
+  "retryable": false,
+  "idempotency_key": "my-key-123"
+}
+```
+
+The limit depends on the runtime and is not configurable. A body with 1000 nested levels is accepted.
+
+**How to fix:**
+
+- Send a body with fewer nested levels. The same idempotency key is still valid
+
 ### 409 Conflict
 
 **Concurrent Request Processing**

@@ -111,6 +111,27 @@ export function keyValidationErrorResponse(
 }
 
 /**
+ * The body has more nested levels than the runtime can process (not in spec)
+ * @param {Object} options
+ * @param {number} options.status - HTTP status code
+ * @param {string} options.instance - Unique error instance URI
+ * @param {string} options.idempotencyKey - The idempotency key from request
+ * @returns {ProblemDetails} RFC 9457 problem response
+ */
+export function nestedTooDeeplyResponse({ status, instance, idempotencyKey }) {
+  return {
+    type: "https://js.idempot.dev/problems#body-nested-too-deeply",
+    title: "Request body is nested too deeply",
+    detail:
+      "The request body has too many nested levels. Send a body with fewer levels.",
+    status,
+    instance,
+    retryable: false,
+    idempotency_key: idempotencyKey
+  };
+}
+
+/**
  * Store unavailable error (infrastructure error, not in spec)
  * @param {Object} options
  * @param {number} options.status - HTTP status code

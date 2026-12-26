@@ -106,6 +106,7 @@ const KEY_IN_PROGRESS_PROBLEM = {
  * The requests that get a problem document, without its `instance`.
  *
  * - `key` is the value of the `Idempotency-Key` header.
+ * - `body` is the JSON text of the body. Without it, the body is an object.
  * - `createStore` makes the store. Without it, the store is empty.
  */
 const PROBLEM_CASES = {
@@ -139,6 +140,20 @@ const PROBLEM_CASES = {
       status: 400,
       retryable: false,
       idempotency_key: ""
+    }
+  },
+  "a body with too many nested levels": {
+    key: PROBLEM_KEY,
+    // This stays below the size limit of each body parser.
+    body: "[".repeat(20_000) + "]".repeat(20_000),
+    problem: {
+      type: "https://js.idempot.dev/problems#body-nested-too-deeply",
+      title: "Request body is nested too deeply",
+      detail:
+        "The request body has too many nested levels. Send a body with fewer levels.",
+      status: 400,
+      retryable: false,
+      idempotency_key: PROBLEM_KEY
     }
   },
   "a key in progress": {
@@ -360,7 +375,12 @@ export function runAdapterTests(adapter) {
 
   for (const [
     name,
-    { key, createStore = () => createRecordingStore().store, problem }
+    {
+      key,
+      body: requestBody,
+      createStore = () => createRecordingStore().store,
+      problem
+    }
   ] of Object.entries(PROBLEM_CASES)) {
     test(`${adapter.name} - sends the problem document for ${name}`, async (t) => {
       const send = (accept) =>
@@ -370,8 +390,10 @@ export function runAdapterTests(adapter) {
           {
             headers: {
               ...(key !== undefined && { "idempotency-key": key }),
-              ...(accept && { accept })
-            }
+              ...(accept && { accept }),
+              ...(requestBody && { "content-type": "application/json" })
+            },
+            body: requestBody
           }
         );
 
