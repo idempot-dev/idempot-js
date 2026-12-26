@@ -298,6 +298,34 @@ for (const [name, body] of [
   });
 }
 
+test("hono - different binary bodies have the same fingerprint", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const app = new Hono();
+  app.post("/test", idempotency({ store }), (c) => c.body(null));
+
+  for (const hex of ["08c801", "08c901"]) {
+    const body = Buffer.from(hex, "hex");
+    await app.request(requestWithBody({ key: RACE_KEY, body }));
+  }
+  const [first, second] = calls
+    .filter(([method]) => method === "lookup")
+    .map(([, , fingerprint]) => fingerprint);
+  t.type(first, "string");
+  t.equal(first, second);
+});
+
+test("hono - the handler gets the bytes of a binary body", async (t) => {
+  const { store } = createRecordingStore();
+  const app = new Hono();
+  app.post("/test", idempotency({ store }), async (c) =>
+    c.text(Buffer.from(await c.req.arrayBuffer()).toString("hex"))
+  );
+
+  const body = Buffer.from("fffe0080", "hex");
+  const res = await app.request(requestWithBody({ key: RACE_KEY, body }));
+  t.equal(await res.text(), "efbfbdefbfbd00efbfbd");
+});
+
 test("hono - an error from the body stream reaches the framework", async (t) => {
   const { store, calls } = createRecordingStore();
   const bodyError = new Error("body failed");
