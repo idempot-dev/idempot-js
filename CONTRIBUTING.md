@@ -75,7 +75,7 @@ them with apple/container, or with Docker if apple/container is not installed.
 
 ### Running the checks
 
-`pnpm verify` runs everything CI runs: lint, formatting, the spec classification
+`pnpm verify` runs most of the checks of CI: lint, formatting, the spec classification
 and test split checks, the dead code check, the audit of new complexity and
 duplication, the type check of the package source and of the published adapters,
 the tap suite at 100% coverage, the Cucumber suite and the Bun suite. It needs
@@ -88,6 +88,15 @@ pnpm run test:container:exec pnpm verify
 `test:container:exec` starts the containers if necessary, and runs the command with
 their ports in `REDIS_PORT`, `POSTGRES_PORT` and `MYSQL_PORT`. To use a different
 server, set its variable. If you set all three, no container starts.
+
+CI also runs these checks:
+
+- The commit messages of the branch
+- The comparison of the spec file with the website
+- The tests of the spec classification checker
+- The tests on each supported Node.js version
+- The validation of the workflows
+- The dependency review and the internal links of the documentation
 
 The tap, Cucumber and Bun suites run at the same time. The first suite that fails
 stops the others.
