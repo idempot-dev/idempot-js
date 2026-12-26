@@ -214,8 +214,8 @@ for (const [name, install, contentType, body, fingerprintedText] of [
 }
 
 for (const [name, value, stored] of [
-  ["a repeated header", ["a", "b"], ["a", "b"]],
-  ["a number", 5, 5]
+  ["a repeated header", ["a", "b"], "a, b"],
+  ["a number", 5, "5"]
 ]) {
   test(`express - stores the header value of ${name}`, async (t) => {
     const { store, completed } = createCaptureTestStore();

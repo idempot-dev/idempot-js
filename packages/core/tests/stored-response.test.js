@@ -73,6 +73,20 @@ test("prepareStoredResponse - removes cookies and a marker from the handler", as
   );
 });
 
+test("prepareStoredResponse - makes a string from each header value", async (t) => {
+  const { headers } = prepareStoredResponse({
+    status: 200,
+    headers: { link: ["</a>", "</b>"], "x-count": 5, "x-test": "sent" },
+    body: Buffer.from("")
+  });
+  t.strictSame(headers, {
+    link: "</a>, </b>",
+    "x-count": "5",
+    "x-test": "sent",
+    [MARKER]: "utf8"
+  });
+});
+
 for (const status of [204, 205, 304]) {
   test(`prepareCachedResponse - has no body for status ${status}`, async (t) => {
     t.equal(
