@@ -9,6 +9,9 @@ on:
     - cron: '0 0 * * *'  # Daily at midnight
   workflow_dispatch:
 
+env:
+  HUSKY: 0
+
 permissions:
   contents: read
 
