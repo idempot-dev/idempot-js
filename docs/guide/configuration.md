@@ -114,6 +114,8 @@ Express and Fastify have these limits after a disconnect:
 - A stream usually fails, because the connection is closed. This includes a response that a plugin changes to a stream, for example `@fastify/compress`. The adapter then has no full response to save, and retries also get a `409`.
 - If the handler calls `res.end()` after only a part of the body, and the response has no `Content-Length`, the adapter saves that part as the response. To prevent this, do not call `res.end()` before you write the full body.
 
+In Bun, `req.signal` aborts when the client disconnects. If you give this signal to other work, for example to `fetch`, the handler can throw an error after the disconnect. The adapter does not save an error from a Bun handler, and retries get a `409` until the record expires. To prevent this, do not use `req.signal` for work that must complete.
+
 ## Cookies and replay
 
 The adapters do not store `Set-Cookie` or replay it from existing records. The original response keeps its cookies. A replay keeps cookies that other middleware sets for that request.

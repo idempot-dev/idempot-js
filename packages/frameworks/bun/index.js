@@ -13,6 +13,9 @@ import { createRequestFlow } from "@idempot/core/request-flow";
  * Returns a function that wraps a handler with idempotency enforcement.
  * The returned wrapper has a `circuit` property for circuit-breaker monitoring.
  *
+ * The handler gets the request and all other arguments from Bun, for example the
+ * server, without changes.
+ *
  * @example
  * const withIdempotency = idempotency({ store });
  * Bun.serve({
@@ -22,30 +25,29 @@ import { createRequestFlow } from "@idempot/core/request-flow";
  * });
  *
  * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Idempotency options
- * @returns {((handler: (req: Request) => Response | Promise<Response>) => (req: Request) => Response | Promise<Response>) & { circuit: IdempotencyCircuit }}
+ * @returns {(<Args extends [req: Request, ...rest: any[]]>(handler: (...args: Args) => Response | Promise<Response>) => (...args: Args) => Promise<Response>) & { circuit: IdempotencyCircuit }}
  */
 export const idempotency = (options) => {
   const { begin, circuit } = createRequestFlow(options);
 
   /**
-   * @param {(req: Request) => Response | Promise<Response>} handler
-   * @returns {(req: Request) => Response | Promise<Response>}
+   * @template {[req: Request, ...rest: any[]]} Args
+   * @param {(...args: Args) => Response | Promise<Response>} handler
+   * @returns {(...args: Args) => Promise<Response>}
    */
   const wrap = (handler) => {
-    const wrappedHandler = async (/** @type {Request} */ req) => {
-      let bodyText = "";
+    const wrappedHandler = async (/** @type {Args} */ ...args) => {
+      const [req] = args;
       const outcome = await begin({
         method: req.method,
         getHeader: (name) => req.headers.get(name) ?? undefined,
-        readBody: async () => {
-          bodyText = await req.text();
-          return bodyText;
-        }
+        // A clone, because the handler reads the body of the request itself.
+        readBody: () => req.clone().text()
       });
 
       switch (outcome.kind) {
         case "pass":
-          return handler(req);
+          return handler(...args);
         case "problem": {
           const { status, headers, body } = outcome;
           return typeof body === "string"
@@ -58,14 +60,7 @@ export const idempotency = (options) => {
         }
       }
 
-      // Re-create the request so the handler can read the body again
-      const replayedReq = new Request(req.url, {
-        method: req.method,
-        headers: req.headers,
-        body: bodyText || undefined
-      });
-
-      const response = await handler(replayedReq);
+      const response = await handler(...args);
 
       await outcome.complete({
         status: response.status,

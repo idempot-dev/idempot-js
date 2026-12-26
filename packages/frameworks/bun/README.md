@@ -48,6 +48,8 @@ The `store` option is required. For the other options and their defaults, see th
 
 **Returns:** A wrapper function that accepts a `Request => Response` handler. The wrapper has a `circuit` property for monitoring.
 
+The handler gets the request and the server from Bun without changes, so `req.params`, `req.cookies` and `server.requestIP(req)` work as usual.
+
 ## TypeScript Support
 
 This library ships with TypeScript type definitions. No additional configuration needed.
@@ -58,6 +60,20 @@ import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 
 const store = new SqliteIdempotencyStore({ path: ":memory:" });
 const withIdempotency = idempotency({ store });
+```
+
+TypeScript does not infer the route parameters through the wrapper. Give the request a type:
+
+```typescript
+import type { BunRequest } from "bun";
+
+Bun.serve({
+  routes: {
+    "/orders/:id": withIdempotency(async (req: BunRequest<"/orders/:id">) =>
+      Response.json({ id: req.params.id })
+    )
+  }
+});
 ```
 
 ## License
