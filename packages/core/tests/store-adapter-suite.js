@@ -125,7 +125,9 @@ export function runStoreTests({ name, test, createStore }) {
   });
 
   storeTest("complete throws on missing key", async (store, key) => {
-    await assert.rejects(store.complete(key, response), /No record found/);
+    await assert.rejects(store.complete(key, response), {
+      message: `No record found for key: ${key}`
+    });
   });
 
   storeTest("one of many claims of a free key wins", assertOneClaimWins);
@@ -146,7 +148,10 @@ export function runStoreTests({ name, test, createStore }) {
       await store.complete(key, response);
       await assert.rejects(
         store.startProcessing(key, `other-${fingerprint}`, 60000),
-        { name: "IdempotencyKeyExistsError" }
+        {
+          name: "IdempotencyKeyExistsError",
+          message: `Idempotency key already exists: ${key}`
+        }
       );
       const { byKey } = await store.lookup(key, fingerprint);
       assert.equal(byKey.fingerprint, fingerprint);
