@@ -1,75 +1,51 @@
 # AGENTS.md
 
-## Quality Requirements
+Lint, types, dead code, package boundaries, complexity, commit messages and 100% coverage are checked by the git hooks, `pnpm verify` or CI. This file contains only what they do not check.
 
-**All commits must be green.** Every commit must pass all checks before being pushed.
+## Verify
 
-**100% code coverage is required for shipped library code** (`packages/`, `tests/`, integration tests). This means:
+- Before you push, run `pnpm test:container:exec pnpm verify`. The hooks do not run the coverage, type, Cucumber or Bun checks, so a commit that passes them can still fail CI
+- Every commit must pass, not only the last one. CI tests only the result of the pull request
+- To find uncovered lines, run `pnpm test:container:exec pnpm test:coverage`
+- If you change `bench/`, run `pnpm bench:smoke`. No hook, `pnpm verify` or CI job runs it
+- Never use `--no-verify`
 
-- 100% of functions covered
-- 100% of lines covered
-- 100% of branches covered
+`bench/` and `scripts/` are development tools. Keep them out of the `include` list in `.taprc`, and give a new tool its own check.
 
-Run `pnpm test:container:exec pnpm test:verify-coverage` before committing. When trying to learn which lines are uncovered, use `pnpm test:container:exec pnpm test:coverage`, which will report full coverage details for all files.
+## Git workflow
 
-**Dev tooling is exempt from the coverage gate.** Directories such as `bench/` and `scripts/` are development tooling, not shipped library code: they stay outside the tap coverage gate (kept out of the `.taprc` `include:` allowlist), and they must not be given unit tests or pulled into the gate to satisfy the 100% rule. Dev tooling is verified by its own checks instead — for example `pnpm bench:smoke` verifies the benchmark harness. If you add a new dev-tool directory, keep it out of the `.taprc` `include:` globs and give it a smoke check or equivalent; do not restructure the coverage gate to accommodate it.
+All changes go through a branch and a draft PR, regardless of size. Never push directly to `main`. Branch protection does not stop administrators: if a push reports "bypassed rule violations", stop and open a draft PR.
 
-**All commits must pass linting and formatting checks:**
+## Code
 
-- ESLint must pass with no errors
-- Prettier must pass with no formatting issues
-- Commitlint must pass (conventional commit format)
+- Write JavaScript with JSDoc, not TypeScript. No check rejects a `.ts` file
+- If a value has the wrong type, correct the JSDoc of the function that returns it. Use an inline cast (`/** @type {X} */ (value)`) only when the type is not ours to fix
+- Never log a full error from a store or a database client, because it can contain a password. Log `toLoggable(error)` from `@idempot/core`
 
-**Never use `--no-verify` when committing.** This flag bypasses pre-commit hooks that enforce the coverage and linting requirements.
+## Where code and tests go
 
-## Git Workflow
+Read the applicable part of `ARCHITECTURE.md` before you change an adapter or a store.
 
-**All changes go through a branch and a draft PR, regardless of size.** Never push directly to `main`. If a push reports "bypassed rule violations", the branch protection rule applies: stop and open a draft PR instead. Admin override is not permission.
+- The request flow is in `packages/core/src/request-flow.js`. An adapter must not contain the header names `idempotency-key` and `accept`, a status code of the flow, or a call to the store
+- The table definitions and row conversion of the SQL stores are in `packages/core/src/sql-store.js`. This module must not import a database driver
+- The rules for a store are in `packages/core/src/store/interface.js`
+- Release a change to an internal interface of core before an adapter or a store uses it
+- Put a test of shared behavior in `packages/core/tests/framework-adapter-suite.js` or `packages/core/tests/store-adapter-suite.js`. The test file of a package contains only what is specific to that package. See `docs/testing.md`
 
-## Architecture
+## Containers
 
-- **Language**: JavaScript with JSDoc
-- **Module System**: ESM (type: "module" in package.json, NodeNext module resolution)
+`scripts/container.sh` runs Redis, Postgres and MySQL with apple/container, or with Docker if apple/container is not installed.
 
-**Important:** The codebase is in JavaScript. TypeScript definitions are offered as a convenience to consumers of the library. No code should be written in TypeScript
-
-**Fix a wrong type at its source.** If a value has the wrong type, correct the JSDoc of the function that returns it. Use an inline cast (`/** @type {X} */ (value)`) only when the type is not ours to fix, for example when a third-party type is wrong or too wide.
-
-## Containerization
-
-The tests use Redis, Postgres and MySQL containers. `scripts/container.sh` runs them with **apple/container**, or with Docker if apple/container is not installed.
-
+- Run each command that needs a server with `pnpm test:container:exec <command>`, which supplies the ports
 - With apple/container, run `container system start` first
-- Run tests that need the servers with `pnpm test:container:exec <command>`, for example `pnpm test:container:exec pnpm verify`. The command gets the ports of the servers. With Docker, the default ports can belong to other projects
 - With Docker, each worktree has its own containers. Run `pnpm test:container:stop` before you remove a worktree
 
-## Package Manager
+## Packages
 
-**pnpm is the required package manager for this project.** Always use `pnpm` instead of `npm` or `yarn`.
+Use `pnpm`. If tap fails with `weird thing got in the queue` after `pnpm add`, run `pnpm install --frozen-lockfile --force`.
 
-**Global virtual store** (enabled in `pnpm-workspace.yaml`):
+## Spec compliance
 
-- Each worktree's `node_modules` contains symlinks to a shared package store
-- First `pnpm install` downloads packages; subsequent worktrees are nearly instant
-- Minimal per-worktree disk overhead
+The library implements [draft-ietf-httpapi-idempotency-key-header-07](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07). `SPEC.md` is a local copy.
 
-### ESM Considerations
-
-This project uses ESM (`"type": "module"`). The global virtual store relies on `NODE_PATH` for hoisted dependencies:
-
-- Most packages work transparently
-- If you see ESM import errors, check if the package uses undeclared dependencies
-- Solutions: add to `packageExtensions` in pnpm-workspace.yaml, or use `@pnpm/plugin-esm-node-path`
-
-## Spec Compliance
-
-This library implements the [IETF Idempotency-Key Header draft specification](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07).
-
-A local copy is available in `SPEC.md`.
-
-**All plans and code changes MUST be evaluated for spec compliance.** Before
-submitting code reviews or merging:
-
-- Read the relevant sections of the spec
-- Verify implementation matches the spec's requirements (MUST/SHOULD/MAY)
-- Note any deviations and document why they exist
+If a plan or a change affects protocol behavior, compare it with the applicable sections of `SPEC.md`. Record each deviation and its reason. The Cucumber suite covers only the scenarios that it contains.
