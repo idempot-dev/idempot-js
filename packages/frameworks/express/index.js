@@ -27,7 +27,7 @@ function sendCachedResponse(res, { status, headers, body }) {
 
 /**
  * Express middleware for idempotency
- * @param {IdempotencyOptions & { store: IdempotencyStore }} options - Middleware options
+ * @param {IdempotencyOptions} options - Middleware options
  * @returns {((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
