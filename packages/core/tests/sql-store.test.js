@@ -1,14 +1,15 @@
 import Database from "better-sqlite3";
 import { test } from "tap";
+import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
   createPostgresIndexes,
   createPostgresTableSql,
-  isDuplicateKeyError,
   prepareMysqlTable,
   selectRecords,
+  toClaimError,
   toRecord
 } from "@idempot/core/sql-store";
 
@@ -356,12 +357,15 @@ for (const error of [
   new Error("Duplicate entry 'key' for key 'PRIMARY'"),
   new Error('duplicate key value violates unique constraint "x"')
 ]) {
-  test(`isDuplicateKeyError - accepts ${error.message ?? JSON.stringify(error)}`, async (t) => {
-    t.equal(isDuplicateKeyError(error), true);
+  test(`toClaimError - the key exists after ${error.message ?? JSON.stringify(error)}`, async (t) => {
+    const claimError = toClaimError(error, "key-1");
+    t.ok(claimError instanceof IdempotencyKeyExistsError);
+    t.equal(claimError.message, "Idempotency key already exists: key-1");
+    t.equal(claimError.cause, error);
   });
 }
 
-test("isDuplicateKeyError - does not accept other errors", async (t) => {
+test("toClaimError - gives another error back", async (t) => {
   for (const error of [
     Object.assign(new Error("NOT NULL constraint failed"), {
       code: "SQLITE_CONSTRAINT_NOTNULL"
@@ -372,6 +376,6 @@ test("isDuplicateKeyError - does not accept other errors", async (t) => {
     null,
     undefined
   ]) {
-    t.equal(isDuplicateKeyError(error), false);
+    t.equal(toClaimError(error, "key-1"), error);
   }
 });

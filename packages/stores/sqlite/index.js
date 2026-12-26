@@ -6,12 +6,7 @@
  */
 
 import Database from "better-sqlite3";
-import { IdempotencyKeyExistsError } from "@idempot/core";
-import {
-  SQLITE_SCHEMA,
-  isDuplicateKeyError,
-  toRecord
-} from "@idempot/core/sql-store";
+import { SQLITE_SCHEMA, toClaimError, toRecord } from "@idempot/core/sql-store";
 
 /**
  * @implements {IdempotencyStore}
@@ -121,13 +116,7 @@ export class SqliteIdempotencyStore {
         )
         .run(key, fingerprint, now + ttlMs);
     } catch (error) {
-      if (isDuplicateKeyError(error)) {
-        throw new IdempotencyKeyExistsError(
-          `Idempotency key already exists: ${key}`,
-          { cause: error }
-        );
-      }
-      throw error;
+      throw toClaimError(error, key);
     }
   }
 

@@ -6,6 +6,7 @@
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  */
 
+import { IdempotencyKeyExistsError } from "./errors.js";
 import { toLoggable } from "./to-loggable.js";
 
 // lookup() reads by fingerprint, and the purge reads by expires_at.
@@ -40,13 +41,28 @@ const DUPLICATE_KEY_MESSAGES = [
  * @param {any} error - from any of the drivers
  * @returns {boolean}
  */
-export function isDuplicateKeyError(error) {
+function isDuplicateKeyError(error) {
   const message = String(error?.message);
   return (
     DUPLICATE_KEY_CODES.includes(error?.code) ||
     DUPLICATE_KEY_CODES.includes(error?.errno) ||
     DUPLICATE_KEY_MESSAGES.some((text) => message.includes(text))
   );
+}
+
+/**
+ * The error that startProcessing() must throw when its INSERT fails.
+ * @param {any} error - from any of the drivers
+ * @param {string} key - the key of the claim
+ * @returns {any} an IdempotencyKeyExistsError if the key exists, or else the
+ *   same error
+ */
+export function toClaimError(error, key) {
+  return isDuplicateKeyError(error)
+    ? new IdempotencyKeyExistsError(`Idempotency key already exists: ${key}`, {
+        cause: error
+      })
+    : error;
 }
 
 /**
