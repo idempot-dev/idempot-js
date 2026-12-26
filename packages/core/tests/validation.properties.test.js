@@ -229,6 +229,8 @@ const OPTIONS = {
     tooHigh: "minKeyLength must be at most 255"
   }),
   maxKeyLength: integerOption("maxKeyLength", {
+    min: 21,
+    tooLow: "maxKeyLength must be at least 21",
     max: 255,
     tooHigh: "maxKeyLength must be at most 255"
   }),
@@ -356,7 +358,7 @@ test("validateIdempotencyOptions - rejects a maxKeyLength below minKeyLength", (
 test("validateIdempotencyOptions - rejects a maxKeyLength of 20 with the default minKeyLength", (t) => {
   t.throws(
     () => validateIdempotencyOptions({ minKeyLength: 21, maxKeyLength: 20 }),
-    { message: "maxKeyLength must be greater than or equal to minKeyLength" }
+    { message: "maxKeyLength must be at least 21" }
   );
   t.end();
 });
