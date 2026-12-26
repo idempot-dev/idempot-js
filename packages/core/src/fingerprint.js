@@ -26,7 +26,8 @@ async function getXXHash() {
  * same fingerprint.
  * @param {string | ArrayBuffer | Uint8Array} body
  * @param {string[]} [excludeFields] - Fields that must not change the
- *   fingerprint: names of fields at the root, or JSONPaths that start with `$.`
+ *   fingerprint: names of fields at the root, or JSONPaths that start with `$.`.
+ *   For an array item that a JSONPath matches, only the value has no effect.
  * @returns {Promise<string>}
  */
 export async function generateFingerprint(body, excludeFields = []) {
@@ -50,34 +51,61 @@ export async function generateFingerprint(body, excludeFields = []) {
     return hasher.h64ToString(text);
   }
 
-  // Exclude root-level fields
-  let parsedObj;
-  if (typeof parsed === "object" && parsed !== null) {
-    parsedObj = parsed;
-    const rootExclusions = excludeFields.filter((f) => f && !isJsonPath(f));
-    for (const field of rootExclusions) {
-      delete parsedObj[field];
-    }
-  }
-
-  // Exclude nested fields via JSONPath
-  const jsonPathExclusions = excludeFields.filter((f) => f && isJsonPath(f));
-  for (const path of jsonPathExclusions) {
-    JSONPath({
-      path,
-      json: parsed,
-      callback: (value, type, payload) => {
-        if (payload.parent && payload.parentProperty) {
-          delete payload.parent[payload.parentProperty];
-        }
-      }
-    });
-  }
+  deleteExcludedFields(parsed, excludeFields);
 
   // Normalize: sort keys
   const normalized = JSON.stringify(sortKeys(parsed));
 
   return hasher.h64ToString(normalized);
+}
+
+/**
+ * Deletes the fields and the array items that `excludeFields` matches. An
+ * excluded item leaves a hole, which becomes `null` in JSON, so the number of
+ * items still has an effect.
+ * @param {any} body - A parsed JSON body, which this function changes
+ * @param {string[]} excludeFields
+ */
+function deleteExcludedFields(body, excludeFields) {
+  if (typeof body !== "object" || body === null) {
+    return;
+  }
+
+  const entries = excludeFields.filter(Boolean);
+  const paths = entries.filter(isJsonPath);
+  /**
+   * @param {"parent" | "parentProperty"} resultType
+   * @returns {any[]}
+   */
+  const search = (resultType) =>
+    paths.flatMap((path) =>
+      JSONPath({
+        path,
+        json: body,
+        resultType,
+        // A filter such as `@.id==1` fails on an item that is `null`.
+        ignoreEvalErrors: true
+      })
+    );
+  // Find all matches before the first deletion: JSONPath fails on a hole. One
+  // search with the result type "all" also makes the path of each match, which
+  // takes seconds for a small body with many nested matches.
+  const parents = search("parent");
+  const properties = search("parentProperty");
+
+  for (const field of entries) {
+    if (!isJsonPath(field)) {
+      Reflect.deleteProperty(body, field);
+    }
+  }
+  parents.forEach((parent, i) => {
+    // The parent of a character is a string. The root, and a match of `~`,
+    // have no property.
+    if (typeof parent === "object" && properties[i] !== null) {
+      // `delete` throws for the `length` of an array.
+      Reflect.deleteProperty(parent, properties[i]);
+    }
+  });
 }
 
 /**
