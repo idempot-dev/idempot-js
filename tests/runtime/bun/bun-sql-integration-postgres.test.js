@@ -268,6 +268,20 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     expect(byFingerprint.byFingerprint).toBeNull();
   });
 
+  test("lookup purges the records that expired first", async () => {
+    // The newest is first in the table, so a purge in table order removes it.
+    for (let i = 0; i < 12; i++) {
+      await store.startProcessing(`expired-${i}`, `fp-${i}`, -1000 * (i + 1));
+    }
+
+    await store.lookup("other-key", "other-fp");
+
+    const rows = await store.db.unsafe(
+      "SELECT key FROM idempotency_records ORDER BY key"
+    );
+    expect(rows.map(({ key }) => key)).toEqual(["expired-0", "expired-1"]);
+  });
+
   test("conflict with same fingerprint different key", async () => {
     const key1 = generateIdempotencyKey();
     const key2 = generateIdempotencyKey();
