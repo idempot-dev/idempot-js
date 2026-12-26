@@ -4,7 +4,11 @@ import { generateFingerprint } from "../src/fingerprint.js";
 import { IdempotencyKeyExistsError } from "../src/errors.js";
 import { createRaceStubStore } from "./race-store-helper.js";
 import { formatAsMarkdown } from "../src/markdown-formatter.js";
-import { createRecordingStore, trackCompletion } from "./replay-test-stores.js";
+import {
+  createCaptureTestStore,
+  createRecordingStore,
+  trackCompletion
+} from "./replay-test-stores.js";
 
 /**
  * Validates adapter interface
@@ -324,6 +328,18 @@ export function runAdapterTests(adapter) {
       t.same(comparable(replay), comparable(first));
     });
   }
+
+  test(`${adapter.name} - stores a repeated header as one value`, async (t) => {
+    const { store, completed } = createCaptureTestStore();
+    const app = await adapter.createReplayApp(
+      adapter.createMiddleware({ store }),
+      { status: 200, headers: { "x-repeated": ["a", "b"] }, body: "ok" }
+    );
+    t.teardown(() => app.close());
+
+    await app.post("repeated-header-key-1234");
+    t.equal((await completed).headers["x-repeated"], "a, b");
+  });
 
   // Test: Store validation
   test(`${adapter.name} - throws when store is not provided`, async (t) => {

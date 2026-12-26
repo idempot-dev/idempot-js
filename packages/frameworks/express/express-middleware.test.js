@@ -213,23 +213,18 @@ for (const [name, install, contentType, body, fingerprintedText] of [
   });
 }
 
-for (const [name, value, stored] of [
-  ["a repeated header", ["a", "b"], "a, b"],
-  ["a number", 5, "5"]
-]) {
-  test(`express - stores the header value of ${name}`, async (t) => {
-    const { store, completed } = createCaptureTestStore();
-    const app = express();
-    app.post("/test", idempotency({ store }), (_req, res) =>
-      res.setHeader("X-Test", value).end()
-    );
-    const { post, close } = await serve(app);
-    t.teardown(close);
+test("express - stores a header with a number as a string", async (t) => {
+  const { store, completed } = createCaptureTestStore();
+  const app = express();
+  app.post("/test", idempotency({ store }), (_req, res) =>
+    res.setHeader("X-Test", 5).end()
+  );
+  const { post, close } = await serve(app);
+  t.teardown(close);
 
-    await post(RACE_KEY);
-    t.strictSame((await completed).headers["x-test"], stored);
-  });
-}
+  await post(RACE_KEY);
+  t.equal((await completed).headers["x-test"], "5");
+});
 
 const LONG_TEXT = "compress me ".repeat(200);
 

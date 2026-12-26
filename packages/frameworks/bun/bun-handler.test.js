@@ -231,7 +231,9 @@ runAdapterTests({
       () =>
         new Response(chunks ? ReadableStream.from(chunks) : body, {
           status,
-          headers
+          headers: Object.entries(headers).flatMap(([name, value]) =>
+            [value].flat().map((item) => [name, item])
+          )
         })
     );
     return {
