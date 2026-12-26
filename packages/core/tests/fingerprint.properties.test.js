@@ -167,3 +167,78 @@ test("property: an excluded nested field is the same as no field", () =>
       }
     )
   ));
+
+/** Entries that match fields, items, parts of a string, names, or nothing */
+const entry = fc.oneof(
+  anyName.filter((name) => !name.startsWith("$.")),
+  fc.constantFrom(
+    "$..length",
+    "$.*",
+    "$.*~",
+    "$.*[0]",
+    "$.a",
+    "$.a^",
+    "$.a.b",
+    "$.a[*]",
+    "$.a[*].b",
+    "$.a[*].length",
+    "$.a[*][0]",
+    "$.a[0]",
+    "$.a[0:1]",
+    "$.a[?(@.b)]",
+    "$.a[?(@.b==1)]"
+  )
+);
+
+// The names in `entry` match often in this body.
+const matchingBody = fc
+  .array(
+    fc.oneof(
+      node,
+      fc.string({ minLength: 1 }),
+      fc
+        .tuple(fc.integer({ min: 0, max: 2 }), node)
+        .map(([b, c]) => new Map(Object.entries({ b, c })))
+    ),
+    { maxLength: 3 }
+  )
+  .map((items) => new Map([["a", items]]));
+const anyBody = fc.oneof(node, matchingBody);
+
+test("property: excluded items change the fingerprint only by their number", () =>
+  check(
+    fc.asyncProperty(
+      fc.array(node, { maxLength: 4 }),
+      fc.array(node, { maxLength: 4 }),
+      fc.array(fc.constantFrom("$.a[0]", "$.a[0:1]", "$.a[?(@.b)]")),
+      async (items1, items2, otherEntries) => {
+        const fingerprint = (items) =>
+          generateFingerprint(toText(new Map([["a", items]])), [
+            "$.a[*]",
+            ...otherEntries
+          ]);
+        const sameNumber = items1.map((_, i) => items2[i] ?? null);
+
+        assert.equal(await fingerprint(sameNumber), await fingerprint(items1));
+        assert.equal(
+          (await fingerprint(items1)) === (await fingerprint(items2)),
+          items1.length === items2.length
+        );
+      }
+    )
+  ));
+
+test("property: the order of the entries does not change the fingerprint", () =>
+  check(
+    fc.asyncProperty(
+      anyBody,
+      fc.array(entry, { maxLength: 4 }),
+      async (body, entries) => {
+        // This also shows that no entry causes an error.
+        assert.equal(
+          await generateFingerprint(toText(body), entries),
+          await generateFingerprint(toText(body), entries.toReversed())
+        );
+      }
+    )
+  ));

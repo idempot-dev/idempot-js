@@ -144,6 +144,26 @@ idempotency({
 
 This ensures requests with different timestamps but otherwise identical payloads are treated as duplicates.
 
+The order of the entries has no effect.
+
+### Array items
+
+A JSONPath can match the items of an array, for example `$.items[*]` or `$.items[?(@.type=='log')]`. The values of the matched items then have no effect, but the number of items does. To exclude the array and its length, use `$.items`.
+
+If a filter fails on an item, for example because the item is `null`, the filter does not match that item. A filter that calls an unknown function matches no items, and the middleware does not report an error.
+
+Do not use a script expression such as `$.items[(@.length-1)]`, because it causes an error for an empty array. Use `$.items[-1:]` for the last item.
+
+A filter sees the original body, also the fields that other entries exclude.
+
+#### Upgrade from `@idempot/core` 1.12.6 or earlier
+
+In these versions, a wildcard, a slice or a filter does not exclude the first item of an array. A wildcard or a filter also does not exclude a field with an empty name, and the order of the entries can have an effect. After the upgrade, the fingerprint of a request with such entries can change. A retry of a request from before the upgrade then gets a `422` until the record expires.
+
+### Numbers
+
+The fingerprint uses the JavaScript value of each number in a JSON body. Integers above `Number.MAX_SAFE_INTEGER` can thus get the same fingerprint, for example `9007199254740992` and `9007199254740993`. Send such numbers as strings.
+
 ## Resilience Configuration
 
 The middleware handles store failures gracefully with automatic retries, timeouts, and circuit breaker protection.

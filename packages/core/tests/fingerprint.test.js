@@ -105,10 +105,22 @@ for (const [name, body1, body2, excludeFields] of [
     '{"items":[{"k":1},{"k":2}]}',
     '{"items":[{"k":1,"v":1},{"k":2,"v":2}]}',
     ["$.items[?(@.k==1)]", "$.items[?(@.k==2)]"]
+  ],
+  [
+    "a slice after an entry for the same item",
+    '{"items":[1]}',
+    '{"items":[2]}',
+    ["$.items[0]", "$.items[0:1]"]
+  ],
+  [
+    "a filter and an item that is null",
+    '{"items":[null,{"k":1}]}',
+    '{"items":[null,{"k":1,"v":2}]}',
+    ["$.items[?(@.k==1)]"]
   ]
 ]) {
   test(`generateFingerprint - excludes with ${name}`, async (t) => {
-    t.not(
+    t.equal(
       await generateFingerprint(body1, excludeFields),
       await generateFingerprint(body2, excludeFields)
     );
@@ -119,7 +131,7 @@ test("generateFingerprint - the order of the entries", async (t) => {
   const body = '{"items":[{"k":0},{"k":1,"v":2}]}';
   const entries = ["$.items[*].k", "$.items[?(@.k==1)]"];
 
-  t.not(
+  t.equal(
     await generateFingerprint(body, entries),
     await generateFingerprint(body, entries.toReversed())
   );
@@ -130,15 +142,13 @@ for (const [name, body, excludeFields] of [
   ["the length of a nested array", '{"items":[1,2]}', ["$.items.length"]],
   ["the length of a string", '{"items":"abc"}', ["$.items.length"]],
   ["a character of a string", '{"items":"abc"}', ["$.items[0]"]],
+  ["the root, as the parent of a match", '{"a":1}', ["$.a^"]],
   ["a filter on null", '{"items":[null]}', ["$.items[?(@.k==1)]"]]
 ]) {
   test(`generateFingerprint - no effect of ${name}`, async (t) => {
-    await t.rejects(generateFingerprint(body, excludeFields));
+    t.equal(
+      await generateFingerprint(body, excludeFields),
+      await generateFingerprint(body)
+    );
   });
 }
-
-test("generateFingerprint - a slice after an entry for the same item", async (t) => {
-  await t.rejects(
-    generateFingerprint('{"items":[1]}', ["$.items[0]", "$.items[0:1]"])
-  );
-});
