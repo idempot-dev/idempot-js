@@ -46,6 +46,20 @@ The same problem occurs in a `preHandler` hook if you use `@fastify/multipart` w
 
 If you use the `onFile` option, the fingerprint does not include the content of a file, unless `onFile` sets `part.value`. To prevent a replay for a different file, set `part.value` to a hash of the content.
 
+To accept binary bodies, add a [content type parser](https://fastify.dev/docs/latest/Reference/ContentTypeParser/) with `parseAs: "buffer"`:
+
+```javascript
+fastify.addContentTypeParser(
+  "application/octet-stream",
+  { parseAs: "buffer" },
+  (request, body, done) => done(null, body)
+);
+```
+
+Do not use `parseAs: "string"` for binary bodies. A conversion to text replaces all bytes that are not valid UTF-8. Different bodies can then get the same fingerprint, and the middleware does not log a warning.
+
+The middleware does not support a parser that gives the raw stream as the body. These requests fail with a `500`, and the handler does not run.
+
 ## API
 
 ### `idempotency(options)`
