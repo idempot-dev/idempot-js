@@ -15,6 +15,8 @@ The library enforces sensible defaults that prioritize security and reliability.
 
 An option with the value `undefined` gets its default, the same as an option that you omit.
 
+An unknown option causes an error when you create the middleware, also in `resilience`. For example, `timeoutMS` in place of `timeoutMs` gives `Unknown option: resilience.timeoutMS`.
+
 ### Core Options
 
 | Option           | Type               | Default               | Description                                                          |

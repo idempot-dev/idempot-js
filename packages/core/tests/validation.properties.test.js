@@ -319,18 +319,21 @@ test("validateIdempotencyOptions - rejects an unknown option", (t) => {
   t.end();
 });
 
-test("validateIdempotencyOptions - accepts an unknown resilience option", (t) => {
+test("validateIdempotencyOptions - rejects an unknown resilience option", (t) => {
   fc.assert(
     fc.property(
       validConfig,
       unknownNameFor(RESILIENCE_OPTIONS),
       fc.anything(),
       (config, name, value) =>
-        validateIdempotencyOptions(withResilienceOption(config, name, value))
+        assertRejects(
+          withResilienceOption(config, name, value),
+          `Unknown option: resilience.${name}`
+        )
     ),
     { examples: [[{}, "timeoutMS", undefined]] }
   );
-  t.pass("each unknown resilience option was accepted");
+  t.pass("each unknown resilience option was rejected");
   t.end();
 });
 
