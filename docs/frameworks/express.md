@@ -42,6 +42,8 @@ If the order is wrong, the middleware logs a warning for the first request with 
 
 The same problem occurs if no parser accepts the content type of the request. By default, `express.json()` reads only `application/json`. Add a parser for each content type that your endpoints accept.
 
+Parse binary bodies with [`express.raw()`](https://expressjs.com/en/5x/api/express/#expressraw), not with `express.text()`. A conversion to text replaces all bytes that are not valid in the character set. Different bodies can then get the same fingerprint, and the middleware does not log a warning.
+
 The fingerprint does not include uploaded files that a parser keeps outside `req.body`. For example, [multer](https://github.com/expressjs/multer#usage) puts them in `req.file` or `req.files`. If only the file is different, the client gets a replay. To prevent this, add a hash of each file to `req.body` after the parser and before `idempotency()`.
 
 ## API
