@@ -468,7 +468,7 @@ test("fastify - survives a header value that cannot be converted to a string", a
 });
 
 for (const [name, value, stored] of [
-  ["a repeated header", ["a", "b"], "a,b"],
+  ["a repeated header", ["a", "b"], "a, b"],
   ["a number", 5, "5"]
 ]) {
   test(`fastify - stores the header value of ${name}`, async (t) => {

@@ -23,17 +23,25 @@ export function isSetCookieHeader(name) {
 /**
  * Convert a response to the shape that a store saves. The body stays readable
  * text if a store can save it as text, and becomes base64 if not. PostgreSQL
- * cannot save a NUL character in a TEXT column. The header values do not change:
- * from Node, a value can be an array or a number.
+ * cannot save a NUL character in a TEXT column. Each header value becomes a
+ * string. From Node, a value can be a number, or an array for a repeated header:
+ * the values of an array are joined with `", "`.
  * @param {{status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}} response
- * @returns {{status: number, headers: Record<string, any>, body: string}}
+ * @returns {{status: number, headers: Record<string, string>, body: string}}
+ * @throws {TypeError} if a header value cannot become a string
  */
 export function prepareStoredResponse({ status, headers, body }) {
   const storedHeaders = Object.fromEntries(
-    Object.entries(headers).filter(
-      ([name]) =>
-        !isSetCookieHeader(name) && name.toLowerCase() !== BODY_ENCODING_HEADER
-    )
+    Object.entries(headers)
+      .filter(
+        ([name]) =>
+          !isSetCookieHeader(name) &&
+          name.toLowerCase() !== BODY_ENCODING_HEADER
+      )
+      .map(([name, value]) => [
+        name,
+        Array.isArray(value) ? value.join(", ") : String(value)
+      ])
   );
   const bytes = Buffer.from(/** @type {Uint8Array} */ (body));
   const encoding = isUtf8(bytes) && !bytes.includes(0) ? "utf8" : "base64";

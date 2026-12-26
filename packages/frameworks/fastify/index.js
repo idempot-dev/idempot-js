@@ -6,7 +6,7 @@
  * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
  */
 
-import { captureNodeResponse, toLoggable } from "@idempot/core";
+import { captureNodeResponse } from "@idempot/core";
 import {
   createParsedBodyReader,
   createRequestFlow
@@ -164,19 +164,7 @@ export function idempotency(options) {
         captureNodeResponse(
           reply.raw,
           () => reply.getHeaders(),
-          (response) => {
-            let headers;
-            try {
-              headers = Object.fromEntries(
-                Object.entries(response.headers).map(([k, v]) => [k, String(v)])
-              );
-            } catch (error) {
-              // An error that leaves this callback stops the process.
-              console.error("Failed to cache response:", toLoggable(error));
-              return;
-            }
-            return outcome.complete({ ...response, headers });
-          }
+          outcome.complete
         );
     }
   };
