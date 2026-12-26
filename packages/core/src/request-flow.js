@@ -38,6 +38,7 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
  * @typedef {import("./default-options.js").ErrorFormatter} ErrorFormatter
  * @typedef {import("./stored-response.js").CachedResponse} CachedResponse
+ * @typedef {import("./stored-response.js").SentResponse} SentResponse
  */
 
 /**
@@ -76,7 +77,7 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * `complete` never rejects: a response that cannot be saved is logged. If the
  * adapter can wait for it before it sends the response, it must. If not, a client
  * that retries immediately can get a conflict in place of the replay.
- * @typedef {{kind: "run", complete: (response: {status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}) => Promise<void>}} RunOutcome
+ * @typedef {{kind: "run", complete: (response: SentResponse) => Promise<void>}} RunOutcome
  */
 
 /** @typedef {PassOutcome | ProblemOutcome | ReplayOutcome | RunOutcome} FlowOutcome */

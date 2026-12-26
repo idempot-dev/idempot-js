@@ -1,6 +1,15 @@
 import { Buffer, isUtf8 } from "node:buffer";
 
 /**
+ * @typedef {import("./store/interface.js").StoredResponse} StoredResponse
+ */
+
+/**
+ * The response that the handler sent.
+ * @typedef {{status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}} SentResponse
+ */
+
+/**
  * Has the encoding of the stored body: `utf8` or `base64`. Every record has
  * it, except records from versions that did not store the bytes that were sent.
  * Internal: it never reaches a client.
@@ -26,8 +35,8 @@ export function isSetCookieHeader(name) {
  * cannot save a NUL character in a TEXT column. Each header value becomes a
  * string. From Node, a value can be a number, or an array for a repeated header:
  * the values of an array are joined with `", "`.
- * @param {{status: number, headers: Record<string, any>, body: ArrayBuffer | Uint8Array}} response
- * @returns {{status: number, headers: Record<string, string>, body: string}}
+ * @param {SentResponse} response
+ * @returns {StoredResponse}
  * @throws {TypeError} if a header value cannot become a string
  */
 export function prepareStoredResponse({ status, headers, body }) {

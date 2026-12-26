@@ -2,6 +2,8 @@
  * Format RFC 9457 problem details as markdown with YAML frontmatter
  * Optimized for AI agent consumption
  * @module markdown-formatter
+ *
+ * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
  */
 
 /**
@@ -19,14 +21,8 @@ function toYamlValue(value) {
 
 /**
  * Convert a problem details object to markdown format
- * @param {Object} problem - RFC 9457 problem details
- * @param {string} problem.type - Problem type URI
- * @param {string} problem.title - Short title
- * @param {string} [problem.detail] - Detailed explanation
- * @param {number} problem.status - HTTP status code
- * @param {string} problem.instance - Error instance URI
- * @param {boolean} problem.retryable - Whether retry might succeed
- * @param {string} [problem.idempotency_key] - The idempotency key
+ * @param {Omit<ProblemDetails, "detail"> & {detail?: string}} problem - Without
+ *   a `detail`, the document uses the title
  * @returns {string} Markdown document with YAML frontmatter
  */
 export function formatAsMarkdown(problem) {
