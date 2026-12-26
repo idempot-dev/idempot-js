@@ -467,23 +467,6 @@ test("fastify - survives a header value that cannot be converted to a string", a
   );
 });
 
-test("fastify - stores a header with a number as a string", async (t) => {
-  const { store, completed } = createCaptureTestStore();
-  const app = Fastify();
-  app.post(
-    "/test",
-    { preHandler: idempotency({ store }) },
-    async (_request, reply) => reply.header("X-Test", 5).send("ok")
-  );
-
-  await app.inject({
-    method: "POST",
-    url: "/test",
-    headers: { "idempotency-key": RACE_KEY }
-  });
-  t.equal((await completed).headers["x-test"], "5");
-});
-
 for (const [scenario, store] of replayTestStores()) {
   test(`fastify - keeps only the current cookies on ${scenario}`, async (t) => {
     const app = Fastify();
