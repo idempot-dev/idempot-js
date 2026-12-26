@@ -250,7 +250,7 @@ Error `type` URIs follow this pattern:
 - **Spec errors:** `https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-X.Y`
 - **Infrastructure errors:** `https://js.idempot.dev/problems#<error-name>`
 
-The spec errors reference the IETF draft document. Infrastructure errors use the project's own URI space for implementation-specific issues.
+The spec errors reference the IETF draft document. Infrastructure errors use the project's own URI space for implementation-specific issues. They link to [Problem types](/problems).
 
 ## Customizing Error Responses
 
