@@ -4,91 +4,123 @@ import {
   selectResponseFormat
 } from "../src/content-negotiation.js";
 
-test("parseAcceptHeader - parse single type without q-value", (t) => {
-  const result = parseAcceptHeader("application/json");
-  t.strictSame(result, [{ type: "application/json", q: 1 }]);
-  t.end();
-});
+const PROBLEM = "application/problem+json";
+const JSON_FORMAT = "application/json";
+const MARKDOWN = "text/markdown";
 
-test("parseAcceptHeader - parse multiple types with q-values", (t) => {
-  const result = parseAcceptHeader(
-    "text/markdown;q=0.9, application/json;q=0.8"
-  );
-  t.equal(result.length, 2);
-  t.equal(result[0].type, "text/markdown");
-  t.equal(result[0].q, 0.9);
-  t.equal(result[1].type, "application/json");
-  t.equal(result[1].q, 0.8);
-  t.end();
-});
+for (const [name, header, expected] of [
+  ["no header", undefined, []],
+  ["an empty header", "", []],
+  ["a header with only whitespace", " ", []],
+  ["no weight", "application/json", [{ type: "application/json", q: 1 }]],
+  ["a wildcard", "*/*", [{ type: "*/*", q: 1 }]],
+  [
+    "different weights, highest first",
+    "application/json;q=0.5, text/markdown;q=0.9",
+    [
+      { type: "text/markdown", q: 0.9 },
+      { type: "application/json", q: 0.5 }
+    ]
+  ],
+  [
+    "the same weight, in the order of the header",
+    "text/markdown, application/json",
+    [
+      { type: "text/markdown", q: 1 },
+      { type: "application/json", q: 1 }
+    ]
+  ],
+  ["a weight of 0", "text/markdown;q=0", [{ type: "text/markdown", q: 0 }]],
+  [
+    "an uppercase media type",
+    "TEXT/Markdown",
+    [{ type: "TEXT/Markdown", q: 1 }]
+  ],
+  ["an uppercase q", "text/markdown;Q=0.5", [{ type: "text/markdown", q: 1 }]],
+  [
+    "whitespace",
+    " text/markdown\t; q = 0.5 ",
+    [{ type: "text/markdown", q: 0.5 }]
+  ],
+  [
+    "an unknown parameter",
+    "text/markdown;charset=utf-8;q=0.5",
+    [{ type: "text/markdown", q: 0.5 }]
+  ]
+]) {
+  test(`parseAcceptHeader - ${name}`, (t) => {
+    t.strictSame(parseAcceptHeader(header), expected);
+    t.end();
+  });
+}
 
-test("parseAcceptHeader - sort by q-value descending", (t) => {
-  const result = parseAcceptHeader(
-    "application/json;q=0.5, text/markdown;q=0.9"
-  );
-  t.equal(result[0].type, "text/markdown");
-  t.equal(result[1].type, "application/json");
-  t.end();
-});
+for (const [parameters, q] of [
+  ["q=0.5abc", 0.5],
+  ["q=0abc", 0],
+  ["q=0x1", 0],
+  ["q=0.", 0],
+  ["q=1e-1", 0.1],
+  ["q=abc", 1],
+  ["q=2", 1],
+  ["q=-1", 1],
+  ["q=", 1],
+  ["q", 1],
+  ["q=0.5;q=0.1", 0.1],
+  ["q=0.5;q=abc", 0.5]
+]) {
+  test(`parseAcceptHeader - the weight of ${parameters}`, (t) => {
+    t.strictSame(parseAcceptHeader(`text/markdown;${parameters}`), [
+      { type: "text/markdown", q }
+    ]);
+    t.end();
+  });
+}
 
-test("parseAcceptHeader - handle wildcard */*", (t) => {
-  const result = parseAcceptHeader("*/*");
-  t.strictSame(result, [{ type: "*/*", q: 1 }]);
-  t.end();
-});
-
-test("parseAcceptHeader - return empty array for empty header", (t) => {
-  const result = parseAcceptHeader("");
-  t.strictSame(result, []);
-  t.end();
-});
-
-test("selectResponseFormat - default to problem+json for empty header", (t) => {
-  const result = selectResponseFormat("");
-  t.equal(result, "application/problem+json");
-  t.end();
-});
-
-test("selectResponseFormat - select problem+json when specified", (t) => {
-  const result = selectResponseFormat("application/problem+json");
-  t.equal(result, "application/problem+json");
-  t.end();
-});
-
-test("selectResponseFormat - select markdown when specified", (t) => {
-  const result = selectResponseFormat("text/markdown");
-  t.equal(result, "text/markdown");
-  t.end();
-});
-
-test("selectResponseFormat - select based on highest q-value", (t) => {
-  const result = selectResponseFormat(
-    "application/json;q=0.8, text/markdown;q=0.9"
-  );
-  t.equal(result, "text/markdown");
-  t.end();
-});
-
-test("selectResponseFormat - fallback to problem+json for unsupported types", (t) => {
-  const result = selectResponseFormat("text/html");
-  t.equal(result, "application/problem+json");
-  t.end();
-});
-
-test("selectResponseFormat - handle */* wildcard", (t) => {
-  const result = selectResponseFormat("*/*");
-  t.equal(result, "application/problem+json");
-  t.end();
-});
-
-test("selectResponseFormat - handle application/* wildcard", (t) => {
-  const result = selectResponseFormat("application/*");
-  t.ok(result.startsWith("application/"));
-  t.end();
-});
-
-test("selectResponseFormat - select json when explicitly requested", (t) => {
-  const result = selectResponseFormat("application/json");
-  t.equal(result, "application/json");
-  t.end();
-});
+for (const [header, expected] of [
+  [undefined, PROBLEM],
+  ["", PROBLEM],
+  ["*/*", PROBLEM],
+  ["application/problem+json", PROBLEM],
+  ["application/json", JSON_FORMAT],
+  ["text/markdown", MARKDOWN],
+  ["text/*", MARKDOWN],
+  ["application/*", PROBLEM],
+  ["text/html", PROBLEM],
+  ["image/*", PROBLEM],
+  // Different weights
+  ["application/json;q=0.8, text/markdown;q=0.9", MARKDOWN],
+  [
+    "text/markdown;q=0.1, application/json;q=0.5, text/markdown;q=0.9",
+    MARKDOWN
+  ],
+  // The most specific media range
+  ["text/*;q=0.9, text/markdown;q=0.1, application/json;q=0.5", MARKDOWN],
+  // The same weight
+  ["text/markdown, application/json", MARKDOWN],
+  ["application/json, text/plain, */*", JSON_FORMAT],
+  ["*/*, application/json", PROBLEM],
+  ["*/*, application/problem+json", PROBLEM],
+  ["*/*, application/*", PROBLEM],
+  ["*/*;q=0.1, text/markdown, application/json", MARKDOWN],
+  [
+    "text/markdown;q=0.1, application/json;q=0.9, text/markdown;q=0.9",
+    JSON_FORMAT
+  ],
+  // A weight of 0
+  ["application/problem+json;q=0, */*", PROBLEM],
+  ["text/markdown;q=0", MARKDOWN],
+  ["*/*;q=0", PROBLEM],
+  // Letter case
+  ["TEXT/Markdown", PROBLEM],
+  ["text/markdown;Q=0.1, application/json;q=0.5", MARKDOWN],
+  // Other parameters and invalid weights
+  ["application/json;version=1", JSON_FORMAT],
+  ["application/json;q=0.5, text/markdown;q=abc", MARKDOWN],
+  ["application/json;q=0.5abc, text/markdown;q=0.6", MARKDOWN],
+  ["application/json;q=0.5;q=abc, text/markdown;q=0.6", MARKDOWN]
+]) {
+  test(`selectResponseFormat - ${header}`, (t) => {
+    t.equal(selectResponseFormat(header), expected);
+    t.end();
+  });
+}

@@ -315,7 +315,11 @@ for (const [name, flowRequest, problem] of [
       }
     });
 
-    for (const accept of [undefined, "application/json"]) {
+    for (const accept of [
+      undefined,
+      "application/json",
+      "application/json;q=0, application/problem+json"
+    ]) {
       t.strictSame(await begin(flowRequest({ accept })), {
         kind: "problem",
         status: problem.status,
@@ -323,12 +327,12 @@ for (const [name, flowRequest, problem] of [
         body: formatted
       });
     }
-    t.match(received, [problem, problem]);
+    t.match(received, [problem, problem, problem]);
 
     const markdown = await begin(flowRequest({ accept: "text/markdown" }));
     t.equal(markdown.headers["Content-Type"], "text/markdown; charset=utf-8");
     t.match(markdown.body, problem.title);
-    t.equal(received.length, 2);
+    t.equal(received.length, 3);
   });
 }
 
