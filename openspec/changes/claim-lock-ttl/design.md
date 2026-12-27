@@ -79,7 +79,9 @@ The error does not tell if the record is missing or if another request claimed i
 
 A lock that is too short runs a handler twice. A lock that is too long makes a client wait. The first is worse, and handlers now have 24 hours, so the default is well above the 60 seconds in the issue. An application with short handlers can decrease it.
 
-### 8. Two pull requests
+### 8. Two pull requests, and a separate one for decision 9
+
+The fix of decision 9 also applies to the current behavior, so it has its own pull request and does not wait for core.
 
 1. **Core:** the option, the validation, the request flow, the error, the interface and its reference page. With the current stores, the option has no effect. The JSDoc of the option says that the store must support it.
 2. **Stores:** the characterization tests, the five stores, the shared store tests and the user documentation. It is based on the first branch and stays a draft until core is released.
@@ -90,7 +92,7 @@ The guide goes in the second pull request, so that it does not describe an optio
 
 On PostgreSQL, a lookup deletes the expired rows that a subquery selects. If another transaction renews such a row at the same time, the `DELETE` waits for the lock and then deletes the renewed row. A test with two connections shows this on the current statement. It can already delete a new claim, and with decision 4 it can also delete a saved response.
 
-The outer `DELETE` gets the condition `expires_at <= $1`. PostgreSQL evaluates it again after the wait, and the same test then keeps the row. The PostgreSQL store and the Bun SQL store both need it. The other databases have the condition on the `DELETE` itself.
+The outer `DELETE` gets the condition `expires_at + 0 <= $1`. PostgreSQL evaluates it again after the wait, and the same test then keeps the row. Without `+ 0`, PostgreSQL can use the index on `expires_at` for this condition and read all expired records in each lookup, if its statistics are old. In a test with 50000 expired records, the median lookup took 35 ms in place of 0.6 ms. The PostgreSQL store and the Bun SQL store both need it. The other databases have the condition on the `DELETE` itself.
 
 ## Risks / Trade-offs
 
