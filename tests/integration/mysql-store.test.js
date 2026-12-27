@@ -488,6 +488,30 @@ t.test("parallel lookups purge different records", async (t) => {
   t.ok(new Set(purged).size > 10);
 });
 
+t.test("a lookup hides an expired record that the purge leaves", async (t) => {
+  const { store, tableName } = t.context;
+  await store.startProcessing("live", "f-live", 60000);
+  await store.pool.query(
+    `INSERT INTO \`${tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES ('old', 'f-old', 'complete', 1)`
+  );
+  const { pool } = store;
+  t.teardown(() => {
+    store.pool = pool;
+  });
+  store.pool = {
+    query: async (sql, values) =>
+      sql.startsWith("DELETE") ? [{}] : pool.query(sql, values)
+  };
+  const keysOf = async (key, fingerprint) => {
+    const { byKey, byFingerprint } = await store.lookup(key, fingerprint);
+    return [byKey?.key, byFingerprint?.key];
+  };
+
+  t.same(await keysOf("old", "f-old"), [undefined, undefined]);
+  t.same(await keysOf("old", "f-live"), [undefined, "live"]);
+  t.same(await keysOf("live", "f-old"), ["live", undefined]);
+});
+
 t.test("a lookup removes 10 expired records and no other", async (t) => {
   const { store, tableName } = t.context;
   await store.startProcessing("live", "f-live", 60000);
