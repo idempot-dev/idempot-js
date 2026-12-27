@@ -69,6 +69,8 @@ function writtenRows(result) {
  * @typedef {Object} BunSqlIdempotencyStoreOptions
  * @property {boolean} [lazy=false] - Don't create connection until first query
  * @property {number} [connectionTimeout=4] - Limit in seconds for a connection attempt to PostgreSQL or MySQL
+ * @property {import("bun").SQL.PostgresOrMySQLOptions["tls"]} [tls] - TLS for connections to PostgreSQL or MySQL
+ * @property {boolean} [allowPublicKeyRetrieval] - MySQL only: log in without TLS with a public key that the server sends. An attacker on the network can replace the key and recover the password. Bun 1.4 and later do this only if the value is `true`. Bun 1.3 and earlier do it by default.
  */
 
 /**
