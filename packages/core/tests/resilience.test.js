@@ -780,6 +780,18 @@ test("withResilience - logs an error that cannot become a string", async (t) => 
   ]);
 });
 
+test("withResilience - does not log an error with a message that cannot be read", async (t) => {
+  const unreadable = {
+    get message() {
+      throw new Error("unreadable");
+    }
+  };
+  const { lookup, logged } = loggingFixture(t, { lookup: [fail(unreadable)] });
+
+  await lookup();
+  t.strictSame(logged(), []);
+});
+
 test("withResilience - a successful lookup does not repeat the log of startProcessing", async (t) => {
   const readOnly = new Error("read-only transaction");
   const { lookup, startProcessing, logged } = loggingFixture(t, {
