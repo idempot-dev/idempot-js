@@ -48,3 +48,15 @@ for (const field of ["stack", "code", "errno"]) {
     t.end();
   });
 }
+
+for (const field of ["message", "stack", "code", "errno", "cause"]) {
+  test(`toLoggable - throws for an error if a read of ${field} throws`, (t) => {
+    const error = Object.defineProperty(new Error("failed"), field, {
+      get() {
+        throw new Error("unreadable");
+      }
+    });
+    t.throws(() => toLoggable(error), { message: "unreadable" });
+    t.end();
+  });
+}
