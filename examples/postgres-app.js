@@ -54,9 +54,7 @@ serve(
   },
   (info) => {
     console.log(`Server running at http://localhost:${info.port}`);
-    console.log(
-      `Using PostgreSQL storage at ${process.env.DATABASE_URL || "localhost"}`
-    );
+    console.log("Using PostgreSQL storage");
     console.log("");
     console.log("Try these requests:");
     console.log("");
