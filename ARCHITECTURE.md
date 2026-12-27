@@ -257,14 +257,14 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 6. Core: Call store.lookup(key, fingerprint)
 7. Store: Query database by key and fingerprint
 8. Core: Check for conflicts (none found)
-9. Core: Call store.startProcessing(key, fingerprint, ttlMs)
-10. Store: Insert record with status='processing'
+9. Core: Call store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })
+10. Store: Insert record with status='processing', which holds the key for `lockTtlMs`, and return the claim
 11. Framework adapter: Call the handler
 12. Handler: Execute business logic
 13. Framework adapter: Capture the status, the headers and the body bytes
 14. Core: Remove cookies, and encode the body as text or base64
-15. Core: Call store.complete(key, response)
-16. Store: Update record with status='complete' and response data
+15. Core: Call store.complete(key, response, { claim, ttlMs })
+16. Store: If the claim is still current, update record with status='complete' and response data, which expire after `ttlMs`
 17. Framework adapter: Return response to client. Express and Fastify do not wait for steps 14 to 16
 
 ### Duplicate Request (Same Key, Same Payload)
@@ -282,6 +282,14 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 3. Core detects byKey with status='processing'
 4. Core returns 409 Conflict (request already in progress)
 5. Client should retry after delay
+
+### Late Response (the Lock of the First Request Ended)
+
+1. Request A claims the key, and its handler runs for longer than `lockTtlMs`
+2. Request B arrives with the same key and claims it. Its handler runs
+3. Request A completes. The store compares the claim of A with the `expires_at` of the record
+4. The store rejects the response of A with `IdempotencyClaimLostError`, and core logs it
+5. Client A gets the response of A. Later retries get the response of B
 
 ## Key Design Decisions
 

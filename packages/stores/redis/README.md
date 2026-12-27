@@ -34,11 +34,11 @@ process.on("SIGINT", async () => {
 
 Use an ioredis `Redis` client with standalone Redis. The store does not support Redis Cluster.
 
-The client needs [`EVAL`](https://redis.io/docs/latest/commands/eval/) and `SET` access to both `<prefix><key>` and `fingerprint:<fingerprint>`, including any ioredis `keyPrefix`. With a custom prefix, the second pattern is `fingerprint:<prefix><fingerprint>`. Keep the record and index key patterns separate. For example, do not set the store prefix to `fingerprint:`.
+The client needs [`EVAL`](https://redis.io/docs/latest/commands/eval/), `GET` and `SET` access to both `<prefix><key>` and `fingerprint:<fingerprint>`, including any ioredis `keyPrefix`. With a custom prefix, the second pattern is `fingerprint:<prefix><fingerprint>`. Keep the record and index key patterns separate. For example, do not set the store prefix to `fingerprint:`.
 
 If you upgrade from a version that did not add a custom prefix to the `fingerprint:` entries, the store does not find the old entries. Until they expire, it can miss a payload that a client sends again with a different idempotency key. The same applies between old and new versions that run together during an upgrade. Lookups by idempotency key are not affected.
 
-A successful claim writes the record and its fingerprint entry in one script execution. If the connection drops before the reply, the caller cannot tell whether Redis applied the write. [ioredis can resend the script on reconnect](https://github.com/redis/ioredis#auto-reconnect). If the record expires before the resend, Redis can accept a new claim and replace the fingerprint entry.
+A successful claim writes the record and its fingerprint entry in one script execution. A completion with a claim also uses one script execution, and gives both the same new expiry time. If the connection drops before the reply, the caller cannot tell whether Redis applied the write. [ioredis can resend the script on reconnect](https://github.com/redis/ioredis#auto-reconnect). If the record expires before the resend, Redis can accept a new claim and replace the fingerprint entry.
 
 To disable automatic resends, set `autoResendUnfulfilledCommands: false` on the client. Set a finite `commandTimeout` to bound the caller's wait. A timeout does not undo a write Redis already applied.
 
@@ -59,13 +59,13 @@ Creates a new Redis store.
 
 Look up a record by key and fingerprint. Returns `{byKey, byFingerprint}`. The fingerprint lookup returns `null` if the referenced record is missing or has a different fingerprint.
 
-### `store.startProcessing(key, fingerprint, ttlMs)`
+### `store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })`
 
-Mark a request as being processed. Creates a new record with status `'processing'`.
+Mark a request as being processed. Creates a new record with status `'processing'`, which holds the key for `lockTtlMs`. Without the last argument, the record holds the key for `ttlMs`. Returns a claim to give to `complete`.
 
-### `store.complete(key, response)`
+### `store.complete(key, response, { claim, ttlMs })`
 
-Mark a request as complete with its response data. Updates the record with status `'complete'`.
+Mark a request as complete with its response data. Updates the record with status `'complete'`, which is available for `ttlMs` from this call. If another request claimed the key, or if the lock time ended and Redis removed the record, rejects with `IdempotencyClaimLostError`. Without the last argument, the record keeps its expiry time and the store does not compare the claim.
 
 ### `store.close()`
 

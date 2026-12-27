@@ -19,17 +19,18 @@ An unknown option causes an error when you create the middleware, also in `resil
 
 ### Core Options
 
-| Option           | Type               | Default               | Description                                                          |
-| ---------------- | ------------------ | --------------------- | -------------------------------------------------------------------- |
-| `store`          | `IdempotencyStore` | **required**          | Storage backend for persisting idempotency records                   |
-| `required`       | `boolean`          | `true`                | Whether requests must include an `Idempotency-Key` header            |
-| `ttlMs`          | `number`           | `86400000` (24 hours) | Time-to-live in milliseconds for idempotency records                 |
-| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255          |
-| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255          |
-| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint       |
-| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                              |
-| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress      |
-| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body |
+| Option           | Type               | Default               | Description                                                                                |
+| ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------ |
+| `store`          | `IdempotencyStore` | **required**          | Storage backend for persisting idempotency records                                         |
+| `required`       | `boolean`          | `true`                | Whether requests must include an `Idempotency-Key` header                                  |
+| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay                         |
+| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key. See [Lock time](#lock-time) |
+| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255                                |
+| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255                                |
+| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint                             |
+| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                    |
+| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress                            |
+| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body                       |
 
 ### Resilience Options
 
@@ -70,7 +71,7 @@ Keys must not contain commas. This restriction exists because:
 
 ## Record Retention
 
-Idempotency records expire after 24 hours by default. This balances storage costs against the practical usefulness of replay protection—long enough for genuine retries, short enough to avoid indefinite state accumulation.
+Saved responses expire after 24 hours by default. This balances storage costs against the practical usefulness of replay protection—long enough for genuine retries, short enough to avoid indefinite state accumulation.
 
 Adjust for your use case:
 
@@ -96,6 +97,48 @@ Expired rows are removed during lookup. Most stores remove at most 10 rows per l
 
 The draft specification leaves this policy to the resource. It only requires the resource to define the policy and publish it: see [SPEC section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-2.3).
 
+## Lock time
+
+A request holds its key while its handler runs. A retry gets a `409` during this time. The option `lockTtlMs` limits it, by default to 15 minutes. If the process stops before it saves a response, a retry after the lock time runs the handler again.
+
+When the handler completes, the store saves the response for `ttlMs` from that moment. If `lockTtlMs` is more than `ttlMs`, the lock ends after `ttlMs`.
+
+Set `lockTtlMs` to more than the time of your slowest handler plus the clock difference between your servers. If a handler runs for longer than the lock time, a retry can run it a second time:
+
+```javascript
+// The slowest handler takes 30 minutes
+idempotency({ store, lockTtlMs: 60 * 60 * 1000 }); // 1 hour
+```
+
+If the store cannot save a response, for example during an outage, the client still gets that response. The middleware logs `Failed to cache response:`, and a retry after the lock time runs the handler again.
+
+If a retry claimed the key, the store does not save the late response of the first request. The client of the first request still gets that response, and later retries get the response of the retry. The middleware logs [`Failed to cache response:`](../reference/errors.md#lost-claims) for the first request.
+
+### Upgrade a wrapped store
+
+If your application wraps or subclasses a store, make sure that:
+
+- `startProcessing` and `complete` pass all their arguments to the store.
+- `startProcessing` returns the value that the store returns.
+
+If the wrapper drops the claim, a response is available only for the lock time. A later retry then runs the handler again without an error.
+
+```javascript
+class LoggedStore extends PostgresIdempotencyStore {
+  async startProcessing(...args) {
+    console.log("claim", args[0]);
+    return super.startProcessing(...args);
+  }
+
+  async complete(...args) {
+    console.log("complete", args[0]);
+    return super.complete(...args);
+  }
+}
+```
+
+During a deployment, old and new versions can share a store. An old version can still replace the response of another request until you update all servers.
+
 ## Response bodies and replay
 
 A replay has the same status, content type and body bytes as the original response. This includes binary data, streams and responses without a body.
@@ -112,12 +155,12 @@ If the client disconnects before it gets the response, the handler continues to 
 
 Express and Fastify have these limits after a disconnect:
 
-- The adapter does not save a response with a 5xx status, or with a body shorter than its `Content-Length`. The disconnect can cause such a response, although the operation was successful. Retries get a `409` until the record expires.
+- The adapter does not save a response with a 5xx status, or with a body shorter than its `Content-Length`. The disconnect can cause such a response, although the operation was successful. Retries get a `409` until the [lock time](#lock-time) ends. The next retry then runs the handler again.
 - If the client disconnects while it sends the request, the body parser can answer with a 4xx error. For HTTP/1, the adapter does not save the response to an incomplete request. For HTTP/2, Node does not show that the request is incomplete, so the adapter can save the error. To prevent this, run the middleware after the body parser, as in the framework guides.
 - A stream usually fails, because the connection is closed. This includes a response that a plugin changes to a stream, for example `@fastify/compress`. The adapter then has no full response to save, and retries also get a `409`.
 - If the handler calls `res.end()` after only a part of the body, and the response has no `Content-Length`, the adapter saves that part as the response. To prevent this, do not call `res.end()` before you write the full body.
 
-In Bun, `req.signal` aborts when the client disconnects. If you give this signal to other work, for example to `fetch`, the handler can throw an error after the disconnect. The adapter does not save an error from a Bun handler, and retries get a `409` until the record expires. To prevent this, do not use `req.signal` for work that must complete.
+In Bun, `req.signal` aborts when the client disconnects. If you give this signal to other work, for example to `fetch`, the handler can throw an error after the disconnect. The adapter does not save an error from a Bun handler, and retries get a `409` until the [lock time](#lock-time) ends. The next retry then runs the handler again. To prevent this, do not use `req.signal` for work that must complete.
 
 ## Cookies and replay
 

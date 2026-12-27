@@ -128,7 +128,8 @@ The middleware accepts an options object with the following properties:
 | ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `store`          | `IdempotencyStore` | required              | Storage backend (Redis, PostgreSQL, MySQL, SQLite)                                                                                         |
 | `required`       | `boolean`          | `true`                | Whether the `Idempotency-Key` header is required                                                                                           |
-| `ttlMs`          | `number`           | `86400000` (24 hours) | Time-to-live for idempotency records in milliseconds                                                                                       |
+| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay                                                                         |
+| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key. If a handler runs longer, a retry can run it again                          |
 | `minKeyLength`   | `number`           | `21`                  | Minimum length for idempotency keys                                                                                                        |
 | `maxKeyLength`   | `number`           | `255`                 | Maximum length for idempotency keys                                                                                                        |
 | `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude from request fingerprint                                                                                            |

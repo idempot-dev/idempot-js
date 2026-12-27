@@ -43,7 +43,8 @@ Creates a handler wrapper for idempotency enforcement.
 
 - `store` (required): Storage backend implementing `IdempotencyStore`
 - `required`: Whether idempotency key is required (default: `true`)
-- `ttlMs`: Time-to-live for idempotency records in milliseconds
+- `ttlMs`: Time in milliseconds that a saved response is available for replay (default: `86400000`, 24 hours)
+- `lockTtlMs`: Time in milliseconds that a request in progress holds its key (default: `900000`, 15 minutes). See [Lock time](../guide/configuration.md#lock-time)
 - `excludeFields`: Fields to exclude from fingerprint calculation
 - `resilience`: Circuit breaker and retry options
 - `retryAfterMs`: Wait time in the `Retry-After` header for a request in progress, or `false` for no header (default: `1000`)
@@ -103,7 +104,7 @@ Bun.serve({
 
 ## Errors in the Handler
 
-If the handler throws an error, the wrapper does not save a response. Bun sends its error response to the client. Retries with the same key get a `409` until the record expires, by default after 24 hours.
+If the handler throws an error, the wrapper does not save a response. Bun sends its error response to the client. Retries with the same key get a `409` until the [lock time](../guide/configuration.md#lock-time) ends, by default after 15 minutes. The next retry then runs the handler again.
 
 To give retries the same error response, catch the error in the handler and return a response:
 

@@ -50,7 +50,7 @@ The `store` option is required. For the other options and their defaults, see th
 
 The handler gets the request and the server from Bun without changes, so `req.params`, `req.cookies` and `server.requestIP(req)` work as usual.
 
-If the handler throws an error, the wrapper does not save a response. Retries with the same key get a `409` until the record expires, by default after 24 hours. See [Errors in the Handler](https://js.idempot.dev/frameworks/bun#errors-in-the-handler).
+If the handler throws an error, the wrapper does not save a response. Retries with the same key get a `409` until the lock time ends, by default after 15 minutes. The next retry then runs the handler again. See [Errors in the Handler](https://js.idempot.dev/frameworks/bun#errors-in-the-handler).
 
 ## TypeScript Support
 

@@ -16,7 +16,7 @@ Keys must be 21-255 characters. The 21-character minimum matches nanoid's defaul
 
 ### 24-Hour Retention
 
-Idempotency records expire after 24 hours. This balances storage costs against the practical usefulness of replay protection—long enough for genuine retries, short enough to avoid indefinite state accumulation.
+Saved responses expire after 24 hours. This balances storage costs against the practical usefulness of replay protection—long enough for genuine retries, short enough to avoid indefinite state accumulation.
 
 ### Built-in Resilience
 
