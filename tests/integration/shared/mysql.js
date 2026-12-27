@@ -46,4 +46,5 @@ export async function waitForIdempotencyRecordComplete(
       return;
     }
   }
+  throw new Error(`No complete record with the key ${key}`);
 }
