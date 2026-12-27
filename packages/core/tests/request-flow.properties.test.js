@@ -393,10 +393,17 @@ const anyValue = fc.anything({
   withTypedArray: true
 });
 
-/** Code can throw any value, also an object that cannot become a string */
+/** Code can throw any value, also an object that a log cannot read */
 const thrownValue = fc.oneof(
   fc.string().map((message) => new Error(message)),
-  anyValue
+  anyValue,
+  fc.constantFrom("message", "stack", "code", "cause").map((field) =>
+    Object.defineProperty(new Error("failed"), field, {
+      get() {
+        throw new Error("unreadable");
+      }
+    })
+  )
 );
 
 /** The JSON of the value, or undefined if JSON cannot contain it */
