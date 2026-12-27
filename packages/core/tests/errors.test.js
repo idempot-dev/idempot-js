@@ -1,6 +1,9 @@
 // packages/core/tests/errors.test.js
 import { test } from "tap";
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError
+} from "@idempot/core";
 import { IdempotencyKeyExistsError as DirectImport } from "../src/errors.js";
 
 test("IdempotencyKeyExistsError - is an Error subtype with its own name", (t) => {
@@ -33,6 +36,17 @@ test("IdempotencyKeyExistsError - preserves the original error as cause", (t) =>
     cause
   });
   t.equal(err.cause, cause, "exposes the original driver error");
+  t.end();
+});
+
+test("IdempotencyClaimLostError - has its own name, a message and a cause", (t) => {
+  const cause = new Error("driver error");
+  const err = new IdempotencyClaimLostError("claim lost", { cause });
+  t.ok(err instanceof Error);
+  t.notOk(err instanceof IdempotencyKeyExistsError);
+  t.equal(err.name, "IdempotencyClaimLostError");
+  t.equal(err.message, "claim lost");
+  t.equal(err.cause, cause);
   t.end();
 });
 

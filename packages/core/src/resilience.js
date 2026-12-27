@@ -1,6 +1,9 @@
 import CircuitBreaker from "opossum";
 import { applyDefaults } from "./apply-defaults.js";
-import { IdempotencyKeyExistsError } from "./errors.js";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError
+} from "./errors.js";
 import { FailureLog } from "./failure-log.js";
 import { isReportedSetupError } from "./store-setup.js";
 
@@ -85,7 +88,9 @@ export function withResilience(store, options = {}) {
     errorThresholdPercentage: opts.errorThresholdPercentage,
     resetTimeout: opts.resetTimeoutMs,
     volumeThreshold: opts.volumeThreshold,
-    errorFilter: (error) => error instanceof IdempotencyKeyExistsError
+    errorFilter: (error) =>
+      error instanceof IdempotencyKeyExistsError ||
+      error instanceof IdempotencyClaimLostError
   };
 
   /**
