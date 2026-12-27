@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { test } from "tap";
 import { toLoggable } from "@idempot/core";
 
@@ -36,6 +37,14 @@ for (const [name, error, expected] of [
 ]) {
   test(`toLoggable - accepts ${name} that cannot become a string`, (t) => {
     t.match(toLoggable(error), expected);
+    t.end();
+  });
+}
+
+for (const field of ["stack", "code", "errno"]) {
+  test(`toLoggable - shows the content of an object in ${field}`, (t) => {
+    const copy = toLoggable({ message: "m", [field]: { password: "secret" } });
+    t.match(inspect(copy), "secret");
     t.end();
   });
 }

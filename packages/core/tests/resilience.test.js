@@ -769,6 +769,15 @@ test("withResilience - logs a new cause, and a cause that returns after a succes
   ]);
 });
 
+test("withResilience - does not log an error that cannot become a string", async (t) => {
+  const { lookup, logged } = loggingFixture(t, {
+    lookup: [fail(Object.create(null))]
+  });
+
+  await lookup();
+  t.strictSame(logged(), []);
+});
+
 test("withResilience - a successful lookup does not repeat the log of startProcessing", async (t) => {
   const readOnly = new Error("read-only transaction");
   const { lookup, startProcessing, logged } = loggingFixture(t, {
