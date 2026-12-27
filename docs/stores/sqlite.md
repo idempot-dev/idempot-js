@@ -1,6 +1,6 @@
 ---
 title: SQLite Store - idempot-js
-description: SQLite-backed storage for idempotency middleware. File-based or in-memory storage using better-sqlite3. Supports Node.js and Bun runtimes.
+description: SQLite-backed storage for idempotency middleware. File-based or in-memory storage using better-sqlite3. Runs on Node.js only.
 ---
 
 # SQLite Store

@@ -12,19 +12,20 @@ npm install @idempot/bun-handler
 
 Choose a storage backend that fits your infrastructure:
 
-- `@idempot/sqlite-store` - great for development and single-node deployments
+- `@idempot/bun-sql-store` - SQLite, PostgreSQL and MySQL. SQLite is great for development and single-node deployments
 - `@idempot/redis-store`
 - `@idempot/postgres-store`
 - `@idempot/mysql-store`
-- `@idempot/bun-sql-store` - Bun runtime
+
+`@idempot/sqlite-store` does not run on Bun, because [Bun does not support `better-sqlite3`](https://github.com/oven-sh/bun/issues/4290).
 
 ## Usage
 
 ```javascript
 import { idempotency } from "@idempot/bun-handler";
-import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
+import { BunSqlIdempotencyStore } from "@idempot/bun-sql-store";
 
-const store = new SqliteIdempotencyStore({ path: ":memory:" });
+const store = new BunSqlIdempotencyStore("sqlite://:memory:");
 const withIdempotency = idempotency({ store });
 
 Bun.serve({
@@ -58,9 +59,9 @@ This library ships with TypeScript type definitions. No additional configuration
 
 ```typescript
 import { idempotency } from "@idempot/bun-handler";
-import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
+import { BunSqlIdempotencyStore } from "@idempot/bun-sql-store";
 
-const store = new SqliteIdempotencyStore({ path: ":memory:" });
+const store = new BunSqlIdempotencyStore("sqlite://:memory:");
 const withIdempotency = idempotency({ store });
 ```
 
