@@ -145,3 +145,27 @@ test("property: text that moves between the path, the owner and the key changes 
   );
   t.end();
 });
+
+const origin = fc
+  .tuple(
+    fc.constantFrom("http", "https", "HTTP", "a+b-c.1"),
+    fc.webAuthority({
+      withIPv4: true,
+      withIPv6: true,
+      withPort: true,
+      withUserInfo: true
+    })
+  )
+  .map(([scheme, authority]) => `${scheme}://${authority}`);
+
+test("property: the origin of the URL has no effect", (t) => {
+  fc.assert(
+    fc.property(origin, requests, (start, request) => {
+      assert.deepEqual(
+        identifyRequest({ ...request, url: start + request.url }),
+        identifyRequest(request)
+      );
+    })
+  );
+  t.end();
+});
