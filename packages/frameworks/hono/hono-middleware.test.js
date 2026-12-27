@@ -261,8 +261,9 @@ runAdapterTests({
         });
       },
       request: async (options) => {
-        const url = new URL(options.path, "http://localhost");
         const headers = new Headers(options.headers);
+        const host = headers.get("host") ?? "localhost";
+        const url = new URL(options.path, `http://${host}`);
 
         const res = await app.request(url.toString(), {
           method: options.method,
