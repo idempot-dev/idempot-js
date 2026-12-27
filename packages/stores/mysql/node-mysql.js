@@ -10,15 +10,13 @@ import { IdempotencyClaimLostError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   prepareMysqlTable,
+  retryOnMysqlDeadlock,
   selectRecords,
   toClaimError
 } from "@idempot/core/sql-store";
 import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
-
-const ER_LOCK_DEADLOCK = 1213;
-const MAX_SAVE_ATTEMPTS = 3;
 
 /**
  * Probe whether a user-supplied mysql2 pool was created with
@@ -287,18 +285,9 @@ export class MysqlIdempotencyStore {
    * them in the reverse order. MySQL then undoes one of the two statements.
    * @param {string} sql
    * @param {any[]} values
-   * @param {number} [attempts]
    * @returns {Promise<any>}
    */
-  async #save(sql, values, attempts = MAX_SAVE_ATTEMPTS) {
-    try {
-      return await this.pool.query(sql, values);
-    } catch (error) {
-      const { errno } = /** @type {{errno?: number}} */ (error);
-      if (errno !== ER_LOCK_DEADLOCK || attempts === 1) {
-        throw error;
-      }
-      return this.#save(sql, values, attempts - 1);
-    }
+  #save(sql, values) {
+    return retryOnMysqlDeadlock(() => this.pool.query(sql, values));
   }
 }
