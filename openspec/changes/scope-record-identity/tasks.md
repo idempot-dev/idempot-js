@@ -57,9 +57,9 @@ Make one commit for each adapter, with `feat`, the scope of the package and `!`.
 
 ## 8. Integration checks
 
-- [ ] 8.1 Add an integration test for each store that seeds a record in the format of the earlier version and expects a replay. With the released version, save a record in each store and upgrade. Verify the replay on SQLite, PostgreSQL, MySQL, Redis and Bun SQL, and that no table changed. Extend `tests/integration/earlier-records.test.js`, which has the SQLite test of a complete and an expired record.
-- [ ] 8.2 Run `pnpm bench:smoke`, and `pnpm bench:quick` before and after the change. Verify that the cost of the second lookup is in the pull request.
-- [ ] 8.3 Run each scenario in the two spec files against the middleware with a real store. Verify that each gives the result in the scenario.
+- [x] 8.1 Add an integration test for each store that seeds a record in the format of the earlier version and expects a replay. With the released version, save a record in each store and upgrade. Verify the replay on SQLite, PostgreSQL, MySQL, Redis and Bun SQL, and that no table changed. The test is in `store-adapter-suite.js`, which runs on each store. `tests/integration/earlier-records.test.js` keeps the test of an expired record.
+- [x] 8.2 Run `pnpm bench:smoke`, and `pnpm bench:quick` before and after the change. Verify that the cost of the second lookup is in the pull request.
+- [x] 8.3 Run each scenario in the two spec files against the middleware with a real store. Verify that each gives the result in the scenario.
 
 ## Workflow follow-up
 
