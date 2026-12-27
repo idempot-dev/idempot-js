@@ -78,6 +78,9 @@ While PostgreSQL creates an index, it blocks writes to the table, and each looku
 
 **Options:**
 
+- `schema`: PostgreSQL schema for the idempotency table (default: `"public"`).
+- `preparedPoolSize`: Dedicated prepared-statement clients for lookups (default: `2`). Use `0` to use `pool.query` instead. A user-provided pool always uses `pool.query`.
+
 - `pool`: PostgreSQL connection pool (from `pg` package)
 - `connection`: Object with `pg.Pool` options for the pool that the store creates when you do not set `pool`. You can also set these options at the top level. If an option is in both places, the top-level value applies. `connectionString` overrides separate fields, for example `host`, also when it is in `connection`.
 - `connectionTimeoutMillis`: Time limit in milliseconds to get a connection from the pool that the store creates (default: `5000`). The limit also applies to the wait for a free connection. Use `0` for no limit.
