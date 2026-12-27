@@ -1,15 +1,14 @@
 import sinon from "sinon";
 
 /**
- * Matches the store's guarded OR lookup only when the expiry predicate sits
- * inside BOTH arms. A whole-statement substring test (`EXPIRES_AT > ?`)
- * would accept a statement that dropped the guard from one arm, emulate it
- * with the guard applied to both arms, and let the leak this PR fixes pass
- * silently.
+ * Matches the store's guarded OR lookup only when the expiry predicate applies
+ * to BOTH arms. A whole-statement substring test (`EXPIRES_AT > ?`) would
+ * accept a statement without the parentheses, where the guard applies only to
+ * the fingerprint, and hide that it returns expired records.
  * @type {RegExp}
  */
 const GUARDED_OR_LOOKUP =
-  /\(\s*`?KEY`?\s*=\s*\?\s+AND\s+EXPIRES_AT\s*>\s*\?\s*\)\s*OR\s*\(\s*FINGERPRINT\s*=\s*\?\s+AND\s+EXPIRES_AT\s*>\s*\?\s*\)/i;
+  /WHERE\s*\(\s*`?KEY`?\s*=\s*\?\s+OR\s+FINGERPRINT\s*=\s*\?\s*\)\s*AND\s+EXPIRES_AT\s*>\s*\?\s*$/i;
 
 /**
  * The statement that reads the keys to purge. Its last LIMIT is the size of the
@@ -21,10 +20,10 @@ const EXPIRED_KEYS =
 
 /**
  * @param {Map<string, any>} store
- * @param {any[]} params - key, now, fingerprint, now
+ * @param {any[]} params - key, fingerprint, now
  * @returns {any[]}
  */
-function findRecords(store, [key, now, fingerprint]) {
+function findRecords(store, [key, fingerprint, now]) {
   return [...store.values()].filter(
     (record) =>
       record.expires_at > now &&
@@ -216,10 +215,10 @@ export function createFakeMysqlPool() {
 
       if (parsed.operation === "SELECT") {
         if (GUARDED_OR_LOOKUP.test(sql)) {
-          // Guarded lookup: params are key, now, fingerprint, now. The
-          // classification above anchors the expiry guard in each OR arm,
-          // so guard drift never reaches this branch and store tests fail
-          // loudly instead of passing on drifted SQL.
+          // Guarded lookup: params are key, fingerprint, now. The pattern
+          // makes the expiry guard apply to both OR arms, so guard drift
+          // never reaches this branch and store tests fail loudly instead
+          // of passing on drifted SQL.
           return [findRecords(store, params), []];
         }
       }
