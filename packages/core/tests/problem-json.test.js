@@ -3,6 +3,7 @@ import {
   conflictErrorResponse,
   keyValidationErrorResponse,
   missingKeyResponse,
+  scopeUnavailableResponse,
   storeUnavailableResponse
 } from "../src/problem-json.js";
 import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "../src/validation.js";
@@ -102,5 +103,21 @@ test("storeUnavailableResponse - use custom type URI and be retryable", (t) => {
 
   t.equal(result.type, "https://js.idempot.dev/problems#store-unavailable");
   t.equal(result.retryable, true);
+  t.end();
+});
+
+test("scopeUnavailableResponse - is retryable and has no key", (t) => {
+  t.strictSame(
+    scopeUnavailableResponse({ status: 503, instance: "urn:uuid:test-scope" }),
+    {
+      type: "https://js.idempot.dev/problems#scope-unavailable",
+      title: "Request scope is unavailable",
+      detail:
+        "The server cannot find the scope of the idempotency key. Please retry.",
+      status: 503,
+      instance: "urn:uuid:test-scope",
+      retryable: true
+    }
+  );
   t.end();
 });

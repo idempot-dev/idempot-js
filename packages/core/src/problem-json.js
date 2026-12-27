@@ -132,6 +132,26 @@ export function nestedTooDeeplyResponse({ status, instance, idempotencyKey }) {
 }
 
 /**
+ * The application cannot tell who owns the key (infrastructure error, not in
+ * spec). The request did not use the store, so a retry is safe.
+ * @param {Object} options
+ * @param {number} options.status - HTTP status code
+ * @param {string} options.instance - Unique error instance URI
+ * @returns {ProblemDetails} RFC 9457 problem response
+ */
+export function scopeUnavailableResponse({ status, instance }) {
+  return {
+    type: "https://js.idempot.dev/problems#scope-unavailable",
+    title: "Request scope is unavailable",
+    detail:
+      "The server cannot find the scope of the idempotency key. Please retry.",
+    status,
+    instance,
+    retryable: true
+  };
+}
+
+/**
  * Store unavailable error (infrastructure error, not in spec)
  * @param {Object} options
  * @param {number} options.status - HTTP status code

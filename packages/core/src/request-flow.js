@@ -6,6 +6,7 @@ import {
 } from "./content-negotiation.js";
 import { DEFAULT_OPTIONS } from "./default-options.js";
 import { IdempotencyKeyExistsError } from "./errors.js";
+import { FailureLog } from "./failure-log.js";
 import { generateFingerprint } from "./fingerprint.js";
 import { formatAsMarkdown } from "./markdown-formatter.js";
 import {
@@ -13,6 +14,7 @@ import {
   keyValidationErrorResponse,
   missingKeyResponse,
   nestedTooDeeplyResponse,
+  scopeUnavailableResponse,
   storeUnavailableResponse
 } from "./problem-json.js";
 import { withResilience } from "./resilience.js";
@@ -207,6 +209,9 @@ export function createRequestFlow(options) {
     ? { "Retry-After": String(Math.ceil(retryAfterMs / 1000)) }
     : {};
   const { store, circuit } = withResilience(opts.store, opts.resilience);
+  const scopeFailures = new FailureLog(
+    "Failed to find the scope of a request:"
+  );
 
   /**
    * @param {FlowRequest} request
@@ -251,6 +256,14 @@ export function createRequestFlow(options) {
           idempotencyKey: key
         })
       );
+    }
+
+    if (opts.scope) {
+      // Without a refusal, the application believes that its users are separate.
+      scopeFailures.report(
+        new Error("This adapter does not support the option scope")
+      );
+      return refuse(scopeUnavailableResponse({ status: 503, instance }));
     }
 
     return claimKey({ key, instance, readBody, refuse });

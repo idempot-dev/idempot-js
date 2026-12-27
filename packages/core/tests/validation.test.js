@@ -162,6 +162,13 @@ test("validateIdempotencyKey - rejects keys containing commas", (t) => {
   t.end();
 });
 
+test("validateIdempotencyOptions - does not call scope", (t) => {
+  t.doesNotThrow(() =>
+    validateIdempotencyOptions({ scope: () => t.fail("called scope") })
+  );
+  t.end();
+});
+
 test("validateIdempotencyOptions - accepts errorFormatter as function", (t) => {
   t.doesNotThrow(() =>
     validateIdempotencyOptions({ errorFormatter: (problem) => problem })

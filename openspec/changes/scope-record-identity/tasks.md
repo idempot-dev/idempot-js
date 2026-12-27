@@ -12,8 +12,8 @@ These tests must pass on the current code, also where the behavior is wrong. Do 
 
 ## 2. Add the scope option
 
-- [ ] 2.1 Add a row for `scope` to `validation.properties.test.js` and tests for the scenarios in `specs/option-validation/spec.md`. Then add the option to `default-options.js` and its check to `validation.js`. Add the type parameter of decision 3 to `IdempotencyOptions`. Verify that the tests fail before the change and pass after it, and that `pnpm check:types` passes.
-- [ ] 2.2 Add the problem response `scope-unavailable` to `problem-json.js`. Verify with a test of all its fields.
+- [x] 2.1 Add a row for `scope` to `validation.properties.test.js` and tests for the scenarios in `specs/option-validation/spec.md`. Then add the option to `default-options.js` and its check to `validation.js`. Add the type parameter of decision 3 to `IdempotencyOptions`. Verify that the tests fail before the change and pass after it, and that `pnpm check:types` passes.
+- [x] 2.2 Add the problem response `scope-unavailable` to `problem-json.js`. Verify with a test of all its fields. In `begin`, use it for each request with a valid key if the application sets `scope`, because no adapter gives a URL yet. Verify that the store gets no call and that the cause is logged once.
 
 ## 3. Add the identity to core
 

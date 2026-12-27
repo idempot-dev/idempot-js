@@ -71,6 +71,14 @@ const PROBLEMS = {
     retryable: false,
     idempotency_key: KEY
   },
+  scopeUnavailable: {
+    type: "https://js.idempot.dev/problems#scope-unavailable",
+    title: "Request scope is unavailable",
+    detail:
+      "The server cannot find the scope of the idempotency key. Please retry.",
+    status: 503,
+    retryable: true
+  },
   storeUnavailable: {
     type: "https://js.idempot.dev/problems#store-unavailable",
     title: "Service temporarily unavailable",
@@ -492,6 +500,42 @@ test("begin - uses the key length limits of the application", async (t) => {
     detail: "Idempotency-Key must be between 21-22 characters",
     idempotency_key: key
   });
+});
+
+test("scope - refuses a request with a key if the adapter gives no URL", (t) => {
+  const logged = t.capture(console, "error");
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({
+    store,
+    required: false,
+    scope: () => t.fail("called scope")
+  });
+  const readBody = () => t.fail("read the body");
+
+  for (let i = 0; i < 2; i++) {
+    assertProblem(t, begin(request({ readBody })), PROBLEMS.scopeUnavailable);
+  }
+  assertProblem(
+    t,
+    begin(request({ key: "short", readBody })),
+    PROBLEMS.invalidKey
+  );
+  t.strictSame(begin(withoutKey({ readBody })), { kind: "pass" });
+  t.strictSame(begin(request({ method: "PUT", readBody })), { kind: "pass" });
+  const { begin: beginRequired } = createRequestFlow({
+    store,
+    scope: () => "a"
+  });
+  assertProblem(t, beginRequired(withoutKey()), PROBLEMS.missingKey);
+
+  t.strictSame(calls, []);
+  const entries = logged().map(({ args }) => args);
+  t.equal(entries.length, 1, "logs a repeated cause one time");
+  t.match(entries[0], [
+    "Failed to find the scope of a request:",
+    { message: "This adapter does not support the option scope" }
+  ]);
+  t.end();
 });
 
 test("begin - does not read the body for an invalid key", async (t) => {

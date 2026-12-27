@@ -19,6 +19,16 @@ Send a body with fewer nested levels. You can use the same idempotency key.
 
 The limit depends on the runtime of the server, and is not configurable. A body with 1000 nested levels is accepted.
 
+## Request scope unavailable {#scope-unavailable}
+
+The status is `503`, and `retryable` is `true`.
+
+The server cannot find who owns the idempotency key, so it cannot know which records apply to the request. The server did not run the operation for this request.
+
+Wait, then send the same request again with the same idempotency key.
+
+If you operate the server, find the cause in its log, in an entry that starts with `Failed to find the scope of a request:`.
+
 ## Store unavailable {#store-unavailable}
 
 The status is `503`, and `retryable` is `true`.
