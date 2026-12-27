@@ -12,7 +12,8 @@ import path from "node:path";
 runStoreTests({
   name: "sqlite",
   test,
-  createStore: () => new SqliteIdempotencyStore({ path: ":memory:" })
+  createStore: () => new SqliteIdempotencyStore({ path: ":memory:" }),
+  claims: true
 });
 
 test("sqlite - does not return an expired record the purge could not reclaim", async (t) => {
