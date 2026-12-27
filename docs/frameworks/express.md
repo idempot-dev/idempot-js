@@ -46,6 +46,12 @@ Parse binary bodies with [`express.raw()`](https://expressjs.com/en/5x/api/expre
 
 The fingerprint does not include uploaded files that a parser keeps outside `req.body`. For example, [multer](https://github.com/expressjs/multer#usage) puts them in `req.file` or `req.files`. If only the file is different, the client gets a replay. To prevent this, add a hash of each file to `req.body` after the parser and before `idempotency()`.
 
+## Errors in the handler
+
+If the handler throws an `Error`, the middleware saves the error response of Express and replays it for retries with the same key. The handler does not run again until the record expires, by default after 24 hours. See [Errors in the handler](../guide/configuration.md#errors-in-the-handler).
+
+Express 4 does not catch an error from an `async` handler. The client gets no response, the middleware saves nothing, and Node.js stops the process by default. In Express 4, catch the error and give it to `next(error)`. The middleware then saves the error response.
+
 ## API
 
 ### `idempotency(options)`

@@ -29,6 +29,10 @@ app.post("/orders", idempotency({ store }), async (c) => {
 export default app;
 ```
 
+## Errors in the handler
+
+If the handler throws an `Error`, the middleware saves the error response of Hono and replays it for retries with the same key. The handler does not run again until the record expires, by default after 24 hours. See [Errors in the handler](../guide/configuration.md#errors-in-the-handler).
+
 ## API
 
 ### `idempotency(options)`

@@ -60,6 +60,10 @@ Do not use `parseAs: "string"` for binary bodies. A conversion to text replaces 
 
 The middleware does not support a parser that gives the raw stream as the body. These requests fail with a `500`, and the handler does not run.
 
+## Errors in the handler
+
+If the handler throws an `Error`, the middleware saves the error response of Fastify and replays it for retries with the same key. The handler does not run again until the record expires, by default after 24 hours. See [Errors in the handler](../guide/configuration.md#errors-in-the-handler).
+
 ## API
 
 ### `idempotency(options)`
