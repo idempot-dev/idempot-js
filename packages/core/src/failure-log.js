@@ -1,15 +1,15 @@
-import { toLoggable, toText } from "./to-loggable.js";
+import { toLoggable } from "./to-loggable.js";
 
 /**
  * Identifies the cause of a failure, to find a repeated one. Some connection
  * errors have an empty message, and a store can reject with any value.
- * @param {any} error
+ * @param {any} error - The result of `toLoggable`, which is safe to read
  * @returns {string}
  */
 const describeCause = (error) =>
   [error, error?.cause]
     .flatMap((value) => [value?.message ?? value, value?.code])
-    .map(toText)
+    .map(String)
     .join();
 
 /**
@@ -34,10 +34,11 @@ export class FailureLog {
    * @param {any} error
    */
   report(error) {
-    const cause = describeCause(error);
+    const loggable = toLoggable(error);
+    const cause = describeCause(loggable);
     if (cause !== this.#lastCause) {
       this.#lastCause = cause;
-      console.error(this.#message, toLoggable(error));
+      console.error(this.#message, loggable);
     }
   }
 
