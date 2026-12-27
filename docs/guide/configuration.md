@@ -149,6 +149,16 @@ In Fastify, `onSend` hooks also run for a replay. A hook gets the stored body, w
 
 Earlier versions can store a wrong body for these responses. Those records stay wrong until they expire. An earlier version cannot decode a base64 body. If you roll back, that version replays the base64 text. It also sends the internal header to the client.
 
+## Errors in the handler
+
+If a handler throws an `Error` in Hono, Express or Fastify, the framework sends an error response, usually a `500`. The middleware saves this response in the same way as a successful one. A retry with the same key gets a replay of the error. The handler does not run again until the record expires after `ttlMs`, by default 24 hours. This also applies to a temporary error, for example a database timeout. Express 4 does not catch an error from an `async` handler: see the [Express guide](../frameworks/express.md#errors-in-the-handler).
+
+A new key does not run the handler earlier if the body is the same. That request gets a `409` "Fingerprint conflict" until the record expires.
+
+If the error occurs after the response starts, for example in a stream, the middleware has no full response to save. Retries then get a `409` until the [lock time](#lock-time) ends, and the next retry runs the handler again. An error response after a disconnect is also different: see [Client disconnects](#client-disconnects).
+
+The Bun handler does not save a response when the handler throws an error. Retries get a `409` until the lock time ends, by default after 15 minutes. The next retry then runs the handler again. To replay an error response in Bun, return it from the handler: see [Errors in the Handler](../frameworks/bun.md#errors-in-the-handler).
+
 ## Client disconnects
 
 If the client disconnects before it gets the response, the handler continues to run. When the handler ends the response, the adapter saves it, and a retry with the same key gets a replay.
