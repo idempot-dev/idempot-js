@@ -4,14 +4,13 @@ import { serve } from "@hono/node-server";
 import { idempotency } from "../../packages/frameworks/hono/index.js";
 import { generateIdempotencyKey } from "./shared/shared-helpers.js";
 import { generateTableName } from "./shared/mysql-helpers.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import {
   createNodeMysqlStore,
   removeNodeMysqlStore,
   waitForIdempotencyRecordComplete
 } from "./shared/mysql.js";
 import { createLostRaceStore } from "./shared/lost-race-store.js";
-import { generateFingerprint } from "../../packages/core/src/fingerprint.js";
 
 function createHonoMysqlApp(store) {
   const app = new Hono();
@@ -54,6 +53,10 @@ t.test("Hono + MySQL - first request creates record", async (t) => {
   const { store, port, tableName } = t.context;
   const key = generateIdempotencyKey();
 
+  const { recordKey } = await identifyApiRequest({
+    idempotencyKey: key,
+    body: { foo: "bar" }
+  });
   const response = await makeRequest(port, {
     idempotencyKey: key,
     body: { foo: "bar" }
@@ -66,15 +69,15 @@ t.test("Hono + MySQL - first request creates record", async (t) => {
     "should return correct body"
   );
 
-  await waitForIdempotencyRecordComplete(store, key);
+  await waitForIdempotencyRecordComplete(store, recordKey);
 
   const [rows] = await store.pool.query(
     `SELECT * FROM \`${tableName}\` WHERE \`key\` = ?`,
-    [key]
+    [recordKey]
   );
 
   t.equal(rows.length, 1, "should have one idempotency record");
-  t.equal(rows[0].key, key, "key should match");
+  t.equal(rows[0].key, recordKey, "key should match");
   t.equal(rows[0].status, "complete", "status should be complete");
 });
 
@@ -84,12 +87,16 @@ t.test(
     const { store, port, tableName } = t.context;
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(store, key);
+    await waitForIdempotencyRecordComplete(store, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: key,
@@ -106,7 +113,7 @@ t.test(
 
     const [rows] = await store.pool.query(
       `SELECT * FROM \`${tableName}\` WHERE \`key\` = ?`,
-      [key]
+      [recordKey]
     );
 
     t.equal(rows.length, 1, "should still have one idempotency record");
@@ -138,11 +145,14 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
     // Seed the winner's processing record directly on the real store so the
     // loser's insert hits the real driver's duplicate-key constraint (ER_DUP_ENTRY).
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoMysqlApp(wrapped);
@@ -167,9 +177,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const winnerFp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, winnerFp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoMysqlApp(wrapped);
@@ -194,10 +207,13 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
-    await store.complete(key, {
+    await store.startProcessing(recordKey, fingerprint, 60000);
+    await store.complete(recordKey, {
       status: 200,
       headers: { "content-type": "application/json" },
       body: '{"winner":true}'
@@ -226,9 +242,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
     // the loser's re-lookup runs. The loser still gets a 409.

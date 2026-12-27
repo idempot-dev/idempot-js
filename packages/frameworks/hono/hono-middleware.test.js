@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { test } from "tap";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";
-import { generateFingerprint } from "@idempot/core";
+import { storedIdentity } from "../../core/tests/stored-identity.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import { RACE_KEY } from "../../core/tests/race-store-helper.js";
 import {
@@ -115,11 +115,12 @@ for (const [name, body] of [
     app.post("/test", idempotency({ store }), (c) => c.body(null));
 
     await app.request(requestWithBody({ key: RACE_KEY, body }));
-    t.strictSame(calls[0], [
-      "lookup",
-      RACE_KEY,
-      await generateFingerprint(body)
-    ]);
+    const { recordKey, fingerprint } = await storedIdentity({
+      url: "/test",
+      key: RACE_KEY,
+      body
+    });
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
   });
 }
 
@@ -192,8 +193,51 @@ test("hono - the response waits for the store", async (t) => {
 });
 
 // Run shared adapter test suite
+for (const [title, install, expected] of [
+  [
+    "app.route() gives each prefix its own operation",
+    (app, prefix, orders) => app.route(prefix, orders),
+    ["/v1/orders", "/v2/orders"]
+  ],
+  // The inner application gets the URL without the prefix.
+  [
+    "two prefixes of app.mount() share an operation",
+    (app, prefix, orders) => app.mount(prefix, orders.fetch),
+    ["/orders", "/orders"]
+  ]
+]) {
+  test(`hono - ${title}`, async (t) => {
+    const store = new SqliteIdempotencyStore({ path: ":memory:" });
+    t.teardown(() => store.close());
+    let runs = 0;
+    const orders = new Hono();
+    orders.post("/orders", idempotency({ store }), (c) => {
+      runs++;
+      return c.text(c.req.path);
+    });
+    const app = new Hono();
+    install(app, "/v1", orders);
+    install(app, "/v2", orders);
+
+    const paths = [];
+    for (const prefix of ["/v1", "/v2"]) {
+      const res = await app.request(`${prefix}/orders`, {
+        method: "POST",
+        headers: { "Idempotency-Key": RACE_KEY },
+        body: "{}"
+      });
+      paths.push(await res.text());
+    }
+
+    t.strictSame(paths, expected);
+    t.equal(runs, new Set(expected).size);
+  });
+}
+
 runAdapterTests({
   name: "hono",
+  givesUrl: true,
+  getHeader: (c, name) => c.req.header(name),
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = new Hono();
     app.onError((err, c) => c.text(err.message, 500));

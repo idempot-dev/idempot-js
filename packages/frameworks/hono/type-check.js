@@ -19,6 +19,10 @@ idempotency({ store, errorFormatter: (problem) => problem.unknownField });
 const startProcessing = async () => {};
 idempotency({ store: { ...store, startProcessing }, lockTtlMs: 1 });
 
+idempotency({ store, scope: (c) => c.req.header("x-user") });
+// @ts-expect-error `scope` gets the type of the framework
+idempotency({ store, scope: (c) => c.unknownProperty });
+
 // @ts-expect-error unknown option
 idempotency({ store, headerName: "X" });
 // @ts-expect-error store is required

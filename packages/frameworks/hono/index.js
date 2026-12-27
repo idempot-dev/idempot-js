@@ -2,7 +2,7 @@
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
  * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
- * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("@idempot/core").IdempotencyOptions<import("hono").Context>} IdempotencyOptions
  */
 
 import {
@@ -21,6 +21,8 @@ export function idempotency(options) {
   const middleware = async (c, next) => {
     const outcome = await begin({
       method: c.req.method,
+      url: c.req.url,
+      source: c,
       getHeader: (name) => c.req.header(name),
       readBody: () => c.req.arrayBuffer()
     });

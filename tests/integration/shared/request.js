@@ -1,4 +1,19 @@
 import http from "node:http";
+import { storedIdentity } from "../../../packages/core/tests/stored-identity.js";
+
+/**
+ * Make the key and the fingerprint that the store gets for a request of
+ * `makeRequest`.
+ * @param {{ idempotencyKey: string, body: unknown }} options
+ * @returns {Promise<{recordKey: string, fingerprint: string}>}
+ */
+export function identifyApiRequest({ idempotencyKey, body }) {
+  return storedIdentity({
+    url: "/api",
+    key: idempotencyKey,
+    body: JSON.stringify(body)
+  });
+}
 
 export async function makeRequest(port, options) {
   return new Promise((resolve, reject) => {

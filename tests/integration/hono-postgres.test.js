@@ -10,7 +10,7 @@ import {
   generateTestId,
   generateIdempotencyKey
 } from "./shared/shared-helpers.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import {
   createPostgresStore,
   waitForIdempotencyRecordComplete
@@ -64,6 +64,10 @@ t.test("Hono + Postgres - first request creates record", async (t) => {
   const { store, port, schema } = t.context;
   const key = generateIdempotencyKey();
 
+  const { recordKey } = await identifyApiRequest({
+    idempotencyKey: key,
+    body: { foo: "bar" }
+  });
   const response = await makeRequest(port, {
     idempotencyKey: key,
     body: { foo: "bar" }
@@ -76,15 +80,15 @@ t.test("Hono + Postgres - first request creates record", async (t) => {
     "should return correct body"
   );
 
-  await waitForIdempotencyRecordComplete(store, schema, key);
+  await waitForIdempotencyRecordComplete(store, schema, recordKey);
 
   const records = await store.pool.query(
     `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
-    [key]
+    [recordKey]
   );
 
   t.equal(records.rows.length, 1, "should have one idempotency record");
-  t.equal(records.rows[0].key, key, "key should match");
+  t.equal(records.rows[0].key, recordKey, "key should match");
   t.equal(records.rows[0].status, "complete", "status should be complete");
 
   const orders = await store.pool.query(`SELECT * FROM ${schema}.orders`);
@@ -97,12 +101,16 @@ t.test(
     const { store, port, schema } = t.context;
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(store, schema, key);
+    await waitForIdempotencyRecordComplete(store, schema, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: key,
@@ -119,7 +127,7 @@ t.test(
 
     const idempotencyRecords = await store.pool.query(
       `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
-      [key]
+      [recordKey]
     );
 
     t.equal(
@@ -170,12 +178,16 @@ t.test(
     const { store, port, schema } = t.context;
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(store, schema, key);
+    await waitForIdempotencyRecordComplete(store, schema, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: key,
@@ -201,11 +213,14 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
     // Seed the winner's processing record directly on the real store so the
     // loser's insert hits the real driver's primary-key constraint (23505).
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoPostgresApp(wrapped);
@@ -230,9 +245,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const winnerFp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, winnerFp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoPostgresApp(wrapped);
@@ -257,10 +275,13 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
-    await store.complete(key, {
+    await store.startProcessing(recordKey, fingerprint, 60000);
+    await store.complete(recordKey, {
       status: 200,
       headers: { "content-type": "application/json" },
       body: '{"winner":true}'
@@ -289,9 +310,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
     // the loser's re-lookup runs. The loser still gets a 409.

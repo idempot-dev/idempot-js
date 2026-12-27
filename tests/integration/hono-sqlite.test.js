@@ -3,9 +3,8 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { idempotency } from "../../packages/frameworks/hono/index.js";
 import { createSqliteStore, cleanupSqlite } from "./shared/sqlite.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import { createLostRaceStore } from "./shared/lost-race-store.js";
-import { generateFingerprint } from "../../packages/core/src/fingerprint.js";
 
 function createHonoSqliteApp(store) {
   const app = new Hono();
@@ -46,6 +45,10 @@ t.afterEach(async (t) => {
 t.test("Hono + SQLite - first request creates record", async (t) => {
   const { store, port } = t.context;
 
+  const { recordKey } = await identifyApiRequest({
+    idempotencyKey: "test-key-12345678901234567890",
+    body: { foo: "bar" }
+  });
   const response = await makeRequest(port, {
     idempotencyKey: "test-key-12345678901234567890",
     body: { foo: "bar" }
@@ -60,10 +63,10 @@ t.test("Hono + SQLite - first request creates record", async (t) => {
 
   const records = store.db
     .prepare("SELECT * FROM idempotency_records WHERE key = ?")
-    .all("test-key-12345678901234567890");
+    .all(recordKey);
 
   t.equal(records.length, 1, "should have one idempotency record");
-  t.equal(records[0].key, "test-key-12345678901234567890", "key should match");
+  t.equal(records[0].key, recordKey, "key should match");
   t.equal(records[0].status, "complete", "status should be complete");
 
   const orders = store.db.prepare("SELECT * FROM orders").all();
@@ -75,6 +78,10 @@ t.test(
   async (t) => {
     const { store, port } = t.context;
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: "test-key-dupe-123456789012345",
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",
       body: { foo: "bar" }
@@ -94,7 +101,7 @@ t.test(
 
     const idempotencyRecords = store.db
       .prepare("SELECT * FROM idempotency_records WHERE key = ?")
-      .all("test-key-dupe-123456789012345");
+      .all(recordKey);
 
     t.equal(
       idempotencyRecords.length,
@@ -141,11 +148,14 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = "race-key-12345678901234567890";
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
     // Seed the winner's processing record directly on the real store so the
     // loser's insert hits the real driver's primary-key constraint.
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoSqliteApp(wrapped);
@@ -170,9 +180,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = "race-key-12345678901234567890";
-    const winnerFp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, winnerFp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createHonoSqliteApp(wrapped);
@@ -197,10 +210,13 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = "race-complete-key-12345678901";
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
-    await store.complete(key, {
+    await store.startProcessing(recordKey, fingerprint, 60000);
+    await store.complete(recordKey, {
       status: 200,
       headers: { "content-type": "application/json" },
       body: '{"winner":true}'
@@ -229,9 +245,12 @@ t.test(
   async (t) => {
     const { store } = t.context;
     const key = "race-expired-key-12345678901";
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
     // the loser's re-lookup runs. The loser still gets a 409.
@@ -249,5 +268,24 @@ t.test(
 
     t.equal(response.status, 409, "no-record re-lookup returns 409");
     t.equal(response.body.retryable, true, "conflict is retryable");
+  }
+);
+
+t.test(
+  "Hono + SQLite - a retry with a different Host header gets a replay",
+  async (t) => {
+    const { port } = t.context;
+    const send = (host) =>
+      makeRequest(port, {
+        idempotencyKey: "host-key-12345678901234567890",
+        body: { foo: "bar" },
+        headers: { host }
+      });
+
+    await send("a.example");
+    const response = await send("b.example:8080");
+
+    t.equal(response.status, 200);
+    t.equal(response.headers["x-idempotent-replayed"], "true");
   }
 );
