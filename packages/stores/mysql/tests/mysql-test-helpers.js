@@ -12,11 +12,25 @@ const GUARDED_OR_LOOKUP =
   /\(\s*`?KEY`?\s*=\s*\?\s+AND\s+EXPIRES_AT\s*>\s*\?\s*\)\s*OR\s*\(\s*FINGERPRINT\s*=\s*\?\s+AND\s+EXPIRES_AT\s*>\s*\?\s*\)/i;
 
 /**
- * Extracts the LIMIT from a purge DELETE so the fake reclaims no more rows
- * than the real store's statement does.
+ * The statement that reads the keys to purge. Its last LIMIT is the size of the
+ * batch, so the fake returns no more keys than the real statement does.
  * @type {RegExp}
  */
-const DELETE_LIMIT = /\bLIMIT\s+(\d+)/i;
+const EXPIRED_KEYS =
+  /^SELECT `key` FROM \(SELECT .* LIMIT \d+\) AS expired ORDER BY RAND\(\) LIMIT (\d+)/;
+
+/**
+ * @param {Map<string, any>} store
+ * @param {any[]} params - key, now, fingerprint, now
+ * @returns {any[]}
+ */
+function findRecords(store, [key, now, fingerprint]) {
+  return [...store.values()].filter(
+    (record) =>
+      record.expires_at > now &&
+      (record.key === key || record.fingerprint === fingerprint)
+  );
+}
 
 /**
  * Creates an in-memory store that simulates MySQL table operations
@@ -44,6 +58,9 @@ function parseSql(sql) {
   }
   if (normalized.startsWith("DELETE") && normalized.includes("EXPIRES_AT")) {
     return { operation: "DELETE_EXPIRED", table: "idempotency_records" };
+  }
+  if (EXPIRED_KEYS.test(sql)) {
+    return { operation: "SELECT_EXPIRED", table: "idempotency_records" };
   }
   if (normalized.startsWith("SELECT")) {
     return { operation: "SELECT", table: "idempotency_records" };
@@ -98,45 +115,35 @@ export function createFakeMysqlPool() {
         return [[], []];
       }
 
+      if (parsed.operation === "SELECT_EXPIRED") {
+        const [now, ...lookupParams] = params;
+        // The real statement takes keys at random. The fake takes the oldest,
+        // so that a test can know which records stay.
+        const expired = [...store.values()]
+          .filter((record) => record.expires_at <= now)
+          .sort((a, b) => a.expires_at - b.expires_at)
+          .slice(0, Number(EXPIRED_KEYS.exec(sql)?.[1]))
+          .map(({ key }) => ({ key }));
+        if (!sql.includes(";")) {
+          return [expired, []];
+        }
+        // Guard drift: the fake refuses to emulate a lookup without the expiry
+        // guard so store tests fail loudly.
+        const rows = GUARDED_OR_LOOKUP.test(sql)
+          ? findRecords(store, lookupParams)
+          : [];
+        return [[expired, rows], []];
+      }
+
       if (parsed.operation === "DELETE_EXPIRED") {
-        const now = params[0] || Date.now();
-        // The real store's DELETE carries `LIMIT 10`, so the fake must
-        // reclaim at most that many expired rows (oldest first, matching
-        // the index order the real drivers walk). A full-table sweep would
-        // erase the exact condition the lookup guard exists for: more
-        // expired rows than the purge batch can reclaim.
-        const limitMatch = DELETE_LIMIT.exec(sql);
-        const limit = limitMatch ? Number(limitMatch[1]) : Infinity;
-        const purgeable = [...store.entries()]
-          .filter(([, record]) => record.expires_at <= now)
-          .sort((a, b) => a[1].expires_at - b[1].expires_at)
-          .slice(0, limit);
-        for (const [key] of purgeable) {
+        const [keys, now] = params;
+        const purgeable = keys.filter(
+          (key) => store.get(key)?.expires_at <= now
+        );
+        for (const key of purgeable) {
           store.delete(key);
         }
-        const deleted = purgeable.length;
-        if (sql.toUpperCase().includes("SELECT")) {
-          // Batched lookup: DELETE + guarded SELECT in one
-          // multipleStatements query. SELECT params: key, now,
-          // fingerprint, now.
-          if (!GUARDED_OR_LOOKUP.test(sql)) {
-            // Guard drift: the fake refuses to emulate a lookup without
-            // the expiry guard so store tests fail loudly.
-            return [[{ affectedRows: deleted }, []], []];
-          }
-          const [, key, selectNow, fingerprint] = params;
-          const rows = [];
-          for (const record of store.values()) {
-            if (
-              record.expires_at > selectNow &&
-              (record.key === key || record.fingerprint === fingerprint)
-            ) {
-              rows.push(record);
-            }
-          }
-          return [[{ affectedRows: deleted }, rows], []];
-        }
-        return [{ affectedRows: deleted }, []];
+        return [{ affectedRows: purgeable.length }, []];
       }
 
       if (parsed.operation === "INSERT") {
@@ -213,17 +220,7 @@ export function createFakeMysqlPool() {
           // classification above anchors the expiry guard in each OR arm,
           // so guard drift never reaches this branch and store tests fail
           // loudly instead of passing on drifted SQL.
-          const [key, now, fingerprint] = params;
-          const rows = [];
-          for (const record of store.values()) {
-            if (
-              record.expires_at > now &&
-              (record.key === key || record.fingerprint === fingerprint)
-            ) {
-              rows.push(record);
-            }
-          }
-          return [rows, []];
+          return [findRecords(store, params), []];
         }
       }
 
