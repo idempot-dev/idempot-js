@@ -5,6 +5,7 @@ import {
   IdempotencyKeyExistsError
 } from "@idempot/core";
 import { createRequestFlow } from "@idempot/core/request-flow";
+import { identifyRequest } from "../src/request-identity.js";
 import { createRaceStubStore } from "./race-store-helper.js";
 import { createRecordingStore } from "./replay-test-stores.js";
 
@@ -139,10 +140,19 @@ const storeThatFails = (method) => ({
   }
 });
 
-function request({ method = "POST", key = KEY, accept, readBody } = {}) {
+function request({
+  method = "POST",
+  url,
+  source,
+  key = KEY,
+  accept,
+  readBody
+} = {}) {
   const headers = { "idempotency-key": key, accept };
   return {
     method,
+    url,
+    source,
     getHeader: (name) => headers[name],
     readBody: readBody ?? (() => BODY)
   };
@@ -634,6 +644,92 @@ for (const method of ["POST", "PATCH"]) {
   });
 }
 
+test("identity - the store gets the identity of a request with a URL", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({ store });
+  const { recordKey, fingerprint } = identifyRequest({
+    method: "POST",
+    url: "/orders?a=1",
+    owner: undefined,
+    key: KEY,
+    bodyFingerprint: FINGERPRINT
+  });
+
+  const outcome = await begin(request({ url: "http://a.example/orders?a=1" }));
+  await outcome.complete(RESPONSE);
+
+  t.strictSame(
+    calls.map((call) => call.slice(0, 2)),
+    [
+      ["lookup", recordKey],
+      ["startProcessing", recordKey],
+      ["complete", recordKey]
+    ]
+  );
+  t.equal(calls[0][2], fingerprint);
+  t.equal(calls[1][2], fingerprint);
+});
+
+for (const [name, findRecords, problem] of [
+  [
+    "a key in progress",
+    (recordKey, fingerprint) => ({
+      byKey: { key: recordKey, fingerprint, status: "processing" },
+      byFingerprint: null
+    }),
+    PROBLEMS.inProgress
+  ],
+  [
+    "a key in progress that only the fingerprint finds",
+    (recordKey, fingerprint) => ({
+      byKey: null,
+      byFingerprint: { key: recordKey, fingerprint, status: "processing" }
+    }),
+    PROBLEMS.inProgress
+  ],
+  [
+    "a different payload",
+    (recordKey) => ({
+      byKey: { key: recordKey, fingerprint: "other", status: "complete" },
+      byFingerprint: null
+    }),
+    PROBLEMS.differentPayload
+  ],
+  [
+    "a different key",
+    (_recordKey, fingerprint) => ({
+      byKey: null,
+      byFingerprint: { key: "other", fingerprint, status: "complete" }
+    }),
+    PROBLEMS.differentKey
+  ]
+]) {
+  test(`identity - the problem for ${name} has the key of the client`, async (t) => {
+    const store = {
+      ...createRecordingStore().store,
+      lookup: async (...args) => findRecords(...args)
+    };
+    const { begin } = createRequestFlow({ store });
+    assertProblem(t, await begin(request({ url: "/orders" })), problem);
+  });
+}
+
+test("identity - the warning for a damaged record has the key of the client", async (t) => {
+  const logged = t.capture(console, "warn");
+  const store = {
+    ...createRecordingStore().store,
+    lookup: async (key, fingerprint) => ({
+      byKey: { key, fingerprint, status: "unknown" },
+      byFingerprint: null
+    }),
+    startProcessing: async () => {
+      throw new IdempotencyKeyExistsError("duplicate key");
+    }
+  };
+  await createRequestFlow({ store }).begin(request({ url: "/orders" }));
+  t.equal(logged()[0].args[1].key, KEY);
+});
+
 for (const [name, options, ttlMs, lockTtlMs] of [
   ["the default is 15 minutes", {}, 86400000, 900000],
   ["a value below ttlMs applies", { ttlMs: 5000, lockTtlMs: 70 }, 5000, 70],
@@ -654,11 +750,16 @@ for (const [name, options, ttlMs, lockTtlMs] of [
       ...options
     });
 
-    const outcome = await begin(request());
+    const outcome = await begin(request({ url: "/orders" }));
     await outcome.complete(RESPONSE);
 
-    t.strictSame(calls[1].slice(3), [ttlMs, { lockTtlMs }]);
-    t.strictSame(calls[2].slice(3), [{ claim, ttlMs }]);
+    const callOf = (method) => calls.find(([name]) => name === method);
+    const [, claimedKey, , ...claimOptions] = callOf("startProcessing");
+    const [, savedKey, , ...saveOptions] = callOf("complete");
+    t.strictSame(claimOptions, [ttlMs, { lockTtlMs }]);
+    t.strictSame(saveOptions, [{ claim, ttlMs }]);
+    t.equal(savedKey, claimedKey);
+    t.not(savedKey, KEY);
   });
 }
 
@@ -813,7 +914,9 @@ for (const [name, response, saveError, message] of [
         throw saveError;
       };
     }
-    const { complete } = await createRequestFlow({ store }).begin(request());
+    const { complete } = await createRequestFlow({ store }).begin(
+      request({ url: "/orders" })
+    );
 
     t.equal(await complete(response), undefined);
     const [{ args }, ...others] = errors();
@@ -821,6 +924,9 @@ for (const [name, response, saveError, message] of [
     t.equal(args[0], "Failed to cache response:");
     t.match(args[1].message, message);
     t.equal(args[1].command, undefined, "logs only the safe fields");
+    t.strictSame(Object.keys(args[2]), ["key", "instance"]);
+    t.equal(args[2].key, KEY);
+    t.match(args[2].instance, /^urn:uuid:[0-9a-f-]{36}$/);
     t.equal(calls.length, 2, "does not save the response");
   });
 }

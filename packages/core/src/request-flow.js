@@ -17,6 +17,7 @@ import {
   scopeUnavailableResponse,
   storeUnavailableResponse
 } from "./problem-json.js";
+import { identifyRequest } from "./request-identity.js";
 import { withResilience } from "./resilience.js";
 import {
   prepareCachedResponse,
@@ -50,6 +51,9 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * How the flow reads a request.
  * @typedef {Object} FlowRequest
  * @property {string} method - In upper case
+ * @property {string} [url] - The URL that the server received, before a rewrite
+ *   and with the prefix of a router. Without it, a key has one record for all
+ *   paths and methods.
  * @property {(name: string) => string | undefined} getHeader - Gets the value
  *   of a header. The name is in lower case.
  * @property {() => string | ArrayBuffer | Promise<string | ArrayBuffer>} readBody -
@@ -217,7 +221,7 @@ export function createRequestFlow(options) {
    * @param {FlowRequest} request
    * @returns {FlowOutcome | Promise<FlowOutcome>}
    */
-  const begin = ({ method, getHeader, readBody }) => {
+  const begin = ({ method, url, getHeader, readBody }) => {
     if (!shouldProcessRequest(method)) {
       return { kind: "pass" };
     }
@@ -266,18 +270,21 @@ export function createRequestFlow(options) {
       return refuse(scopeUnavailableResponse({ status: 503, instance }));
     }
 
-    return claimKey({ key, instance, readBody, refuse });
+    return claimKey({ method, url, key, instance, readBody, refuse });
   };
 
   /**
    * Claims a valid key, or finds why the handler must not run.
-   * @param {{key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
+   * @param {{method: string, url?: string, key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
    * @returns {Promise<FlowOutcome>}
    */
-  const claimKey = async ({ key, instance, readBody, refuse }) => {
-    let fingerprint;
+  const claimKey = async ({ method, url, key, instance, readBody, refuse }) => {
+    let bodyFingerprint;
     try {
-      fingerprint = await generateFingerprint(await readBody(), excludeFields);
+      bodyFingerprint = await generateFingerprint(
+        await readBody(),
+        excludeFields
+      );
     } catch (error) {
       if (!isStackOverflow(error)) {
         throw error;
@@ -286,6 +293,18 @@ export function createRequestFlow(options) {
         nestedTooDeeplyResponse({ status: 400, instance, idempotencyKey: key })
       );
     }
+
+    // Problems and logs have `key`. The store has `recordKey`.
+    const { recordKey, fingerprint } =
+      url === undefined
+        ? { recordKey: key, fingerprint: bodyFingerprint }
+        : identifyRequest({
+            method,
+            url,
+            owner: undefined,
+            key,
+            bodyFingerprint
+          });
 
     const refuseUnavailable = () =>
       refuse(storeUnavailableResponse({ status: 503, instance }));
@@ -310,11 +329,14 @@ export function createRequestFlow(options) {
     const findOutcome = async () => {
       let lookup;
       try {
-        lookup = reconcileLookup(await store.lookup(key, fingerprint), key);
+        lookup = reconcileLookup(
+          await store.lookup(recordKey, fingerprint),
+          recordKey
+        );
       } catch {
         return { outcome: refuseUnavailable() };
       }
-      const conflict = checkLookupConflicts(lookup, key, fingerprint);
+      const conflict = checkLookupConflicts(lookup, recordKey, fingerprint);
       if (conflict.conflict) {
         return { outcome: refuseConflict(conflict.status, conflict.error) };
       }
@@ -335,7 +357,7 @@ export function createRequestFlow(options) {
     /** @type {unknown} */
     let claim;
     try {
-      claim = await store.startProcessing(key, fingerprint, ttlMs, {
+      claim = await store.startProcessing(recordKey, fingerprint, ttlMs, {
         lockTtlMs
       });
     } catch (error) {
@@ -366,10 +388,13 @@ export function createRequestFlow(options) {
           const stored = prepareStoredResponse(response);
           // Without a claim, the store does not support `lockTtlMs`.
           await (claim === undefined
-            ? store.complete(key, stored)
-            : store.complete(key, stored, { claim, ttlMs }));
+            ? store.complete(recordKey, stored)
+            : store.complete(recordKey, stored, { claim, ttlMs }));
         } catch (error) {
-          console.error("Failed to cache response:", toLoggable(error));
+          console.error("Failed to cache response:", toLoggable(error), {
+            key,
+            instance
+          });
         }
       }
     };
