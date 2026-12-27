@@ -43,13 +43,13 @@ Creates a new SQLite store.
 
 Look up an idempotency record by key and fingerprint. Returns `{byKey, byFingerprint}`.
 
-### `store.startProcessing(key, fingerprint, ttlMs)`
+### `store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })`
 
-Mark a request as being processed. Creates a new record with status `'processing'`.
+Mark a request as being processed. Creates a new record with status `'processing'`, which holds the key for `lockTtlMs`. Without the last argument, the record holds the key for `ttlMs`. Returns a claim to give to `complete`.
 
-### `store.complete(key, response)`
+### `store.complete(key, response, { claim, ttlMs })`
 
-Mark a request as complete with its response data. Updates the record with status `'complete'`.
+Mark a request as complete with its response data. Updates the record with status `'complete'`, which is available for `ttlMs` from this call. If another request claimed the key, or if the lock time ended and a lookup removed the record, rejects with `IdempotencyClaimLostError`. Without the last argument, the record keeps its expiry time and the store does not compare the claim.
 
 ### `store.close()`
 

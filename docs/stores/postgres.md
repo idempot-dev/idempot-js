@@ -86,13 +86,13 @@ While PostgreSQL creates an index, it blocks writes to the table, and each looku
 
 Look up an idempotency record. Returns `{byKey, byFingerprint}`.
 
-### `store.startProcessing(key, fingerprint, ttlMs)`
+### `store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })`
 
-Mark a request as being processed.
+Mark a request as being processed. Creates a new record with status `'processing'`, which holds the key for `lockTtlMs`. Without the last argument, the record holds the key for `ttlMs`. Returns a claim to give to `complete`.
 
-### `store.complete(key, response)`
+### `store.complete(key, response, { claim, ttlMs })`
 
-Mark a request as complete.
+Mark a request as complete with its response data. Updates the record with status `'complete'`, which is available for `ttlMs` from this call. If another request claimed the key, or if the lock time ended and a lookup removed the record, rejects with `IdempotencyClaimLostError`. Without the last argument, the record keeps its expiry time and the store does not compare the claim.
 
 ### `store.close()`
 

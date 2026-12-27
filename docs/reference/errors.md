@@ -203,6 +203,21 @@ Returned when the idempotency store is temporarily unavailable (circuit breaker 
 - Check store health (database connections, Redis availability, etc.)
 - Find the cause in the server log, in an entry that starts with `Idempotency store lookup failed:` or `Idempotency store startProcessing failed:`. See [Failure Behavior](/guide/configuration#failure-behavior)
 
+## Lost Claims
+
+If a handler runs for longer than [`lockTtlMs`](../guide/configuration.md#lock-time), its request can lose the claim of the key. The store then rejects the response with `IdempotencyClaimLostError`, and the middleware logs it:
+
+```
+Failed to cache response: IdempotencyClaimLostError: Claim lost for key: ...
+```
+
+The client still gets the response, and the circuit breaker does not count the error. There are two causes:
+
+- A retry claimed the key after the lock time, so the handler ran twice. Make sure that the second run did no harm.
+- The record was removed after the lock time. Redis does this immediately, and the other stores do it during a lookup. The response is not saved, so the next retry runs the handler again.
+
+To prevent both, increase `lockTtlMs`.
+
 ## Content Negotiation
 
 Request different response formats using the `Accept` header.
