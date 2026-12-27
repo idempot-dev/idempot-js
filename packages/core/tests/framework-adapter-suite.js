@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { test } from "tap";
 import { generateFingerprint } from "../src/fingerprint.js";
@@ -86,6 +87,15 @@ const REPLAY_CASES = {
 const SPEC_URL =
   "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
 const PROBLEM_KEY = "problem-key-123456789012";
+
+/** A lock time that a test can wait for. */
+const LOCK_MS = 100;
+const LOCK_REQUEST = {
+  method: "POST",
+  path: "/test",
+  headers: { "idempotency-key": "lock-time-key-123456789" },
+  body: { foo: "bar" }
+};
 
 /** Make a store with the records that `findRecords` gives for a fingerprint. */
 const createStoreWith = (findRecords) => ({
@@ -1452,6 +1462,96 @@ export function runAdapterTests(adapter) {
       await teardown();
     });
   }
+
+  test(`${adapter.name} - a retry after a crash runs the handler`, async (t) => {
+    const store = adapter.createStore();
+    const complete = store.complete.bind(store);
+    const crashed = Promise.withResolvers();
+    const saved = Promise.withResolvers();
+    let runs = 0;
+    // A process that stops before it saves the response leaves its claim.
+    store.complete = async (...args) => {
+      if (runs === 1) {
+        return crashed.resolve();
+      }
+      await complete(...args);
+      saved.resolve();
+    };
+    const { mount, request, teardown } = await adapter.setup();
+    mount(
+      "POST",
+      "/test",
+      adapter.createMiddleware({ store, lockTtlMs: LOCK_MS }),
+      async (_req, res) => res.send({ run: ++runs })
+    );
+    const send = () => request(LOCK_REQUEST);
+
+    await send();
+    await crashed.promise;
+    await sleep(LOCK_MS + 50);
+    t.strictSame(normalizeResponse(await send()).body, { run: 2 });
+    await saved.promise;
+    await sleep(LOCK_MS + 50);
+    // The lock time of the second request ended, but its response stays.
+    const replay = normalizeResponse(await send());
+    t.strictSame(replay.body, { run: 2 });
+    t.equal(replay.headers["x-idempotent-replayed"], "true");
+
+    await teardown();
+    await store.close();
+  });
+
+  test(`${adapter.name} - a late response does not replace the response of a retry`, async (t) => {
+    const logged = t.capture(console, "error");
+    const store = adapter.createStore();
+    const complete = store.complete.bind(store);
+    const saved = Promise.withResolvers();
+    const rejected = Promise.withResolvers();
+    store.complete = (...args) =>
+      complete(...args).then(saved.resolve, (error) => {
+        rejected.resolve();
+        throw error;
+      });
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let runs = 0;
+    const { mount, request, teardown } = await adapter.setup();
+    mount(
+      "POST",
+      "/test",
+      adapter.createMiddleware({ store, lockTtlMs: LOCK_MS }),
+      async (_req, res) => {
+        const run = ++runs;
+        if (run === 1) {
+          started.resolve();
+          await release.promise;
+        }
+        return res.send({ run });
+      }
+    );
+    const send = () => request(LOCK_REQUEST);
+
+    const late = send();
+    await started.promise;
+    await sleep(LOCK_MS + 50);
+    t.strictSame(normalizeResponse(await send()).body, { run: 2 });
+    await saved.promise;
+    release.resolve();
+    t.strictSame(normalizeResponse(await late).body, { run: 1 });
+    await rejected.promise;
+    // The adapter gets the error a few microtasks after the call.
+    await new Promise((done) => setImmediate(done));
+
+    t.strictSame(normalizeResponse(await send()).body, { run: 2 });
+    t.equal(runs, 2);
+    const entries = logged().map(({ args }) => args);
+    t.equal(entries.length, 1);
+    t.equal(entries[0][0], "Failed to cache response:");
+    t.match(inspect(entries[0][1]), /Claim lost/);
+
+    await teardown();
+    await store.close();
+  });
 
   // Test: complete failure (should not fail request)
   test(`${adapter.name} - continues when complete fails`, async (t) => {

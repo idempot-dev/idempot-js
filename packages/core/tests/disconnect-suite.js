@@ -112,8 +112,9 @@ export function runDisconnectTests({
     const { store, completed } = trackCompletion(sqlStore);
     const claimed = Promise.withResolvers();
     const startProcessing = async (...args) => {
-      await store.startProcessing(...args);
+      const claim = await store.startProcessing(...args);
       claimed.resolve();
+      return claim;
     };
     let runs = 0;
     const { port, close } = await listen(
