@@ -583,11 +583,8 @@ for (const [name, value, owner] of [
     });
     t.equal(outcome.kind, "run");
     t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
-    t.strictSame(calls[1].slice(0, 3), [
-      "startProcessing",
-      recordKey,
-      fingerprint
-    ]);
+    const claim = calls.find(([method]) => method === "startProcessing");
+    t.strictSame(claim.slice(1, 3), [recordKey, fingerprint]);
   });
 }
 
@@ -742,6 +739,181 @@ test("scope - two owners with the same request do not share a record", async (t)
   t.equal(replay.response.text, "for user-1");
 });
 
+const EARLIER_RECORD = COMPLETE_RECORD.byKey;
+const REPLAY = { kind: "replay", response: { status: 201, text: "created" } };
+
+/**
+ * Make a store that contains these records. With `isLate`, another request saves
+ * them after the lookup of this request, and this request loses the claim.
+ */
+function storeWithRecords(records, { isLate = false } = {}) {
+  const { store, calls } = createRecordingStore();
+  let isVisible = !isLate;
+  const find = (isMatch) => (isVisible && records.find(isMatch)) || null;
+  store.lookup = async (key, fingerprint) => {
+    calls.push(["lookup", key, fingerprint]);
+    return {
+      byKey: find((saved) => saved.key === key),
+      byFingerprint: find((saved) => saved.fingerprint === fingerprint)
+    };
+  };
+  if (isLate) {
+    store.startProcessing = async () => {
+      isVisible = true;
+      throw new IdempotencyKeyExistsError("duplicate key");
+    };
+  }
+  return { store, calls };
+}
+
+for (const [name, earlier, expected] of [
+  ["a complete record", EARLIER_RECORD, REPLAY],
+  [
+    "a different payload",
+    { ...EARLIER_RECORD, fingerprint: "other" },
+    PROBLEMS.differentPayload
+  ],
+  [
+    "a request in progress",
+    { ...EARLIER_RECORD, status: "processing", response: undefined },
+    PROBLEMS.inProgress
+  ],
+  [
+    "a record that cannot be replayed",
+    { ...EARLIER_RECORD, response: undefined },
+    PROBLEMS.inProgress
+  ]
+]) {
+  for (const isLate of [false, true]) {
+    test(`earlier version - ${name}${isLate ? " after a lost claim" : ""}`, async (t) => {
+      const warnings = t.capture(console, "warn");
+      const { store, calls } = storeWithRecords([earlier], { isLate });
+      const { begin } = createRequestFlow({ store, scope: () => "user-1" });
+
+      const outcome = await begin(request({ url: "/orders?a=1" }));
+
+      if (expected === REPLAY) {
+        t.match(outcome, REPLAY);
+      } else {
+        assertProblem(t, outcome, expected);
+      }
+      t.notOk(calls.some(([method]) => method === "startProcessing"));
+      const isDamaged = name === "a record that cannot be replayed";
+      t.strictSame(
+        warnings().map(({ args }) => [args[0], args[1].key, args[1].status]),
+        isDamaged
+          ? [["The idempotency record cannot be replayed:", KEY, "complete"]]
+          : []
+      );
+    });
+  }
+}
+
+test("earlier version - finds a record only by its fingerprint", async (t) => {
+  const { store } = storeWithLookups(NO_RECORDS, {
+    byKey: null,
+    byFingerprint: EARLIER_RECORD
+  });
+  const { begin } = createRequestFlow({ store });
+  t.match(await begin(request({ url: "/orders" })), REPLAY);
+});
+
+test("earlier version - ignores the same payload with a different key", async (t) => {
+  const { store } = storeWithRecords([
+    { ...EARLIER_RECORD, key: "other-key-12345678901234" }
+  ]);
+  const { begin } = createRequestFlow({ store });
+  t.equal((await begin(request({ url: "/orders" }))).kind, "run");
+});
+
+test("earlier version - applies before a new record with a different key", async (t) => {
+  const { fingerprint } = identifyRequest({
+    method: "POST",
+    url: "/orders",
+    owner: undefined,
+    key: KEY,
+    bodyFingerprint: FINGERPRINT
+  });
+  const { store } = storeWithRecords([
+    { ...EARLIER_RECORD, key: "other", fingerprint },
+    EARLIER_RECORD
+  ]);
+  const { begin } = createRequestFlow({ store });
+  t.match(await begin(request({ url: "/orders" })), REPLAY);
+});
+
+test("earlier version - a request with a new record does one lookup", async (t) => {
+  const { recordKey, fingerprint } = identifyRequest({
+    method: "POST",
+    url: "/orders",
+    owner: undefined,
+    key: KEY,
+    bodyFingerprint: FINGERPRINT
+  });
+  const { store, calls } = storeWithRecords([
+    { ...EARLIER_RECORD, key: recordKey, fingerprint },
+    { ...EARLIER_RECORD, fingerprint: "other" }
+  ]);
+  const { begin } = createRequestFlow({ store });
+  t.match(await begin(request({ url: "/orders" })), REPLAY);
+  t.strictSame(calls, [["lookup", recordKey, fingerprint]]);
+});
+
+test("earlier version - without a URL, there is one lookup", async (t) => {
+  const { store, calls } = storeWithRecords([]);
+  await createRequestFlow({ store }).begin(request());
+  t.strictSame(
+    calls.map(([method]) => method),
+    ["lookup", "startProcessing"]
+  );
+});
+
+for (const isLate of [false, true]) {
+  test(`earlier version - refuses the request if the second lookup fails${isLate ? " after a lost claim" : ""}`, async (t) => {
+    t.capture(console, "error");
+    const { store, calls } = storeWithRecords([], { isLate });
+    const { lookup, startProcessing } = store;
+    let isDown = !isLate;
+    store.lookup = async (key, fingerprint) => {
+      if (isDown && key === KEY) {
+        throw new Error("connection refused");
+      }
+      return lookup(key, fingerprint);
+    };
+    store.startProcessing = async (...args) => {
+      isDown = true;
+      return startProcessing(...args);
+    };
+    const { begin } = createRequestFlow({
+      store,
+      resilience: { maxRetries: 0 }
+    });
+    assertProblem(
+      t,
+      await begin(request({ url: "/orders" })),
+      PROBLEMS.storeUnavailable
+    );
+    t.notOk(calls.some(([method]) => method === "startProcessing"));
+  });
+}
+
+test("begin - refuses the key of a stored record", (t) => {
+  const { recordKey } = identifyRequest({
+    method: "POST",
+    url: "/orders",
+    owner: "user-1",
+    key: KEY,
+    bodyFingerprint: FINGERPRINT
+  });
+  const { store, calls } = createRecordingStore();
+  const outcome = createRequestFlow({ store }).begin(
+    request({ url: "/orders", key: recordKey })
+  );
+  t.equal(outcome.status, 400);
+  t.strictSame(calls, []);
+  t.end();
+});
+
 test("begin - does not read the body for an invalid key", async (t) => {
   const { begin } = createRequestFlow({ store: createRecordingStore().store });
   await begin(
@@ -856,12 +1028,14 @@ test("identity - the store gets the identity of a request with a URL", async (t)
     calls.map((call) => call.slice(0, 2)),
     [
       ["lookup", recordKey],
+      ["lookup", KEY],
       ["startProcessing", recordKey],
       ["complete", recordKey]
     ]
   );
   t.equal(calls[0][2], fingerprint);
-  t.equal(calls[1][2], fingerprint);
+  t.equal(calls[1][2], FINGERPRINT);
+  t.equal(calls[2][2], fingerprint);
 });
 
 for (const [name, findRecords, problem] of [
@@ -1121,6 +1295,9 @@ for (const [name, response, saveError, message] of [
     t.strictSame(Object.keys(args[2]), ["key", "instance"]);
     t.equal(args[2].key, KEY);
     t.match(args[2].instance, /^urn:uuid:[0-9a-f-]{36}$/);
-    t.equal(calls.length, 2, "does not save the response");
+    t.notOk(
+      calls.some(([method]) => method === "complete"),
+      "does not save the response"
+    );
   });
 }

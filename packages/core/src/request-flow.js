@@ -39,6 +39,7 @@ export { createParsedBodyReader } from "./parsed-body.js";
 
 /**
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
+ * @typedef {import("./store/interface.js").LookupResult} LookupResult
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
@@ -341,31 +342,81 @@ export function createRequestFlow(options) {
     };
 
     /**
+     * @param {IdempotencyRecord} record
+     * @returns {ProblemOutcome}
+     */
+    const refuseDamaged = (record) => {
+      console.warn("The idempotency record cannot be replayed:", {
+        key,
+        status: record.status,
+        instance
+      });
+      return refuseConflict(409, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
+    };
+
+    /**
+     * Applies the rules for the records that a lookup with these values found.
+     * @param {LookupResult} lookup
+     * @param {string} storedKey
+     * @param {string} storedFingerprint
+     * @returns {ProblemOutcome | ReplayOutcome | undefined}
+     */
+    const decideOutcome = (lookup, storedKey, storedFingerprint) => {
+      const conflict = checkLookupConflicts(
+        lookup,
+        storedKey,
+        storedFingerprint
+      );
+      if (conflict.conflict) {
+        return refuseConflict(conflict.status, conflict.error);
+      }
+      const cached = getCachedResponse(lookup);
+      if (cached) {
+        return { kind: "replay", response: prepareCachedResponse(cached) };
+      }
+    };
+
+    /**
      * Finds the outcome that the store already has for this request. Without an
      * outcome, `record` is a record that cannot be replayed, if there is one.
+     *
+     * Earlier versions saved a record with the key of the client and the
+     * fingerprint of the body. Such a record applies if the request has no
+     * record of its own, because the handler possibly ran before the upgrade.
      * @returns {Promise<{outcome?: ProblemOutcome | ReplayOutcome, record?: IdempotencyRecord | null}>}
      */
     const findOutcome = async () => {
       let lookup;
+      /** @type {IdempotencyRecord | null} */
+      let earlier = null;
       try {
         lookup = reconcileLookup(
           await store.lookup(recordKey, fingerprint),
           recordKey
         );
+        if (!lookup.byKey && url !== undefined) {
+          earlier = reconcileLookup(
+            await store.lookup(key, bodyFingerprint),
+            key
+          ).byKey;
+        }
       } catch {
         return { outcome: refuseUnavailable() };
       }
-      const conflict = checkLookupConflicts(lookup, recordKey, fingerprint);
-      if (conflict.conflict) {
-        return { outcome: refuseConflict(conflict.status, conflict.error) };
-      }
-      const cached = getCachedResponse(lookup);
-      if (cached) {
+      if (earlier) {
+        // A record with a different key does not apply: it has no path, so its
+        // request can be a different operation.
+        const lookupByKey = { byKey: earlier, byFingerprint: null };
         return {
-          outcome: { kind: "replay", response: prepareCachedResponse(cached) }
+          outcome:
+            decideOutcome(lookupByKey, key, bodyFingerprint) ??
+            refuseDamaged(earlier)
         };
       }
-      return { record: lookup.byKey };
+      return {
+        outcome: decideOutcome(lookup, recordKey, fingerprint),
+        record: lookup.byKey
+      };
     };
 
     const { outcome } = await findOutcome();
@@ -388,15 +439,11 @@ export function createRequestFlow(options) {
       if (winner.outcome) {
         return winner.outcome;
       }
-      if (winner.record) {
-        console.warn("The idempotency record cannot be replayed:", {
-          key,
-          status: winner.record.status,
-          instance
-        });
-      }
       // The record of the winner expired, or it is damaged. The handler possibly
       // ran, so the client must retry.
+      if (winner.record) {
+        return refuseDamaged(winner.record);
+      }
       return refuseConflict(409, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
     }
 

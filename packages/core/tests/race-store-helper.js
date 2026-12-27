@@ -7,9 +7,9 @@ export const RACE_KEY = "race-test-key-1234567890-abcdef";
 
 /**
  * Creates a stub idempotency store that deterministically exercises the
- * middleware's catch-and-reroute path. The first `lookup()` always misses so
- * the request reaches `startProcessing`; subsequent lookups simulate the
- * re-check after a duplicate-key error.
+ * middleware's catch-and-reroute path. Each `lookup()` misses until the request
+ * reaches `startProcessing`; the lookups after that simulate the re-check after
+ * a duplicate-key error.
  *
  * @param {Object} opts
  * @param {{status: string, fingerprint?: string, response?: any} | null} opts.secondLookup - record returned by the re-lookup (null = no record)
@@ -17,13 +17,10 @@ export const RACE_KEY = "race-test-key-1234567890-abcdef";
  * @returns {import("@idempot/core").IdempotencyStore}
  */
 export function createRaceStubStore(opts) {
-  let fingerprintSeen = null;
-  let lookupCount = 0;
+  let claimed = null;
   return {
-    async lookup(key, fingerprint) {
-      lookupCount++;
-      if (lookupCount === 1) {
-        fingerprintSeen = fingerprint;
+    async lookup() {
+      if (!claimed) {
         return { byKey: null, byFingerprint: null };
       }
       if (opts.relookupError) {
@@ -32,7 +29,7 @@ export function createRaceStubStore(opts) {
       if (!opts.secondLookup) {
         return { byKey: null, byFingerprint: null };
       }
-      const record = { key, fingerprint: fingerprintSeen };
+      const record = { ...claimed };
       if (opts.secondLookup.status === "complete") {
         record.status = "complete";
         record.response = opts.secondLookup.response;
@@ -41,7 +38,8 @@ export function createRaceStubStore(opts) {
       }
       return { byKey: record, byFingerprint: null };
     },
-    async startProcessing() {
+    async startProcessing(key, fingerprint) {
+      claimed = { key, fingerprint };
       throw new IdempotencyKeyExistsError("duplicate key");
     },
     async complete() {},
