@@ -74,6 +74,22 @@ function validateIntegerInRange(value, name, min, max) {
   }
 }
 
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+
+/**
+ * Validates a time to live: a positive integer, and at most 1 year
+ * @param {*} value
+ * @param {string} name
+ */
+function validateTimeToLive(value, name) {
+  validateIntegerAtLeast(value, name, 1, `${name} must be greater than 0`);
+  if (value > ONE_YEAR_MS) {
+    throw new Error(
+      `${name} must be less than or equal to 1 year (31536000000ms)`
+    );
+  }
+}
+
 /**
  * Validates an optional option if present
  * @param {Object} obj
@@ -244,19 +260,8 @@ export function validateIdempotencyOptions(options = {}) {
     }
   });
 
-  // Validate ttlMs: positive integer, max 1 year
-  const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-  validateOptional(options, "ttlMs", (v, name) => {
-    validateInteger(v, name);
-    if (v <= 0) {
-      throw new Error(`${name} must be greater than 0`);
-    }
-    if (v > ONE_YEAR_MS) {
-      throw new Error(
-        `${name} must be less than or equal to 1 year (31536000000ms)`
-      );
-    }
-  });
+  validateOptional(options, "ttlMs", validateTimeToLive);
+  validateOptional(options, "lockTtlMs", validateTimeToLive);
 
   // Validate excludeFields: array of strings
   validateOptional(options, "excludeFields", (v, name) => {

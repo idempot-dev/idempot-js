@@ -443,6 +443,35 @@ test("withResilience - complete failures trip the circuit breaker", async (t) =>
   t.ok(circuit.opened, "circuit should open after complete failures");
 });
 
+test("withResilience - passes all arguments and returns the claim", async (t) => {
+  const calls = [];
+  const claim = {};
+  const { store } = withResilience({
+    lookup: async () => ({ byKey: null, byFingerprint: null }),
+    startProcessing: async (...args) => {
+      calls.push(args);
+      return claim;
+    },
+    complete: async (...args) => {
+      calls.push(args);
+    },
+    close: async () => {}
+  });
+  const lock = { lockTtlMs: 1 };
+  const response = { status: 200, headers: {}, body: "" };
+  const claimed = { claim, ttlMs: 2 };
+
+  t.equal(await store.startProcessing("key", "fp", 2, lock), claim);
+  await store.complete("key", response, claimed);
+  await store.complete("key", response);
+
+  t.strictSame(calls, [
+    ["key", "fp", 2, lock],
+    ["key", response, claimed],
+    ["key", response]
+  ]);
+});
+
 test("withResilience - lost claims in complete keep the circuit closed", async (t) => {
   const error = new IdempotencyClaimLostError("claim lost");
   const { store, circuit } = withResilience(

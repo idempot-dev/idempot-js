@@ -9,6 +9,7 @@ import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
  * @typedef {Object} IdempotencyOptions
  * @property {boolean} [required] - Whether the Idempotency-Key header is required for all requests
  * @property {number} [ttlMs] - Time-to-live in milliseconds for idempotency records
+ * @property {number} [lockTtlMs] - Time in milliseconds that a request in progress holds its key. If a handler runs longer, a retry can run it again. If it is more than `ttlMs`, `ttlMs` applies. It has an effect only if the store supports it: see the `IdempotencyStore` interface.
  * @property {string[]} [excludeFields] - Body fields to exclude when generating the request fingerprint
  * @property {IdempotencyStore} store - The storage backend for persisting idempotency records
  * @property {number} [maxKeyLength] - Maximum allowed length for the Idempotency-Key header value
@@ -34,6 +35,9 @@ const DEFAULT_OPTIONS = {
 
   /** Time-to-live in milliseconds for storing idempotency records. Default is 24 hours (86400000ms). */
   ttlMs: 86400000,
+
+  /** Time that a request in progress holds its key. Default is 15 minutes (900000ms). A short time runs a slow handler twice, and a long time blocks the key after a crash. */
+  lockTtlMs: 900000,
 
   /** List of body fields to exclude when generating the fingerprint. Useful for fields that change on every request (e.g., timestamps). */
   excludeFields: [],

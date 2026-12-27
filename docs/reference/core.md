@@ -26,8 +26,9 @@ interface IdempotencyStore {
   startProcessing(
     key: string,
     fingerprint: string,
-    ttlMs: number
-  ): Promise<void>;
+    ttlMs: number,
+    lock?: { lockTtlMs: number }
+  ): Promise<unknown>;
 
   complete(
     key: string,
@@ -35,7 +36,8 @@ interface IdempotencyStore {
       status: number;
       headers: Record<string, string>;
       body: string;
-    }
+    },
+    claimed?: { claim: unknown; ttlMs: number }
   ): Promise<void>;
 
   close(): Promise<void>;
@@ -67,11 +69,25 @@ Claims a key. A key is free if it has no record, or if its record expired.
 
 - If many callers claim a free key at the same time, exactly one succeeds.
 - All other claims reject with `IdempotencyKeyExistsError` and change nothing.
+- With `lockTtlMs`, the claim holds the key for that time, and the call returns the claim. The claim can be any value except `undefined`. The caller gives it to `complete` and does not read it. `lockTtlMs` is not more than `ttlMs`.
+- A store can ignore `lockTtlMs`. The claim then holds the key for `ttlMs`, and the call must return `undefined`.
+
+If you wrap a store in another object, pass all arguments of each call and return its result. If the wrapper drops the claim, the response is available only for the time in `lockTtlMs`.
 
 ### `complete`
 
 Saves the response of a claimed key.
 
+The middleware gives `claimed` if `startProcessing` returned a claim. These rules then apply:
+
+- The response is available for `ttlMs` from this call.
+- If another caller claimed the key, or if the key has no record, the call changes nothing and rejects with `IdempotencyClaimLostError`. The check and the write must be one atomic operation.
+- If the time of the claim ended but no other caller claimed the key, the call can save the response or reject with `IdempotencyClaimLostError`.
+- If a driver sends the same write again, the call succeeds.
+
+Without `claimed`, these rules apply:
+
+- The record keeps the expiry time of its claim.
 - It rejects if the key has no record.
 - A second call with the same response succeeds.
 - If the record expired, the call can succeed or reject. `lookup` does not return the response in either case.
@@ -94,6 +110,10 @@ throw new IdempotencyKeyExistsError(`Idempotency key already exists: ${key}`, {
 ```
 
 The request flow in core finds this error with `instanceof`, so the store and the adapter must load the same copy of `@idempot/core`. For all other errors from `startProcessing`, the adapter returns a `503` response.
+
+### Report a lost claim
+
+`complete` must reject with `IdempotencyClaimLostError` from `@idempot/core` if the caller no longer holds the claim. The client still gets the response of the handler, and the middleware logs the error. The circuit breaker does not count this error as a failure of the store.
 
 The [SQLite store](https://github.com/idempot-dev/idempot-js/blob/main/packages/stores/sqlite/index.js) is a complete example. The shared tests in [`store-adapter-suite.js`](https://github.com/idempot-dev/idempot-js/blob/main/packages/core/tests/store-adapter-suite.js) check the rules on this page.
 

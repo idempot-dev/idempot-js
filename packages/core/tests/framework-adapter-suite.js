@@ -454,12 +454,17 @@ export function runAdapterTests(adapter) {
     t.strictSame(calls, []);
   });
 
-  test(`${adapter.name} - gives the store the key, the fingerprint and ttlMs`, async (t) => {
+  test(`${adapter.name} - gives the store the key, the fingerprint, ttlMs and lockTtlMs`, async (t) => {
     const { store, calls } = createRecordingStore();
     const key = "store-arguments-key-1234";
     await sendOnce(
       adapter,
-      { store, ttlMs: 1234, excludeFields: ["timestamp", "$.nested.id"] },
+      {
+        store,
+        ttlMs: 1234,
+        lockTtlMs: 567,
+        excludeFields: ["timestamp", "$.nested.id"]
+      },
       {
         headers: { "idempotency-key": key },
         body: { data: "test", timestamp: 1, nested: { id: 2, name: "a" } }
@@ -472,7 +477,7 @@ export function runAdapterTests(adapter) {
     // Express and Fastify can call `complete` after they send the response.
     t.strictSame(calls.slice(0, 2), [
       ["lookup", key, fingerprint],
-      ["startProcessing", key, fingerprint, 1234]
+      ["startProcessing", key, fingerprint, 1234, { lockTtlMs: 567 }]
     ]);
   });
 

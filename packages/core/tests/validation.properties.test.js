@@ -182,6 +182,12 @@ const OPTIONS = {
     max: 31536000000,
     tooHigh: "ttlMs must be less than or equal to 1 year (31536000000ms)"
   }),
+  lockTtlMs: integerOption("lockTtlMs", {
+    min: 1,
+    tooLow: "lockTtlMs must be greater than 0",
+    max: 31536000000,
+    tooHigh: "lockTtlMs must be less than or equal to 1 year (31536000000ms)"
+  }),
   excludeFields: {
     valid: excludeFields,
     faults: [

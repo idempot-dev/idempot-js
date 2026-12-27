@@ -200,6 +200,8 @@ export function createRequestFlow(options) {
   validateIdempotencyOptions(opts);
   const { required, ttlMs, excludeFields, minKeyLength, maxKeyLength } = opts;
   const { errorFormatter, retryAfterMs } = opts;
+  // The default lock time can be above a short `ttlMs`.
+  const lockTtlMs = Math.min(opts.lockTtlMs, ttlMs);
   /** @type {Record<string, string>} */
   const retryHeaders = retryAfterMs
     ? { "Retry-After": String(Math.ceil(retryAfterMs / 1000)) }
@@ -317,8 +319,12 @@ export function createRequestFlow(options) {
       return outcome;
     }
 
+    /** @type {unknown} */
+    let claim;
     try {
-      await store.startProcessing(key, fingerprint, ttlMs);
+      claim = await store.startProcessing(key, fingerprint, ttlMs, {
+        lockTtlMs
+      });
     } catch (error) {
       if (!(error instanceof IdempotencyKeyExistsError)) {
         return refuseUnavailable();
@@ -344,7 +350,11 @@ export function createRequestFlow(options) {
       kind: "run",
       complete: async (response) => {
         try {
-          await store.complete(key, prepareStoredResponse(response));
+          const stored = prepareStoredResponse(response);
+          // Without a claim, the store does not support `lockTtlMs`.
+          await (claim === undefined
+            ? store.complete(key, stored)
+            : store.complete(key, stored, { claim, ttlMs }));
         } catch (error) {
           console.error("Failed to cache response:", toLoggable(error));
         }

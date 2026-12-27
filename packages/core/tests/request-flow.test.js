@@ -571,7 +571,7 @@ for (const method of ["POST", "PATCH"]) {
     t.equal(reads, 1);
     t.strictSame(calls, [
       ["lookup", KEY, FINGERPRINT],
-      ["startProcessing", KEY, FINGERPRINT, 1234]
+      ["startProcessing", KEY, FINGERPRINT, 1234, { lockTtlMs: 1234 }]
     ]);
 
     t.equal(await outcome.complete(RESPONSE), undefined);
@@ -587,6 +587,34 @@ for (const method of ["POST", "PATCH"]) {
         body: "created"
       }
     ]);
+  });
+}
+
+for (const [name, options, ttlMs, lockTtlMs] of [
+  ["the default is 15 minutes", {}, 86400000, 900000],
+  ["a value below ttlMs applies", { ttlMs: 5000, lockTtlMs: 70 }, 5000, 70],
+  ["ttlMs limits it", { ttlMs: 1000, lockTtlMs: 60000 }, 1000, 1000]
+]) {
+  test(`lockTtlMs - ${name}, and complete gets the claim and ttlMs`, async (t) => {
+    const { store, calls } = createRecordingStore();
+    // A claim can have any value except `undefined`.
+    const claim = null;
+    const { begin } = createRequestFlow({
+      store: {
+        ...store,
+        startProcessing: async (...args) => {
+          await store.startProcessing(...args);
+          return claim;
+        }
+      },
+      ...options
+    });
+
+    const outcome = await begin(request());
+    await outcome.complete(RESPONSE);
+
+    t.strictSame(calls[1].slice(3), [ttlMs, { lockTtlMs }]);
+    t.strictSame(calls[2].slice(3), [{ claim, ttlMs }]);
   });
 }
 

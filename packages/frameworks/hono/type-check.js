@@ -14,6 +14,11 @@ idempotency({ store, errorFormatter: (problem) => ({ code: problem.status }) });
 // @ts-expect-error the formatter gets the type of the problem
 idempotency({ store, errorFormatter: (problem) => problem.unknownField });
 
+// A store from before `lockTtlMs` returns no claim.
+/** @type {(key: string, fingerprint: string, ttlMs: number) => Promise<void>} */
+const startProcessing = async () => {};
+idempotency({ store: { ...store, startProcessing }, lockTtlMs: 1 });
+
 // @ts-expect-error unknown option
 idempotency({ store, headerName: "X" });
 // @ts-expect-error store is required
