@@ -3,7 +3,7 @@
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
  * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
- * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("@idempot/core").IdempotencyOptions<import("fastify").FastifyRequest>} IdempotencyOptions
  */
 
 import { captureNodeResponse } from "@idempot/core";
@@ -144,6 +144,11 @@ export function idempotency(options) {
   const middleware = async (request, reply) => {
     const outcome = await begin({
       method: request.method,
+      // `request.url` is the URL after `rewriteUrl`. Fastify before 4.19.0 has
+      // only that one. @fastify/middie and @fastify/express also put it in
+      // `originalUrl`.
+      url: request.originalUrl ?? request.url,
+      source: request,
       getHeader: (name) => request.headers[name],
       readBody: () =>
         readParsedBody(
