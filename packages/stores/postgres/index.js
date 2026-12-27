@@ -6,6 +6,7 @@
  */
 
 import { createRequire } from "node:module";
+import { IdempotencyClaimLostError } from "@idempot/core";
 import {
   POSTGRES_LOCK_NOT_AVAILABLE,
   createPostgresIndexes,
@@ -445,12 +446,16 @@ export class PostgresIdempotencyStore {
    * @param {string} key
    * @param {string} fingerprint
    * @param {number} ttlMs
-   * @returns {Promise<void>}
+   * @param {{lockTtlMs: number}} [lock] - time that the claim holds the key, in place of `ttlMs`
+   * @returns {Promise<{expiresAt: number}>} the claim, to give to `complete`
    */
-  async startProcessing(key, fingerprint, ttlMs) {
+  async startProcessing(key, fingerprint, ttlMs, lock) {
     // Read the clock after the setup, so that the wait does not use up the TTL.
     await this.#ensureSchema();
     const now = Date.now();
+    // Each claim of a key has a later time than the claim before it, so the
+    // time identifies the claim.
+    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -462,10 +467,10 @@ export class PostgresIdempotencyStore {
        SET fingerprint = $2, status = 'processing', expires_at = $3,
            response_status = NULL, response_headers = NULL, response_body = NULL
        WHERE key = $1 AND expires_at <= $4`,
-      values: [key, fingerprint, now + ttlMs, now]
+      values: [key, fingerprint, claim.expiresAt, now]
     });
     if (reclaimed.rowCount > 0) {
-      return;
+      return claim;
     }
 
     try {
@@ -473,40 +478,60 @@ export class PostgresIdempotencyStore {
         name: "idempotency_insert",
         text: `INSERT INTO ${this.quotedSchemaIdentifier}.idempotency_records (key, fingerprint, status, expires_at)
        VALUES ($1, $2, 'processing', $3)`,
-        values: [key, fingerprint, now + ttlMs]
+        values: [key, fingerprint, claim.expiresAt]
       });
     } catch (error) {
       throw toClaimError(error, key);
     }
+    return claim;
   }
 
   /**
    * Mark a request as complete
    * @param {string} key
    * @param {StoredResponse} response
+   * @param {{claim: any, ttlMs: number}} [claimed] - the claim, and the time to live of the response
    * @returns {Promise<void>}
+   * @throws {IdempotencyClaimLostError} if the request no longer holds its claim
    */
-  async complete(key, response) {
+  async complete(key, response, claimed) {
     await this.#ensureSchema();
+    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     const result = await this.#dedicated({
       name: "idempotency_update",
       text: `UPDATE ${this.quotedSchemaIdentifier}.idempotency_records
        SET status = 'complete',
            response_status = $1,
            response_headers = $2,
-           response_body = $3
-       WHERE key = $4`,
+           response_body = $3,
+           expires_at = COALESCE($5, expires_at)
+       WHERE key = $4 AND expires_at = COALESCE($6, expires_at)`,
       values: [
         response.status,
         JSON.stringify(response.headers),
         response.body,
-        key
+        key,
+        expiresAt,
+        claimed?.claim.expiresAt ?? null
       ],
       repeatable: true
     });
-
-    if (result.rowCount === 0) {
+    if (result.rowCount > 0) {
+      return;
+    }
+    if (!claimed) {
       throw new Error(`No record found for key: ${key}`);
+    }
+
+    // The first run can save the response and then lose its connection. The
+    // second run does not find the claim, but the result of the first run.
+    const { rows } = await this.pool.query(
+      `SELECT 1 FROM ${this.quotedSchemaIdentifier}.idempotency_records
+       WHERE key = $1 AND status = 'complete' AND expires_at = $2`,
+      [key, expiresAt]
+    );
+    if (rows.length === 0) {
+      throw new IdempotencyClaimLostError(`Claim lost for key: ${key}`);
     }
   }
 }

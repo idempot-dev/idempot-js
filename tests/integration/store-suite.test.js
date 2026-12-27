@@ -11,6 +11,9 @@ import { postgresOptions } from "./shared/postgres.js";
 import { createRedisStore } from "./shared/redis.js";
 import { generateTestId } from "./shared/shared-helpers.js";
 
+// The tests wait for locks to end, which takes longer than the default limit.
+t.setTimeout(120000);
+
 t.test("PostgreSQL", async (t) => {
   const schema = `t${generateTestId()}`;
   await createPostgresSchema(schema);
@@ -18,6 +21,7 @@ t.test("PostgreSQL", async (t) => {
   runStoreTests({
     name: "postgres",
     test: (name, run) => t.test(name, run),
+    claims: true,
     createStore: () => new PostgresIdempotencyStore(postgresOptions(schema))
   });
 });

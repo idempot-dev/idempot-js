@@ -18,7 +18,8 @@ runStoreTests({
   createStore: () => {
     const pool = createFakePgPool();
     return new PostgresIdempotencyStore({ pool });
-  }
+  },
+  claims: true
 });
 
 test("PostgresIdempotencyStore - purge runs on every lookup", async (t) => {
@@ -992,6 +993,25 @@ test("PostgresIdempotencyStore - connection lost before the response is saved", 
 
   await store.complete("key", { status: 200, headers: {}, body: "ok" });
   t.equal(records.get("key").status, "complete");
+});
+
+test("PostgresIdempotencyStore - connection lost after the response of a claim is saved", async (t) => {
+  const { store, records } = await createStoreWithLostConnection(
+    "idempotency_update",
+    { written: true }
+  );
+  const claim = await store.startProcessing("key", "fp", 60000, {
+    lockTtlMs: 1000
+  });
+  const { expiresAt } = claim;
+
+  await store.complete(
+    "key",
+    { status: 200, headers: {}, body: "ok" },
+    { claim, ttlMs: 60000 }
+  );
+  t.equal(records.get("key").status, "complete");
+  t.ok(records.get("key").expires_at > expiresAt);
 });
 
 test("PostgresIdempotencyStore - connection lost during a lookup", async (t) => {
