@@ -279,6 +279,36 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     expect(rows.map(({ key }) => key)).toEqual(["expired-0", "expired-1"]);
   });
 
+  test("a purge deletes a record that a claim renews", async () => {
+    await store.startProcessing("key", "old", -1);
+    const pool = new Pool({ connectionString: POSTGRES_URL });
+    const other = await pool.connect();
+    try {
+      const { rows } = await other.query("SELECT pg_backend_pid() AS pid");
+      await other.query("BEGIN");
+      await other.query(
+        `UPDATE ${schema}.idempotency_records SET fingerprint = 'new', expires_at = $1 WHERE key = 'key'`,
+        [Date.now() + 60000]
+      );
+
+      const lookup = store.lookup("other", "other");
+      await waitUntil(async () => {
+        const blocked = await pool.query(
+          "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE 'DELETE%'",
+          [rows[0].pid]
+        );
+        return blocked.rows.length > 0;
+      });
+      await other.query("COMMIT");
+      await lookup;
+    } finally {
+      other.release();
+      await pool.end();
+    }
+
+    expect((await store.lookup("key", "new")).byKey).toBeNull();
+  });
+
   test("conflict with same fingerprint different key", async () => {
     const key1 = generateIdempotencyKey();
     const key2 = generateIdempotencyKey();
