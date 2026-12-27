@@ -24,13 +24,18 @@ test("toLoggable - copies only the fields that are safe to log", (t) => {
 });
 
 const noString = Object.create(null);
-for (const [name, error] of [
-  ["an error", noString],
-  ["a message", { message: noString }],
-  ["a cause", new Error("failed", { cause: noString })]
+const PLACEHOLDER = "A value that cannot become a string";
+for (const [name, error, expected] of [
+  ["an error", noString, { message: PLACEHOLDER }],
+  ["a message", { message: noString }, { message: PLACEHOLDER }],
+  [
+    "a cause",
+    new Error("failed", { cause: noString }),
+    { message: "failed", cause: { message: PLACEHOLDER } }
+  ]
 ]) {
-  test(`toLoggable - throws for ${name} that cannot become a string`, (t) => {
-    t.throws(() => toLoggable(error), TypeError);
+  test(`toLoggable - accepts ${name} that cannot become a string`, (t) => {
+    t.match(toLoggable(error), expected);
     t.end();
   });
 }
