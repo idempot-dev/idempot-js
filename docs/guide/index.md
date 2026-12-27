@@ -8,7 +8,7 @@ The library enforces sensible defaults that prioritize security and reliability:
 
 ### Required Idempotency Keys
 
-By default, the middleware rejects requests without an `Idempotency-Key` header. This prevents accidental non-idempotent operations and ensures every mutating request is protected.
+The middleware handles `POST` and `PATCH` requests and rejects those without an `Idempotency-Key` header by default. Other methods go directly to the handler.
 
 ### Key Length Validation
 
