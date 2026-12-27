@@ -42,9 +42,9 @@ for (const [name, error, expected] of [
 }
 
 for (const field of ["stack", "code", "errno"]) {
-  test(`toLoggable - shows the content of an object in ${field}`, (t) => {
+  test(`toLoggable - does not show the content of an object in ${field}`, (t) => {
     const copy = toLoggable({ message: "m", [field]: { password: "secret" } });
-    t.match(inspect(copy), "secret");
+    t.notMatch(inspect(copy), "secret");
     t.end();
   });
 }
