@@ -488,6 +488,53 @@ t.test("parallel lookups purge different records", async (t) => {
   t.ok(new Set(purged).size > 10);
 });
 
+t.test("a lookup does not read the full table", async (t) => {
+  const { tableName } = t.context;
+  const store = new MysqlIdempotencyStore({
+    ...nodeMysqlOptions(tableName),
+    // The counters belong to a connection.
+    connectionLimit: 1
+  });
+  t.teardown(() => store.close());
+  await store.lookup("a", "fa");
+  const { pool } = store;
+  const expiresAt = Date.now() + 60000;
+  await pool.query(
+    `INSERT INTO \`${tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES ?`,
+    [
+      Array.from({ length: 5000 }, (_, i) => [
+        `${i}`,
+        `f${i}`,
+        "complete",
+        expiresAt
+      ])
+    ]
+  );
+  // MySQL selects the indexes from statistics, which it updates later.
+  await pool.query(`ANALYZE TABLE \`${tableName}\``);
+  const countReads = async () => {
+    const [rows] = await pool.query("SHOW SESSION STATUS LIKE 'Handler_read%'");
+    return rows.reduce((total, { Value }) => total + Number(Value), 0);
+  };
+  const readsOf = async (operation) => {
+    const before = await countReads();
+    await operation();
+    return (await countReads()) - before;
+  };
+
+  // The status query itself can add to the counters.
+  const overhead = await readsOf(async () => {});
+  for (const [key, fingerprint] of [
+    ["new", "f-new"],
+    ["1", "f-new"],
+    ["new", "f1"],
+    ["1", "f1"]
+  ]) {
+    const reads = await readsOf(() => store.lookup(key, fingerprint));
+    t.ok(reads - overhead < 100, `${key}, ${fingerprint}: ${reads} reads`);
+  }
+});
+
 t.test("a lookup hides an expired record that the purge leaves", async (t) => {
   const { store, tableName } = t.context;
   await store.startProcessing("live", "f-live", 60000);

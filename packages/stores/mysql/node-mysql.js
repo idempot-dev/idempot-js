@@ -184,10 +184,11 @@ export class MysqlIdempotencyStore {
     // can match it; the fingerprint index is not unique (transient
     // concurrent 'processing' rows can share a fingerprint), and any
     // matching row leads to the same replay or conflict decision. The
-    // expiry guard sits inside each OR arm: the purge only reclaims up to
-    // 10 rows, so expired records must never surface from this SELECT.
-    const recordsSql = `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)`;
-    const recordsValues = [key, now, fingerprint, now];
+    // purge only reclaims up to 10 rows, so the expiry guard must hide the
+    // other expired records. It stays outside the OR: inside each arm, it
+    // makes MySQL read the full table.
+    const recordsSql = `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? OR fingerprint = ?) AND expires_at > ?`;
+    const recordsValues = [key, fingerprint, now];
 
     /** @type {any[]} */
     let expired;

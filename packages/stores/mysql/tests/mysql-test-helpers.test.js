@@ -27,20 +27,15 @@ test("createFakeMysqlPool - guarded SELECT returns rows matching key or fingerpr
   );
 
   const LOOKUP =
-    "SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)";
+    "SELECT * FROM idempotency_records WHERE (`key` = ? OR fingerprint = ?) AND expires_at > ?";
 
   // key matches
-  const byKey = await pool.query(LOOKUP, ["test-key", now, "other-fp", now]);
+  const byKey = await pool.query(LOOKUP, ["test-key", "other-fp", now]);
   t.equal(byKey[0].length, 1, "should find one row by key");
   t.equal(byKey[0][0].key, "test-key", "should have correct key");
 
   // fingerprint matches (different key)
-  const byFingerprint = await pool.query(LOOKUP, [
-    "other-key",
-    now,
-    "test-fp",
-    now
-  ]);
+  const byFingerprint = await pool.query(LOOKUP, ["other-key", "test-fp", now]);
   t.equal(byFingerprint[0].length, 1, "should find one row by fingerprint");
   t.equal(
     byFingerprint[0][0].fingerprint,
@@ -49,7 +44,7 @@ test("createFakeMysqlPool - guarded SELECT returns rows matching key or fingerpr
   );
 
   // same record can match both predicates
-  const byBoth = await pool.query(LOOKUP, ["test-key", now, "test-fp", now]);
+  const byBoth = await pool.query(LOOKUP, ["test-key", "test-fp", now]);
   t.equal(byBoth[0].length, 1, "should not duplicate a row matching both");
   t.end();
 });
@@ -63,8 +58,8 @@ test("createFakeMysqlPool - guarded SELECT hides expired records", async (t) => 
   );
 
   const result = await pool.query(
-    "SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)",
-    ["test-key", now, "test-fp", now]
+    "SELECT * FROM idempotency_records WHERE (`key` = ? OR fingerprint = ?) AND expires_at > ?",
+    ["test-key", "test-fp", now]
   );
   t.equal(result[0].length, 0, "expired record should not be returned");
   t.end();
@@ -115,12 +110,12 @@ test("createFakeMysqlPool - partially guarded OR SELECT is not emulated (guard d
     ["test-key", "test-fp", now + 60000]
   );
 
-  // Guard present in the key arm only. A whole-statement substring check
-  // would accept this, emulate it with the guard applied to both arms,
-  // and hide a one-arm regression that real MySQL would not hide.
+  // Without parentheses, AND binds first and the guard applies only to the
+  // fingerprint arm. A whole-statement substring check would accept this and
+  // hide a one-arm regression that real MySQL would not hide.
   const result = await pool.query(
-    "SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ?)",
-    ["test-key", now, "test-fp"]
+    "SELECT * FROM idempotency_records WHERE `key` = ? OR fingerprint = ? AND expires_at > ?",
+    ["test-key", "test-fp", now]
   );
   t.same(result, [[], []], "partially guarded statement must get no emulation");
   t.end();
@@ -135,8 +130,8 @@ test("createFakeMysqlPool - partially guarded batched lookup is not emulated (gu
   );
 
   const result = await pool.query(
-    "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10; SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ?)",
-    [Date.now(), "test-key", Date.now(), "test-fp"]
+    "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10; SELECT * FROM idempotency_records WHERE `key` = ? OR fingerprint = ? AND expires_at > ?",
+    [Date.now(), "test-key", "test-fp", Date.now()]
   );
   t.same(result[0][1], [], "partially guarded batched SELECT must get no rows");
   t.end();
@@ -192,8 +187,8 @@ test("createFakeMysqlPool - guarded SELECT returns every row sharing the fingerp
   );
 
   const result = await pool.query(
-    "SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)",
-    ["other-key", now, "shared-fp", now]
+    "SELECT * FROM idempotency_records WHERE (`key` = ? OR fingerprint = ?) AND expires_at > ?",
+    ["other-key", "shared-fp", now]
   );
   t.equal(result[0].length, 2, "should find both rows sharing the fingerprint");
   t.equal(
