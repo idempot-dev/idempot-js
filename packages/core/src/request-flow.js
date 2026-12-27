@@ -17,7 +17,7 @@ import {
   scopeUnavailableResponse,
   storeUnavailableResponse
 } from "./problem-json.js";
-import { identifyRequest } from "./request-identity.js";
+import { findOwner, identifyRequest } from "./request-identity.js";
 import { withResilience } from "./resilience.js";
 import {
   prepareCachedResponse,
@@ -53,7 +53,10 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * @property {string} method - In upper case
  * @property {string} [url] - The URL that the server received, before a rewrite
  *   and with the prefix of a router. Without it, a key has one record for all
- *   paths and methods.
+ *   paths and methods, and a request is refused if the application sets
+ *   `scope`.
+ * @property {unknown} [source] - The request of the framework, for `scope`.
+ *   Without it, a request is refused if the application sets `scope`
  * @property {(name: string) => string | undefined} getHeader - Gets the value
  *   of a header. The name is in lower case.
  * @property {() => string | ArrayBuffer | Promise<string | ArrayBuffer>} readBody -
@@ -221,7 +224,7 @@ export function createRequestFlow(options) {
    * @param {FlowRequest} request
    * @returns {FlowOutcome | Promise<FlowOutcome>}
    */
-  const begin = ({ method, url, getHeader, readBody }) => {
+  const begin = ({ method, url, source, getHeader, readBody }) => {
     if (!shouldProcessRequest(method)) {
       return { kind: "pass" };
     }
@@ -262,23 +265,39 @@ export function createRequestFlow(options) {
       );
     }
 
+    /** @type {string | undefined} */
+    let owner;
     if (opts.scope) {
-      // Without a refusal, the application believes that its users are separate.
-      scopeFailures.report(
-        new Error("This adapter does not support the option scope")
-      );
-      return refuse(scopeUnavailableResponse({ status: 503, instance }));
+      try {
+        if (url === undefined || source === undefined) {
+          throw new Error("This adapter does not support the option scope");
+        }
+        owner = findOwner(opts.scope, source);
+        scopeFailures.reset();
+      } catch (error) {
+        // Without a refusal, two owners can share a record.
+        scopeFailures.report(error);
+        return refuse(scopeUnavailableResponse({ status: 503, instance }));
+      }
     }
 
-    return claimKey({ method, url, key, instance, readBody, refuse });
+    return claimKey({ method, url, owner, key, instance, readBody, refuse });
   };
 
   /**
    * Claims a valid key, or finds why the handler must not run.
-   * @param {{method: string, url?: string, key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
+   * @param {{method: string, url?: string, owner?: string, key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
    * @returns {Promise<FlowOutcome>}
    */
-  const claimKey = async ({ method, url, key, instance, readBody, refuse }) => {
+  const claimKey = async ({
+    method,
+    url,
+    owner,
+    key,
+    instance,
+    readBody,
+    refuse
+  }) => {
     let bodyFingerprint;
     try {
       bodyFingerprint = await generateFingerprint(
@@ -301,7 +320,7 @@ export function createRequestFlow(options) {
         : identifyRequest({
             method,
             url,
-            owner: undefined,
+            owner,
             key,
             bodyFingerprint
           });
