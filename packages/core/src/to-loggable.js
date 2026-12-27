@@ -12,6 +12,14 @@ const toText = (value) => {
 };
 
 /**
+ * An object is not safe to log: the log shows its content.
+ * @param {any} value
+ * @returns {boolean}
+ */
+const isTextOrNumber = (value) =>
+  typeof value === "string" || typeof value === "number";
+
+/**
  * Copies the fields of an error that are safe to log. A database client can add
  * others that contain secrets: ioredis adds the arguments of the failed
  * command, and for AUTH that is the password. Code can throw any object, so this
@@ -27,11 +35,11 @@ export const toLoggable = (error, maxCauses = 3) => {
   const message = toText(error.message ?? error);
   /** @type {Error & { code?: any, errno?: any }} */
   const copy = new Error(message);
-  copy.stack = error.stack ?? message;
-  if (error.code !== undefined) {
+  copy.stack = typeof error.stack === "string" ? error.stack : message;
+  if (isTextOrNumber(error.code)) {
     copy.code = error.code;
   }
-  if (error.errno !== undefined) {
+  if (isTextOrNumber(error.errno)) {
     copy.errno = error.errno;
   }
   if (error.cause !== undefined && maxCauses > 0) {
