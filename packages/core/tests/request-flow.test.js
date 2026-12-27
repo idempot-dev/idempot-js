@@ -143,7 +143,7 @@ const storeThatFails = (method) => ({
 function request({
   method = "POST",
   url,
-  source,
+  source = {},
   key = KEY,
   accept,
   readBody
@@ -546,6 +546,200 @@ test("scope - refuses a request with a key if the adapter gives no URL", (t) => 
     { message: "This adapter does not support the option scope" }
   ]);
   t.end();
+});
+
+/** Send a request with a URL to a flow with this `scope`. */
+async function beginWithScope(scope, options, fields) {
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({ store, scope, ...options });
+  const outcome = await begin(request({ url: "/orders", ...fields }));
+  return { outcome, calls };
+}
+
+for (const [name, value, owner] of [
+  ["text", "user-1", "user-1"],
+  ["an integer", 42, "42"],
+  ["the integer 0", 0, "0"],
+  ["undefined", undefined, undefined]
+]) {
+  test(`scope - accepts ${name}`, async (t) => {
+    const source = {};
+    const { outcome, calls } = await beginWithScope(
+      (...args) => {
+        t.equal(args.length, 1);
+        t.equal(args[0], source, "gets the request of the framework");
+        return value;
+      },
+      {},
+      { source }
+    );
+
+    const { recordKey, fingerprint } = identifyRequest({
+      method: "POST",
+      url: "/orders",
+      owner,
+      key: KEY,
+      bodyFingerprint: FINGERPRINT
+    });
+    t.equal(outcome.kind, "run");
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
+    t.strictSame(calls[1].slice(0, 3), [
+      "startProcessing",
+      recordKey,
+      fingerprint
+    ]);
+  });
+}
+
+const INVALID_OWNER =
+  "scope must return a string that is not empty, a safe integer or undefined";
+for (const [name, scope, message] of [
+  [
+    "throws",
+    () => {
+      throw new Error("no session");
+    },
+    "no session"
+  ],
+  [
+    "throws undefined",
+    () => {
+      // eslint-disable-next-line no-throw-literal -- an application can throw any value
+      throw undefined;
+    },
+    undefined
+  ],
+  ["returns null", () => null, INVALID_OWNER],
+  ["returns an empty string", () => "", INVALID_OWNER],
+  ["returns NaN", () => NaN, INVALID_OWNER],
+  ["returns a fraction", () => 1.5, INVALID_OWNER],
+  ["returns an unsafe integer", () => 2 ** 53, INVALID_OWNER],
+  ["returns a bigint", () => 1n, INVALID_OWNER],
+  ["returns false", () => false, INVALID_OWNER],
+  ["returns an object", () => ({ id: "user-1" }), INVALID_OWNER],
+  ["returns an array", () => ["user-1"], INVALID_OWNER],
+  ["returns a promise", async () => "user-1", "scope must not be async"],
+  [
+    "returns a promise that rejects",
+    async () => {
+      throw new Error("no session");
+    },
+    "scope must not be async"
+  ]
+]) {
+  test(`scope - refuses the request if it ${name}`, async (t) => {
+    const logged = t.capture(console, "error");
+    const { outcome, calls } = await beginWithScope(
+      scope,
+      {},
+      { readBody: () => t.fail("read the body") }
+    );
+
+    assertProblem(t, outcome, PROBLEMS.scopeUnavailable);
+    t.strictSame(calls, []);
+    const entries = logged().map(({ args }) => args);
+    t.equal(entries.length, 1);
+    t.equal(entries[0][0], "Failed to find the scope of a request:");
+    t.equal(entries[0][1]?.message, message);
+    // An unhandled rejection fails the test in the next turn.
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+}
+
+test("scope - refuses a request if the adapter does not give its source", (t) => {
+  t.capture(console, "error");
+  const { store, calls } = createRecordingStore();
+  const { begin } = createRequestFlow({
+    store,
+    scope: (source) => source?.user?.id
+  });
+  const withoutSource = { ...request({ url: "/orders" }), source: undefined };
+
+  assertProblem(t, begin(withoutSource), PROBLEMS.scopeUnavailable);
+  t.strictSame(calls, []);
+  t.end();
+});
+
+test("scope - does not start a query that it returns", async (t) => {
+  t.capture(console, "error");
+  const { outcome } = await beginWithScope(() => ({
+    then: () => t.fail("started the query")
+  }));
+  assertProblem(t, outcome, PROBLEMS.scopeUnavailable);
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("scope - gets no call for a request that uses no key", (t) => {
+  const { store } = createRecordingStore();
+  const { begin } = createRequestFlow({
+    store,
+    required: false,
+    scope: () => t.fail("called scope")
+  });
+  const url = "/orders";
+
+  t.strictSame(begin(request({ url, method: "PUT" })), { kind: "pass" });
+  t.strictSame(begin({ ...withoutKey(), url }), { kind: "pass" });
+  assertProblem(t, begin(request({ url, key: "short" })), PROBLEMS.invalidKey);
+  t.end();
+});
+
+test("scope - logs a cause again after a valid result", async (t) => {
+  const logged = t.capture(console, "error");
+  const results = [null, null, "user-1", null];
+  const { begin } = createRequestFlow({
+    store: createRecordingStore().store,
+    scope: () => results.shift()
+  });
+
+  const kinds = [];
+  while (results.length > 0) {
+    kinds.push((await begin(request({ url: "/orders" }))).kind);
+  }
+
+  t.strictSame(kinds, ["problem", "problem", "run", "problem"]);
+  t.equal(logged().length, 2);
+});
+
+test("scope - the errorFormatter makes the body of the problem", async (t) => {
+  t.capture(console, "error");
+  const { outcome } = await beginWithScope(() => null, {
+    errorFormatter: ({ title }) => ({ title })
+  });
+  t.equal(outcome.status, 503);
+  t.strictSame(outcome.body, { title: "Request scope is unavailable" });
+});
+
+test("scope - two owners with the same request do not share a record", async (t) => {
+  const records = new Map();
+  const { begin } = createRequestFlow({
+    store: {
+      lookup: async (key, fingerprint) => ({
+        byKey: records.get(key) ?? null,
+        byFingerprint:
+          [...records.values()].find(
+            (saved) => saved.fingerprint === fingerprint
+          ) ?? null
+      }),
+      startProcessing: async (key, fingerprint) => {
+        records.set(key, { key, fingerprint, status: "processing" });
+      },
+      complete: async (key, response) => {
+        Object.assign(records.get(key), { status: "complete", response });
+      }
+    },
+    scope: ({ user }) => user
+  });
+  const send = (user) => begin(request({ url: "/orders", source: { user } }));
+
+  for (const user of ["user-1", "user-2", undefined, "undefined", "null"]) {
+    const first = await send(user);
+    t.equal(first.kind, "run", `the handler runs for ${user}`);
+    await first.complete({ ...RESPONSE, body: Buffer.from(`for ${user}`) });
+  }
+  const replay = await send("user-1");
+  t.equal(replay.kind, "replay");
+  t.equal(replay.response.text, "for user-1");
 });
 
 test("begin - does not read the body for an invalid key", async (t) => {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isPromise } from "node:util/types";
 
 /** The scheme and the authority of an absolute URL. `//host/path` has no scheme. */
 const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i;
@@ -31,6 +32,36 @@ function splitUrl(url) {
     path: target.slice(0, pathEnd) || "/",
     query: target.slice(pathEnd)
   };
+}
+
+/**
+ * Calls the option `scope` to find who owns the key of a request.
+ *
+ * A value that is not valid throws. If it had no effect, its request would share
+ * records with all other requests without an owner.
+ * @param {(source: any) => any} scope
+ * @param {unknown} source - The request of the framework
+ * @returns {string | undefined} `undefined` if the request has no owner
+ * @throws {unknown} The error of `scope`, or a `TypeError` for its result
+ */
+export function findOwner(scope, source) {
+  const owner = scope(source);
+  if (owner === undefined || (typeof owner === "string" && owner !== "")) {
+    return owner;
+  }
+  if (Number.isSafeInteger(owner)) {
+    return String(owner);
+  }
+  if (isPromise(owner)) {
+    owner.catch(() => {});
+  }
+  if (typeof owner?.then === "function") {
+    // Do not call `then`: it starts the query of some database libraries.
+    throw new TypeError("scope must not be async");
+  }
+  throw new TypeError(
+    "scope must return a string that is not empty, a safe integer or undefined"
+  );
 }
 
 /**
