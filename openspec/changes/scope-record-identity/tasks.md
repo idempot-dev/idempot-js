@@ -6,9 +6,9 @@ Run `pnpm test:container:exec pnpm verify` before each commit. Groups 1 to 4 are
 
 These tests must pass on the current code, also where the behavior is wrong. Do not change a file in `packages/*/src` or an adapter in this group.
 
-- [ ] 1.1 In `framework-adapter-suite.js`, pin the results for a completed `POST` to one path: the same key and body on a second path gets a replay, the same key and a different body gets a `422`, and a new key with the same body gets a `409`. Pin the replay for a different method, a different query string and a different `Host`. Reuse tests that already assert this. Verify that the tests pass for all four adapters.
-- [ ] 1.2 In `request-flow.test.js`, make sure that tests pin the arguments of `lookup` and `startProcessing`, and the `409` and the warning for a record that cannot be replayed. Verify that each test fails if its behavior is removed from the source, then restore the source.
-- [ ] 1.3 Commit with the type `test(core)`. Verify with `git show --stat` that the commit contains no source file.
+- [x] 1.1 In `framework-adapter-suite.js`, pin the results for a completed `POST` to one path: the same key and body on a second path gets a replay, the same key and a different body gets a `422`, and a new key with the same body gets a `409`. Pin the replay for a different method, a different query string and a different `Host`. Reuse tests that already assert this. Verify that the tests pass for all four adapters.
+- [x] 1.2 In `request-flow.test.js`, make sure that tests pin the arguments of `lookup` and `startProcessing`, and the `409` and the warning for a record that cannot be replayed. Verify that each test fails if its behavior is removed from the source, then restore the source.
+- [x] 1.3 Commit with the type `test(core)`. Verify with `git show --stat` that the commit contains no source file.
 
 ## 2. Add the scope option
 

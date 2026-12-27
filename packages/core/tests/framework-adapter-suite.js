@@ -222,6 +222,32 @@ const PROBLEM_CASES = {
 };
 
 /**
+ * The second request, after `POST /test` with `key` and `body` completed. It
+ * differs from the first request only in the given fields.
+ *
+ * - `path`, `method`, `host`, `key` and `body` replace those of the first request.
+ * - `status` is the status of an error. Without it, the client gets a replay.
+ */
+const SECOND_REQUEST_CASES = {
+  "the same key and body on a different path": { path: "/other" },
+  "the same key and a different body on a different path": {
+    path: "/other",
+    body: { foo: "different" },
+    status: 422
+  },
+  "a new key and the same body on a different path": {
+    path: "/other",
+    key: "second-request-key-22222",
+    status: 409
+  },
+  "the same key and body with a different method": { method: "PATCH" },
+  "the same key and body with a different query string": {
+    path: "/test?dryRun=false"
+  },
+  "the same key and body with a different host": { host: "b.example" }
+};
+
+/**
  * Send one request to an application with one route.
  * @param {Object} adapter
  * @param {Object} options - Options of the middleware
@@ -1024,6 +1050,59 @@ export function runAdapterTests(adapter) {
 
     await teardown();
   });
+
+  for (const [name, { status, ...changes }] of Object.entries(
+    SECOND_REQUEST_CASES
+  )) {
+    const result = status ? `returns ${status}` : "gets a replay";
+    test(`${adapter.name} - ${name} ${result}`, async (t) => {
+      const sqlStore = adapter.createStore();
+      const { store, completed } = trackCompletion(sqlStore);
+      const { mount, request, teardown } = await adapter.setup();
+      const middleware = adapter.createMiddleware({ store });
+      const handlerCalls = [];
+      for (const [method, path] of [
+        ["POST", "/test"],
+        ["PATCH", "/test"],
+        ["POST", "/other"]
+      ]) {
+        mount(method, path, middleware, async (_req, res) => {
+          handlerCalls.push(`${method} ${path}`);
+          return res.send({ handledBy: `${method} ${path}` });
+        });
+      }
+      const send = async ({
+        method = "POST",
+        path = "/test",
+        host = "a.example",
+        key = "second-request-key-11111",
+        body = { foo: "bar" }
+      }) =>
+        normalizeResponse(
+          await request({
+            method,
+            path,
+            headers: { host, "idempotency-key": key },
+            body
+          })
+        );
+
+      const first = await send({});
+      await completed;
+      const second = await send(changes);
+
+      t.strictSame(first.body, { handledBy: "POST /test" });
+      t.strictSame(handlerCalls, ["POST /test"]);
+      t.equal(second.status, status ?? 200);
+      if (!status) {
+        t.strictSame(second.body, first.body);
+        t.equal(second.headers["x-idempotent-replayed"], "true");
+      }
+
+      await teardown();
+      await sqlStore.close();
+    });
+  }
 
   // Test: Torn lookup (byKey miss, byFingerprint hit for the same key) with a
   // processing record must 409, not execute the handler uncached.

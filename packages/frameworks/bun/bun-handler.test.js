@@ -303,11 +303,12 @@ runAdapterTests({
       },
 
       request: async (options) => {
-        const routeHandler = routes.get(
-          `${options.method.toUpperCase()}:${options.path}`
-        );
-        const url = new URL(options.path, "http://localhost");
         const headers = new Headers(options.headers || {});
+        const host = headers.get("host") ?? "localhost";
+        const url = new URL(options.path, `http://${host}`);
+        const routeHandler = routes.get(
+          `${options.method.toUpperCase()}:${url.pathname}`
+        );
 
         if (options.body && typeof options.body === "object") {
           headers.set("content-type", "application/json");
