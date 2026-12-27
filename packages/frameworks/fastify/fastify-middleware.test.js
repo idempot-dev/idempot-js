@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
-import { generateFingerprint } from "@idempot/core";
+import { storedIdentity } from "../../core/tests/stored-identity.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import { RACE_KEY } from "../../core/tests/race-store-helper.js";
 import {
@@ -276,8 +276,101 @@ test("fastify - an onSend hook that changes the status replaces a replay", async
 });
 
 // Run shared adapter test suite
+test("fastify - scope gets the request with the properties of the application", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  const app = Fastify();
+  t.teardown(() => Promise.all([app.close(), store.close()]));
+  app.decorateRequest("user", null);
+  app.addHook("onRequest", async (request) => {
+    request.user = request.headers["x-user"];
+  });
+  app.post(
+    "/orders",
+    { preHandler: idempotency({ store, scope: ({ user }) => user }) },
+    async (request) => request.user
+  );
+
+  for (const user of ["user-1", "user-2"]) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/orders",
+      headers: { "idempotency-key": RACE_KEY, "x-user": user }
+    });
+    t.equal(response.body, user);
+  }
+});
+
+test("fastify - a plugin has one operation for each prefix", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  const app = Fastify();
+  t.teardown(() => Promise.all([app.close(), store.close()]));
+  const orders = async (instance) => {
+    instance.post(
+      "/orders",
+      { preHandler: idempotency({ store }) },
+      async (request) => request.url
+    );
+  };
+  app.register(orders, { prefix: "/v1" });
+  app.register(orders, { prefix: "/v2" });
+
+  for (const url of ["/v1/orders", "/v2/orders"]) {
+    const response = await app.inject({
+      method: "POST",
+      url,
+      headers: { "idempotency-key": RACE_KEY }
+    });
+    t.equal(response.body, url);
+  }
+});
+
+for (const [title, adaptRequest, runs] of [
+  [
+    "two URLs that rewriteUrl maps to one route are two operations",
+    (request) => request,
+    2
+  ],
+  // Fastify before 4.19.0 has only the URL after `rewriteUrl`.
+  [
+    "without originalUrl, two URLs that rewriteUrl maps to one route share an operation",
+    (request) => Object.create(request, { originalUrl: { value: undefined } }),
+    1
+  ]
+]) {
+  test(`fastify - ${title}`, async (t) => {
+    const store = new SqliteIdempotencyStore({ path: ":memory:" });
+    const app = Fastify({ rewriteUrl: () => "/orders" });
+    t.teardown(() => Promise.all([app.close(), store.close()]));
+    const middleware = idempotency({ store });
+    let handlerCalls = 0;
+    app.post(
+      "/orders",
+      {
+        preHandler: async (request, reply) =>
+          middleware(adaptRequest(request), reply)
+      },
+      async () => {
+        handlerCalls++;
+        return "created";
+      }
+    );
+
+    for (const url of ["/v1/orders", "/v2/orders"]) {
+      const response = await app.inject({
+        method: "POST",
+        url,
+        headers: { "idempotency-key": RACE_KEY }
+      });
+      t.equal(response.body, "created");
+    }
+    t.equal(handlerCalls, runs);
+  });
+}
+
 runAdapterTests({
   name: "fastify",
+  givesUrl: true,
+  getHeader: (request, name) => request.headers[name],
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = Fastify();
     app.post("/test", { preHandler: middleware }, (_request, reply) => {
@@ -433,11 +526,12 @@ for (const [name, hook, contentType, payload, fingerprintedText] of [
       payload
     });
     t.equal(response.statusCode, 200);
-    t.strictSame(calls[0], [
-      "lookup",
-      RACE_KEY,
-      await generateFingerprint(fingerprintedText)
-    ]);
+    const { recordKey, fingerprint } = await storedIdentity({
+      url: "/test",
+      key: RACE_KEY,
+      body: fingerprintedText
+    });
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
   });
 }
 
@@ -461,10 +555,7 @@ test("fastify - survives a header value that cannot be converted to a string", a
     logged().map(({ args }) => args),
     [["Failed to cache response:", { message: /Cannot convert object/ }]]
   );
-  t.strictSame(
-    calls.map(([name]) => name),
-    ["lookup", "startProcessing"]
-  );
+  t.equal(calls.at(-1)[0], "startProcessing", "does not save the response");
 });
 
 for (const [scenario, store] of replayTestStores()) {

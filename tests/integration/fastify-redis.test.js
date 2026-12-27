@@ -1,7 +1,7 @@
 import t from "tap";
 import Fastify from "fastify";
 import { idempotency } from "../../packages/frameworks/fastify/index.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import {
   createRedisStore,
   cleanupRedis,
@@ -83,15 +83,16 @@ t.test(
   async (t) => {
     const { client, prefix, port } = t.context;
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: "test-key-dupe-123456789012345",
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(
-      client,
-      "test-key-dupe-123456789012345"
-    );
+    await waitForIdempotencyRecordComplete(client, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",

@@ -10,6 +10,10 @@ middleware.circuit;
 // @ts-expect-error fails if the return type becomes `any`, which hides a missing `circuit`
 middleware.unknownProperty;
 
+idempotency({ store, scope: (request) => request.ip });
+// @ts-expect-error `scope` gets the type of the framework
+idempotency({ store, scope: (request) => request.unknownProperty });
+
 // @ts-expect-error unknown option
 idempotency({ store, headerName: "X" });
 // @ts-expect-error store is required
