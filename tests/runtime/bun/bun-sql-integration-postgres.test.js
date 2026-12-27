@@ -279,7 +279,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     expect(rows.map(({ key }) => key)).toEqual(["expired-0", "expired-1"]);
   });
 
-  test("a purge deletes a record that a claim renews", async () => {
+  test("a purge keeps a record that a claim renews", async () => {
     await store.startProcessing("key", "old", -1);
     const pool = new Pool({ connectionString: POSTGRES_URL });
     const other = await pool.connect();
@@ -306,7 +306,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       await pool.end();
     }
 
-    expect((await store.lookup("key", "new")).byKey).toBeNull();
+    expect((await store.lookup("key", "new")).byKey?.fingerprint).toBe("new");
   });
 
   test("conflict with same fingerprint different key", async () => {
