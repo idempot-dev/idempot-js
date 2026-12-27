@@ -40,7 +40,7 @@ The store selects PostgreSQL or MySQL only if the connection string starts with 
 
 The address of a server thus always needs a scheme. For example, the store does not connect to a server with `user:pass@localhost:5432/db` or `mysql:3306/db`. If a path has an `@` before its first `/`, the store logs a warning.
 
-> **MySQL on Bun >= 1.4:** Bun's MySQL client refuses the `caching_sha2_password` RSA public-key handshake over insecure connections by default. Either pass `allowPublicKeyRetrieval: true` in the store options, or enable TLS on the connection. Bun <= 1.3 and TLS connections are unaffected.
+> **MySQL on Bun >= 1.4:** Bun refuses the `caching_sha2_password` RSA public-key handshake (the MySQL 8 default) over connections without TLS. Enable TLS and add `?sslmode=verify-full` to the connection string, so that Bun checks the certificate of the server. If the certificate comes from a private CA, pass the CA certificate in the store options with `tls: { ca }`. `tls: true` alone does not check the certificate. `allowPublicKeyRetrieval: true` in the store options also works, but lets anyone on the network path substitute their own key and recover the password. Bun <= 1.3 does this handshake by default, with the same risk.
 
 ## SQLite files with more than one process
 
