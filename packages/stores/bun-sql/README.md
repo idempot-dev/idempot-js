@@ -140,7 +140,7 @@ Close the database connection. Call this on shutdown.
 
 ```javascript
 import { Hono } from "hono";
-import { idempotency } from "@idempot/hono";
+import { idempotency } from "@idempot/hono-middleware";
 import { BunSqlIdempotencyStore } from "@idempot/bun-sql-store";
 
 const app = new Hono();
