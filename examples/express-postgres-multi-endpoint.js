@@ -23,9 +23,8 @@ const sharedIdempotency = idempotency({
 });
 
 // Each endpoint uses the SAME middleware instance
-// This works because the request fingerprint includes the URL path,
-// so /orders and /payments with the same idempotency-key are treated as
-// different operations
+// The request fingerprint uses only the body, not the URL path, so a client
+// must use a new idempotency-key for each operation
 
 // Orders endpoint - uses shared middleware
 app.post("/orders", sharedIdempotency, async (req, res) => {
@@ -95,9 +94,9 @@ const server = app.listen(PORT, () => {
   console.log("This example demonstrates using the SAME middleware instance");
   console.log("across multiple endpoints with PostgreSQL storage.");
   console.log("");
-  console.log("Key insight: Each endpoint is isolated because the request");
-  console.log("fingerprint includes the URL path. Same idempotency-key on");
-  console.log("different endpoints = different operations.");
+  console.log("Key insight: Endpoints are not isolated. The fingerprint uses");
+  console.log("only the body, not the URL path. Use a new idempotency-key for");
+  console.log("each operation.");
   console.log("");
   console.log("Circuit breaker state is shared (check /health).");
   console.log("");
@@ -105,24 +104,22 @@ const server = app.listen(PORT, () => {
   console.log("");
   console.log("# 1. Create an order");
   console.log(
-    `curl -X POST http://localhost:${PORT}/orders -H "Content-Type: application/json" -H "idempotency-key: my-key-123" -d '{"item": "widget", "quantity": 5}'`
+    `curl -X POST http://localhost:${PORT}/orders -H "Content-Type: application/json" -H "idempotency-key: order-key-1234567890-a" -d '{"item": "widget", "quantity": 5}'`
   );
   console.log("");
   console.log("# 2. Replay the SAME order (returns cached response)");
   console.log(
-    `curl -X POST http://localhost:${PORT}/orders -H "Content-Type: application/json" -H "idempotency-key: my-key-123" -d '{"item": "widget", "quantity": 5}'`
+    `curl -X POST http://localhost:${PORT}/orders -H "Content-Type: application/json" -H "idempotency-key: order-key-1234567890-a" -d '{"item": "widget", "quantity": 5}'`
   );
   console.log("");
+  console.log("# 3. Create a PAYMENT with a NEW key (new operation = new key)");
   console.log(
-    "# 3. Create a PAYMENT with the SAME key (different endpoint = new operation)"
-  );
-  console.log(
-    `curl -X POST http://localhost:${PORT}/payments -H "Content-Type: application/json" -H "idempotency-key: my-key-123" -d '{"amount": 100, "currency": "USD"}'`
+    `curl -X POST http://localhost:${PORT}/payments -H "Content-Type: application/json" -H "idempotency-key: payment-key-1234567890" -d '{"amount": 100, "currency": "USD"}'`
   );
   console.log("");
   console.log("# 4. Create a TRANSFER (also uses same shared middleware)");
   console.log(
-    `curl -X POST http://localhost:${PORT}/transfers -H "Content-Type: application/json" -H "idempotency-key: transfer-456" -d '{"from": "account-1", "to": "account-2", "amount": 50}'`
+    `curl -X POST http://localhost:${PORT}/transfers -H "Content-Type: application/json" -H "idempotency-key: transfer-key-1234567890" -d '{"from": "account-1", "to": "account-2", "amount": 50}'`
   );
   console.log("");
   console.log("# 5. Check circuit breaker status");
