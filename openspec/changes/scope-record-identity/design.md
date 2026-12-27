@@ -99,9 +99,15 @@ The response has the title `Request scope is unavailable`, a `detail` without th
 
 After a lookup without a record for the new key, the flow does a second lookup with the client key and the body hash. It calls `reconcileLookup` with the client key first, because a store can read the two indexes at different times. Then it uses only the `byKey` record, with the rules of the earlier version. An old record that cannot be replayed gives the `409` that it gives now. Without this rule, the claim of the new key succeeds and the handler runs again.
 
+The second lookup comes before the check for a new record with the same payload and a different key. If it came after, a retry of an old request could get the `409` of that check and not its replay.
+
 The flow ignores an old record with the same payload and a different key. Old records have no path, so this match can be the false `409` of #260.
 
 The replay applies also if the application sets `scope`, although an old record does not say which user it belongs to. The alternative is a `409` for each request with a user. It protects the response, but the correct user then also gets a `409` until the record expires. The risk is the same as before the upgrade, it ends when the old records expire, and an application can delete them first.
+
+The second lookup also reads an old record with a different key but the same body. If such a record is damaged, so that the store cannot read it, the client gets the `503` for the store until the record expires. This is the behavior of the earlier version too. The lookup cannot omit the fingerprint, because a store can find the correct record only by its fingerprint.
+
+The fallback does not make it safe to run old and new servers together. If each gets the same request at the same moment, they claim different keys and both handlers run.
 
 There is no option for the fallback. A later major release removes it.
 
@@ -126,7 +132,8 @@ If an application sets `scope` and the adapter gives no `url`, core refuses the 
 - [A custom adapter or an older service still writes records with the raw key to the same table. The fallback cannot tell them from old records] → The risk above ends `ttlMs` after the last of them stops. The upgrade note tells users to give them a different table or prefix.
 - [After the upgrade, a new key with the payload of an old record runs the handler. Now it gets a `409`] → The upgrade note names this case. It ends when the old records expire.
 - [Two applications in Hono `app.mount()` share an operation] → The Hono page tells users to put the middleware on the outer application, or to return the prefix in `scope`.
-- [Old and new servers run at the same time during a deployment. An old server does not find a new record, so a retry on it runs the handler again] → The upgrade note tells users to stop the old servers first if a second execution is not acceptable.
+- [Old and new servers run at the same time during a deployment. An old server does not find a new record, so a retry on it runs the handler again. Two requests at the same moment, one on each version, also run it two times] → The upgrade note tells users to stop the old servers first if a second execution is not acceptable.
+- [A successful second lookup lowers the failure rate of the circuit breaker. If a store can read but not write, the rate of new requests falls from 50% to 33%, so a custom `errorThresholdPercentage` from 34 to 49 no longer opens the circuit. The default of 50 does not open it in either case] → The client still gets a `503` and the handler does not run. The upgrade note names this case. The alternative is to count both lookups as one operation. Both then share one `timeoutMs`, and a slow store that works now gives a `503`.
 - [Each new request needs a second lookup until the fallback is removed] → Measure it with the benchmark and put the result in the pull request.
 - [An operator cannot find a record by the client key] → The store pages say this. Log entries of the flow contain the client key. The stores put the stored key in the error for a lost claim, so the flow adds the client key and `instance` to the entry for a response that it cannot save.
 

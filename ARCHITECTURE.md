@@ -37,6 +37,7 @@ idempot-js/
 │   ├── core/                    # Framework-agnostic idempotency logic
 │   │   ├── src/
 │   │   │   ├── request-flow.js  # Request flow for all framework adapters
+│   │   │   ├── request-identity.js # Key and fingerprint of a stored record
 │   │   │   ├── parsed-body.js   # Body text for adapters with a body parser
 │   │   │   ├── capture-web-response.js # Capture of a web Response
 │   │   │   ├── sql-store.js     # Tables and row conversion for the SQL stores
@@ -254,7 +255,7 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 3. Core: Extract idempotency key from header
 4. Core: Validate key length (21-255 chars)
 5. Core: Generate fingerprint from request body
-6. Core: Call store.lookup(key, fingerprint)
+6. Core: Call store.lookup(key, fingerprint). See [Identity of a Record](#identity-of-a-record)
 7. Store: Query database by key and fingerprint
 8. Core: Check for conflicts (none found)
 9. Core: Call store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })
@@ -349,6 +350,22 @@ Core returns an outcome and does not call the handler, because Express and Fasti
 The path `@idempot/core/request-flow` is internal, because open issues will change its interface. Each published adapter depends on one exact version of core, so an adapter always gets the interface that it was released with. Release a change to the interface in core before an adapter uses it.
 
 This decision replaces KTD5 from pull request #186, which kept a copy of the flow in each adapter.
+
+### Identity of a Record
+
+`request-identity.js` makes the key and the fingerprint that a store gets, if the adapter gives the URL of the request to `begin`. The key contains the method, the path, the owner and the key of the client. The fingerprint contains the method, the path, the owner, the query string and the fingerprint of the body. Without a URL, a store gets the key of the client and the fingerprint of the body.
+
+**Reason:** two operations can have the same key and body. If the store cannot tell them apart, the second operation gets the response of the first, or a false conflict.
+
+Both values are hashes:
+
+- The function is SHA-256 and not xxHash64, because a client controls the path and the key. A client that finds a collision gets the response of another client.
+- The values have 64 characters, because users made MySQL tables with `VARCHAR(64)` for the fingerprint, and the store does not change a table that exists.
+- The prefix `v2,` contains a comma, which a key of a client cannot contain. A client thus cannot name a stored record.
+
+**Rule:** if you change the values, each stored record becomes unreachable, and a retry runs the handler again. Use a new prefix, and read the earlier records until they expire.
+
+If a request has no record with the new key, the flow does a second lookup with the key of the client and the fingerprint of the body. It finds a record that an earlier version saved. That record applies by the earlier rules, but only if it has the same key. A request with a new record does one lookup.
 
 ### Table Definitions in Core
 

@@ -24,9 +24,9 @@ These tests must pass on the current code, also where the behavior is wrong. Do 
 
 ## 4. Use records from earlier versions
 
-- [ ] 4.1 Add the second lookup as in decision 5. Verify with tests for each scenario of the requirement "Records from earlier versions apply until they expire", also after a lost claim. Add a test in which the second lookup finds the record only by its fingerprint. The fallback becomes the second call of `lookup`, so correct the stubs that count calls, for example `race-store-helper.js`. Verify that a failed second lookup gives the `503` for the store, and that a request with a new record does only one lookup.
-- [ ] 4.2 Update the description of the request flow and the identity in `ARCHITECTURE.md`, with the reason for the hash. Do not document `scope` for users yet. Verify with `pnpm format:check`.
-- [ ] 4.3 Commit groups 2 to 4 with the type `feat(core)`, one commit for each logical change. Verify that no commit has `!`, and that all adapter tests pass without a change to an adapter.
+- [x] 4.1 Add the second lookup as in decision 5. Verify with tests for each scenario of the requirement "Records from earlier versions apply until they expire", also after a lost claim. Add a test in which the second lookup finds the record only by its fingerprint. The fallback becomes the second call of `lookup`, so correct the stubs that count calls, for example `race-store-helper.js`. Verify that a failed second lookup gives the `503` for the store, and that a request with a new record does only one lookup.
+- [x] 4.2 Update the description of the request flow and the identity in `ARCHITECTURE.md`, with the reason for the hash. Do not document `scope` for users yet. Verify with `pnpm format:check`.
+- [x] 4.3 Commit groups 2 to 4 with the type `feat(core)`, one commit for each logical change. Verify that no commit has `!`, and that all adapter tests pass without a change to an adapter.
 
 ## 5. Prepare the tests for the new identity
 
@@ -50,14 +50,14 @@ Make one commit for each adapter, with `feat`, the scope of the package and `!`.
 ## 7. Document the change
 
 - [ ] 7.1 In `docs/guide/configuration.md`, add `scope` to the table and a section with one example for each framework. Say that authentication must run first, that the value must be stable and must come from a verified source, how to throw for a missing user, that the message of the error goes to the log and must not contain a token, the outer function for Bun, how to combine a tenant and a user with `JSON.stringify`, and that the host is not part of the identity. Verify each example against a running server, and with `pnpm docs:build`.
-- [ ] 7.2 In the same guide, add the upgrade note: old records and how to delete them in each store after the last old server stops, the `422` for a changed query, a new key with an old payload, `scope` in the same deployment and a later change of it, other writers in the same table, old and new servers at the same time, rollback, and the content of the `key` column. Verify each deletion command against a real store. Verify with `pnpm docs:build`.
+- [ ] 7.2 In the same guide, add the upgrade note: old records and how to delete them in each store after the last old server stops, the `422` for a changed query, a new key with an old payload, `scope` in the same deployment and a later change of it, other writers in the same table, old and new servers at the same time, an `errorThresholdPercentage` from 34 to 49, rollback, and the content of the `key` column. Verify each deletion command against a real store. Verify with `pnpm docs:build`.
 - [ ] 7.3 Correct `docs/guide/shared-middleware.md`: the table of results, the advice to add an operation field to the body, and the last section. Verify each row of the new table against a running server.
-- [ ] 7.4 Add `scope-unavailable` to `docs/problems.md`. Update `docs/reference/errors.md` with the new `503`, its type URI and its log entry, and correct the `409` and `422` sections. In `docs/reference/core.md`, say that a custom adapter that calls the store directly has no scope. Verify with `pnpm docs:build`.
+- [ ] 7.4 Make sure that the section `scope-unavailable` in `docs/problems.md` is still correct. Update `docs/reference/errors.md` with the new `503`, its type URI and its log entry, and correct the `409` and `422` sections. In `docs/reference/core.md`, say that the adapters now support `scope`, and that a custom adapter that calls the store directly has no scope. Verify with `pnpm docs:build`.
 - [ ] 7.5 Update the store and framework pages, with the limit of `app.mount()` on the Hono page, the package READMEs and `examples`. Verify with `git grep -i fingerprint` and `git grep -i "same key"` that no text describes the old behavior.
 
 ## 8. Integration checks
 
-- [ ] 8.1 Add an integration test for each store that seeds a record in the format of the earlier version and expects a replay. With the released version, save a record in each store and upgrade. Verify the replay on SQLite, PostgreSQL, MySQL, Redis and Bun SQL, and that no table changed.
+- [ ] 8.1 Add an integration test for each store that seeds a record in the format of the earlier version and expects a replay. With the released version, save a record in each store and upgrade. Verify the replay on SQLite, PostgreSQL, MySQL, Redis and Bun SQL, and that no table changed. Extend `tests/integration/earlier-records.test.js`, which has the SQLite test of a complete and an expired record.
 - [ ] 8.2 Run `pnpm bench:smoke`, and `pnpm bench:quick` before and after the change. Verify that the cost of the second lookup is in the pull request.
 - [ ] 8.3 Run each scenario in the two spec files against the middleware with a real store. Verify that each gives the result in the scenario.
 
