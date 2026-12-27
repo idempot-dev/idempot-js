@@ -1,26 +1,26 @@
 # Tasks
 
-Run `pnpm test:container:exec pnpm verify` before each commit. Groups 1 to 3 are the first pull request. Groups 4 to 9 are the second, on a branch that is based on the first.
+Run `pnpm test:container:exec pnpm verify` before each commit. Groups 1 to 3 are the first pull request. Group 5 is a separate pull request. Groups 4 and 6 to 9 are the last one, on a branch that is based on the first.
 
 ## 1. Pin the current behavior of core
 
 These tests must pass on the current code. Do not change `packages/core/src` in this group.
 
-- [ ] 1.1 In `request-flow.test.js`, make sure that tests pin the exact arguments of `startProcessing` and `complete`, and that a rejected `complete` is logged and does not change the outcome. In `resilience.test.js`, pin that a rejected `complete` counts as a failure of the circuit. Verify that each test fails if its behavior is removed from the source, then restore the source.
-- [ ] 1.2 If task 1.1 added tests, commit them with the type `test(core)`. Verify with `git show --stat` that the commit contains no source file.
+- [x] 1.1 In `request-flow.test.js`, make sure that tests pin the exact arguments of `startProcessing` and `complete`, and that a rejected `complete` is logged and does not change the outcome. In `resilience.test.js`, pin that a rejected `complete` counts as a failure of the circuit. Verify that each test fails if its behavior is removed from the source, then restore the source.
+- [x] 1.2 If task 1.1 added tests, commit them with the type `test(core)`. Verify with `git show --stat` that the commit contains no source file.
 
 ## 2. Add the error for a lost claim
 
-- [ ] 2.1 Add `IdempotencyClaimLostError` to `errors.js` and export it from `index.js`. Exclude it in the `errorFilter` of the circuit breaker. Verify with a test that more rejections than `volumeThreshold` leave the circuit closed, and that the caller still gets the error.
-- [ ] 2.2 Commit with the type `feat(core)`. Verify that `pnpm verify` passes.
+- [x] 2.1 Add `IdempotencyClaimLostError` to `errors.js` and export it from `index.js`. Exclude it in the `errorFilter` of the circuit breaker. Verify with a test that more rejections than `volumeThreshold` leave the circuit closed, and that the caller still gets the error.
+- [x] 2.2 Commit with the type `feat(core)`. Verify that `pnpm verify` passes.
 
 ## 3. Add lockTtlMs to core
 
-- [ ] 3.1 Add the row for `lockTtlMs` to the table in `validation.properties.test.js`, then add the option and its default to `default-options.js` and its check to `validation.js`. Share the check with `ttlMs`, because the limits are the same. Verify that the property tests fail before the change to the source and pass after it.
-- [ ] 3.2 Change `store/interface.js` as in decision 2 of the design. Declare the result of `startProcessing` as `Promise<unknown>`, so that a TypeScript store that returns `Promise<void>` stays valid. Correct the rule that `lookup` does not return the response of an expired record, and add the rule that a wrapper of a store must pass all arguments and return the claim. Pass the new arguments through `withResilience`, and return the claim. Verify with tests that the wrapped store passes each argument and the claim without a change, and with a type check of a store that returns `Promise<void>`.
-- [ ] 3.3 In `request-flow.js`, pass the limited lock time to `startProcessing`, and pass the claim and `ttlMs` to `complete`. Verify with tests for the default of 15 minutes, for `lockTtlMs` above `ttlMs`, for a store that returns a claim, and for a store that returns nothing. In the last case, `complete` must get only the key and the response.
-- [ ] 3.4 Update the rules for `startProcessing` and `complete` in `docs/reference/core.md`. Say that the last arguments are optional, and what a store without them does. Include the two corrected rules from task 3.2, and describe `IdempotencyClaimLostError` there and in `docs/reference/errors.md`. Verify with `pnpm docs:build`.
-- [ ] 3.5 Commit with the type `feat(core)`. Verify that `pnpm verify` passes.
+- [x] 3.1 Add the row for `lockTtlMs` to the table in `validation.properties.test.js`, then add the option and its default to `default-options.js` and its check to `validation.js`. Share the check with `ttlMs`, because the limits are the same. Verify that the property tests fail before the change to the source and pass after it.
+- [x] 3.2 Change `store/interface.js` as in decision 2 of the design. Declare the result of `startProcessing` as `Promise<unknown>`, so that a TypeScript store that returns `Promise<void>` stays valid. Correct the rule that `lookup` does not return the response of an expired record, and add the rule that a wrapper of a store must pass all arguments and return the claim. Pass the new arguments through `withResilience`, and return the claim. Verify with tests that the wrapped store passes each argument and the claim without a change, and with a type check of a store that returns `Promise<void>`.
+- [x] 3.3 In `request-flow.js`, pass the limited lock time to `startProcessing`, and pass the claim and `ttlMs` to `complete`. Verify with tests for the default of 15 minutes, for `lockTtlMs` above `ttlMs`, for a store that returns a claim, and for a store that returns nothing. In the last case, `complete` must get only the key and the response.
+- [x] 3.4 Update the rules for `startProcessing` and `complete` in `docs/reference/core.md`. Say that the last arguments are optional, and what a store without them does. Include the two corrected rules from task 3.2, and describe `IdempotencyClaimLostError` there. Verify with `pnpm docs:build`.
+- [x] 3.5 Commit with the type `feat(core)`. Verify that `pnpm verify` passes.
 
 ## 4. Pin the current behavior of the stores
 
@@ -31,8 +31,10 @@ These tests must pass on the current code, also where the behavior is wrong. Do 
 
 ## 5. Keep a renewed record during the PostgreSQL purge
 
-- [ ] 5.1 For the PostgreSQL store and for Bun SQL on PostgreSQL, write an integration test with two connections. A transaction claims an expired key again and stays open, a lookup of another key starts its purge, and the transaction then commits. Verify that the record is gone after the lookup with the current code.
-- [ ] 5.2 Add the expiry condition to the outer `DELETE`, as in decision 9 of the design. Verify that the record now stays. Commit with the type `fix`, one commit for each package.
+These tasks are in a separate pull request, from the branch `fix/postgres-purge-renewed-record`.
+
+- [x] 5.1 For the PostgreSQL store and for Bun SQL on PostgreSQL, write an integration test with two connections. A transaction claims an expired key again and stays open, a lookup of another key starts its purge, and the transaction then commits. Verify that the record is gone after the lookup with the current code.
+- [x] 5.2 Add the expiry condition to the outer `DELETE`, as in decision 9 of the design. Verify that the record now stays. Commit with the type `fix`, one commit for each package.
 
 ## 6. Add the shared tests for claims
 
@@ -60,9 +62,10 @@ Commit the tests of group 6 with the first store. Make one commit for each store
 - [ ] 9.1 Add tests to `framework-adapter-suite.js` with the SQLite store and short times: a retry after a crash runs the handler, a retry after the lock time gets the replay, and a late response does not replace the response of the retry. Verify that they pass for all four adapters.
 - [ ] 9.2 Make sure that the test stores that wrap a store, for example `lost-race-store.js`, pass all arguments and the claim. Verify by a search with `ast-grep` for each `startProcessing` and `complete` method in `tests`, `packages` and `bench`.
 - [ ] 9.3 Document `lockTtlMs` in `docs/guide/configuration.md` and in the option lists of the framework pages and of `README.md`. Say how to choose the value, and that a handler that runs longer can run twice. Correct each text that says that a retry gets a `409` until the record expires, in `docs`, in the package READMEs and in the JSDoc of the Bun adapter. Verify with `git grep` for `until the record expires` and with `pnpm docs:build`.
-- [ ] 9.4 Update `startProcessing` and `complete` in the page and the README of each store, and the store section and the request flow in `ARCHITECTURE.md`. Verify with `pnpm docs:build`.
-- [ ] 9.5 Run `pnpm bench:smoke` if a file in `bench` changed. Verify that it passes.
-- [ ] 9.6 Run each scenario in the three spec files against a real store or the middleware. Verify that each gives the result in the scenario.
+- [ ] 9.4 In `docs/reference/errors.md`, describe the log entry of a lost claim. Update `startProcessing` and `complete` in the page and the README of each store, and the store section and the request flow in `ARCHITECTURE.md`. Verify with `pnpm docs:build`.
+- [ ] 9.5 In the configuration guide, add an upgrade note for applications that wrap or subclass a store: `startProcessing` and `complete` must pass all arguments, and `startProcessing` must return the claim. If not, responses are available only for the lock time. Put the same note in the body of each store commit. Verify with `pnpm docs:build`.
+- [ ] 9.6 Run `pnpm bench:smoke` if a file in `bench` changed. Verify that it passes.
+- [ ] 9.7 Run each scenario in the three spec files against a real store or the middleware. Verify that each gives the result in the scenario.
 
 ## Workflow follow-up
 
