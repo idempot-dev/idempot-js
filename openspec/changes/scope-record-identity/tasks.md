@@ -30,9 +30,9 @@ These tests must pass on the current code, also where the behavior is wrong. Do 
 
 ## 5. Prepare the tests for the new identity
 
-- [ ] 5.1 Find each test and Cucumber step that seeds or reads a record by its client key. Search with `ast-grep` for `startProcessing`, `lookup` and `generateFingerprint` in `tests`, `packages` and `bench`. The suites that test a store alone do not change. Add one shared helper that makes the stored key and fingerprint of a request, and do not change a seed yet. Verify that the list is in the commit message.
-- [ ] 5.2 Add a property to the adapter object of `framework-adapter-suite.js` that says if the adapter gives a URL. It selects the seeds, the recorded store arguments and the expected results of group 1. Write the new results as shared tests for the scenarios in `specs/record-identity/spec.md` that a client can see. Verify that the suite passes for all four adapters without the property.
-- [ ] 5.3 Commit with the type `test(core)`. Verify that the commit contains no source file.
+- [x] 5.1 Find each test and Cucumber step that seeds or reads a record by its client key. Search with `ast-grep` for `startProcessing`, `lookup` and `generateFingerprint` in `tests`, `packages` and `bench`. The suites that test a store alone do not change. Add one shared helper that makes the stored key and fingerprint of a request, and do not change a seed yet. Verify that the list is in the commit message.
+- [x] 5.2 Add a property to the adapter object of `framework-adapter-suite.js` that says if the adapter gives a URL. It selects the seeds, the recorded store arguments and the expected results of group 1. Write the new results as shared tests for the scenarios in `specs/record-identity/spec.md` that a client can see. Verify that the suite passes for all four adapters without the property.
+- [x] 5.3 Commit with the type `test(core)`. Verify that the commit contains no source file.
 
 A test that seeds a record with the client key passes through the fallback. It then does not test the new identity, so correct these tests although they do not fail.
 

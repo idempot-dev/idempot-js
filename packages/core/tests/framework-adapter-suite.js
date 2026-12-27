@@ -10,6 +10,7 @@ import {
   createRecordingStore,
   trackCompletion
 } from "./replay-test-stores.js";
+import { storedIdentity } from "./stored-identity.js";
 
 /**
  * Validates adapter interface
@@ -97,10 +98,10 @@ const LOCK_REQUEST = {
   body: { foo: "bar" }
 };
 
-/** Make a store with the records that `findRecords` gives for a fingerprint. */
+/** Make a store with the records that `findRecords` gives for each lookup. */
 const createStoreWith = (findRecords) => ({
   ...createRecordingStore().store,
-  lookup: async (_key, fingerprint) => findRecords(fingerprint)
+  lookup: async (key, fingerprint) => findRecords(key, fingerprint)
 });
 
 const KEY_IN_PROGRESS_PROBLEM = {
@@ -169,8 +170,8 @@ const PROBLEM_CASES = {
   "a key in progress": {
     key: PROBLEM_KEY,
     createStore: () =>
-      createStoreWith((fingerprint) => ({
-        byKey: { key: PROBLEM_KEY, fingerprint, status: "processing" },
+      createStoreWith((key, fingerprint) => ({
+        byKey: { key, fingerprint, status: "processing" },
         byFingerprint: null
       })),
     problem: KEY_IN_PROGRESS_PROBLEM
@@ -189,8 +190,8 @@ const PROBLEM_CASES = {
   "a key with a different payload": {
     key: PROBLEM_KEY,
     createStore: () =>
-      createStoreWith(() => ({
-        byKey: { key: PROBLEM_KEY, fingerprint: "other", status: "complete" },
+      createStoreWith((key) => ({
+        byKey: { key, fingerprint: "other", status: "complete" },
         byFingerprint: null
       })),
     problem: {
@@ -205,7 +206,7 @@ const PROBLEM_CASES = {
   "a payload with a different key": {
     key: PROBLEM_KEY,
     createStore: () =>
-      createStoreWith((fingerprint) => ({
+      createStoreWith((_key, fingerprint) => ({
         byKey: null,
         byFingerprint: { key: "other", fingerprint, status: "complete" }
       })),
@@ -222,30 +223,178 @@ const PROBLEM_CASES = {
 };
 
 /**
- * The second request, after `POST /test` with `key` and `body` completed. It
- * differs from the first request only in the given fields.
+ * The second request, after `POST /test` completed. It differs from the first
+ * request only in the fields of `changes`.
  *
- * - `path`, `method`, `host`, `key` and `body` replace those of the first request.
- * - `status` is the status of an error. Without it, the client gets a replay.
+ * The result is "replay", "run" if the handler runs, or the status of an error.
+ * `withUrl` is the result if the adapter gives the URL to core.
  */
 const SECOND_REQUEST_CASES = {
-  "the same key and body on a different path": { path: "/other" },
+  "the same request": { changes: {}, withoutUrl: "replay", withUrl: "replay" },
+  "the same key and body on a different path": {
+    changes: { path: "/other" },
+    withoutUrl: "replay",
+    withUrl: "run"
+  },
   "the same key and a different body on a different path": {
-    path: "/other",
-    body: { foo: "different" },
-    status: 422
+    changes: { path: "/other", body: { foo: "different" } },
+    withoutUrl: 422,
+    withUrl: "run"
   },
   "a new key and the same body on a different path": {
-    path: "/other",
-    key: "second-request-key-22222",
-    status: 409
+    changes: { path: "/other", key: "second-request-key-22222" },
+    withoutUrl: 409,
+    withUrl: "run"
   },
-  "the same key and body with a different method": { method: "PATCH" },
+  "the same key and body with a slash at the end of the path": {
+    changes: { path: "/test/" },
+    withoutUrl: "replay",
+    withUrl: "run"
+  },
+  "the same key and body with a different method": {
+    changes: { method: "PATCH" },
+    withoutUrl: "replay",
+    withUrl: "run"
+  },
   "the same key and body with a different query string": {
-    path: "/test?dryRun=false"
+    changes: { path: "/test?dryRun=false" },
+    withoutUrl: "replay",
+    withUrl: 422
   },
-  "the same key and body with a different host": { host: "b.example" }
+  "a new key and the same body with a different query string": {
+    changes: { path: "/test?dryRun=false", key: "second-request-key-22222" },
+    withoutUrl: 409,
+    withUrl: "run"
+  },
+  "a new key and the same body": {
+    changes: { key: "second-request-key-22222" },
+    withoutUrl: 409,
+    withUrl: 409
+  },
+  "the same key and body with a different host": {
+    changes: { host: "b.example" },
+    withoutUrl: "replay",
+    withUrl: "replay"
+  }
 };
+
+/**
+ * The second request, after `POST /test` of `firstUser` completed. `scope`
+ * gives the user. The result is the same as in `SECOND_REQUEST_CASES`.
+ */
+const USER_CASES = {
+  "the same request of the same user": {
+    firstUser: "user-1",
+    changes: { user: "user-1" },
+    result: "replay"
+  },
+  "the same request of a different user": {
+    firstUser: "user-1",
+    changes: { user: "user-2" },
+    result: "run"
+  },
+  "the same key and a different body of a different user": {
+    firstUser: "user-1",
+    changes: { user: "user-2", body: { foo: "different" } },
+    result: "run"
+  },
+  "a new key and the same body of a different user": {
+    firstUser: "user-1",
+    changes: { user: "user-2", key: "second-request-key-22222" },
+    result: "run"
+  },
+  "a new key and the same body of the same user": {
+    firstUser: "user-1",
+    changes: { user: "user-1", key: "second-request-key-22222" },
+    result: 409
+  },
+  "the same request without a user, after a request with a user": {
+    firstUser: "user-1",
+    changes: {},
+    result: "run"
+  },
+  "the same request, both without a user": { changes: {}, result: "replay" }
+};
+
+/**
+ * Send two requests, the second after the store has the response of the first,
+ * and make sure that the second has the expected result.
+ * @param {Object} t
+ * @param {Object} adapter
+ * @param {Object} requests
+ * @param {Object} [requests.first] - The fields that differ from the defaults
+ * @param {Object} requests.second - The fields that differ from the defaults
+ * @param {"replay" | "run" | number} requests.result
+ * @param {Object} [options] - Options of the middleware
+ */
+async function checkSecondRequest(
+  t,
+  adapter,
+  { first: firstFields = {}, second: secondFields, result },
+  options
+) {
+  const sqlStore = adapter.createStore();
+  const { store, completed } = trackCompletion(sqlStore);
+  const { mount, request, teardown } = await adapter.setup();
+  const middleware = adapter.createMiddleware({ store, ...options });
+  let runs = 0;
+  for (const [method, path] of [
+    ["POST", "/test"],
+    ["POST", "/test/"],
+    ["PATCH", "/test"],
+    ["POST", "/other"]
+  ]) {
+    mount(method, path, middleware, async (_req, res) => {
+      runs++;
+      return res.send({ run: runs });
+    });
+  }
+  const send = async ({
+    method = "POST",
+    path = "/test",
+    host = "a.example",
+    key = "second-request-key-11111",
+    user,
+    body = { foo: "bar" }
+  }) =>
+    normalizeResponse(
+      await request({
+        method,
+        path,
+        headers: {
+          host,
+          "idempotency-key": key,
+          ...(user && { "x-user": user })
+        },
+        body
+      })
+    );
+
+  const first = await send(firstFields);
+  await completed;
+  const second = await send(secondFields);
+
+  t.strictSame(first.body, { run: 1 });
+  t.equal(runs, result === "run" ? 2 : 1);
+  if (typeof result === "number") {
+    t.equal(second.status, result);
+    t.equal(
+      second.body.idempotency_key,
+      secondFields.key ?? "second-request-key-11111",
+      "the problem has the key of the client"
+    );
+  } else {
+    t.equal(second.status, 200);
+    t.strictSame(second.body, { run: runs });
+    t.equal(
+      second.headers["x-idempotent-replayed"],
+      result === "replay" ? "true" : undefined
+    );
+  }
+
+  await teardown();
+  await sqlStore.close();
+}
 
 /**
  * Send one request to an application with one route.
@@ -362,9 +511,18 @@ function failToConvert(t, text) {
  * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
  *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
  * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
+ * @param {boolean} [adapter.givesUrl] - The adapter gives the URL and the request to core
+ * @param {Function} [adapter.getHeader] - (request, name) => string | undefined.
+ *   Reads a header of the request that `scope` gets
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
+
+  /** The key and the fingerprint that the store gets for `POST /test` */
+  const identify = async ({ key, body }) =>
+    adapter.givesUrl
+      ? storedIdentity({ url: "/test", key, body })
+      : { recordKey: key, fingerprint: await generateFingerprint(body) };
 
   for (const [name, response] of Object.entries(REPLAY_CASES)) {
     if (adapter.unsupportedReplays?.includes(name)) {
@@ -507,14 +665,15 @@ export function runAdapterTests(adapter) {
       }
     );
 
-    const fingerprint = await generateFingerprint(
-      JSON.stringify({ data: "test", nested: { name: "a" } })
+    const { recordKey, fingerprint } = await identify({
+      key,
+      body: JSON.stringify({ data: "test", nested: { name: "a" } })
+    });
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
+    t.strictSame(
+      calls.find(([method]) => method === "startProcessing"),
+      ["startProcessing", recordKey, fingerprint, 1234, { lockTtlMs: 567 }]
     );
-    // Express and Fastify can call `complete` after they send the response.
-    t.strictSame(calls.slice(0, 2), [
-      ["lookup", key, fingerprint],
-      ["startProcessing", key, fingerprint, 1234, { lockTtlMs: 567 }]
-    ]);
   });
 
   test(`${adapter.name} - the handler can read the body after a claim`, async (t) => {
@@ -532,7 +691,7 @@ export function runAdapterTests(adapter) {
       async (req, res) => res.send({ received: req.body })
     );
 
-    t.equal(calls[1][0], "startProcessing");
+    t.ok(calls.some(([method]) => method === "startProcessing"));
     t.strictSame(body, { received: { foo: "bar" } });
   });
 
@@ -863,8 +1022,8 @@ export function runAdapterTests(adapter) {
       lookup: async () => {
         lookupCount++;
         // Defer the two initial request lookups so both requests are in
-        // flight before the winner claims the key; the loser's re-lookup
-        // (third call) returns a miss so it takes the 409 branch.
+        // flight before the winner claims the key; the later
+        // lookups return a miss so that the loser takes the 409 branch.
         if (lookupCount <= 2) {
           return new Promise((resolve) => {
             lookupResolvers.push(resolve);
@@ -946,14 +1105,11 @@ export function runAdapterTests(adapter) {
     // Pre-populate store with "processing" state for the SAME payload the
     // request will send, so it is a same-payload retry (-> 409), not a
     // fingerprint-mismatch (which would be -> 422).
-    const fingerprint = await generateFingerprint(
-      JSON.stringify({ foo: "bar" })
-    );
-    await store.startProcessing(
-      "concurrent-key-12345678901",
-      fingerprint,
-      60000
-    );
+    const { recordKey, fingerprint } = await identify({
+      key: "concurrent-key-12345678901",
+      body: JSON.stringify({ foo: "bar" })
+    });
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const middleware = adapter.createMiddleware({ store });
 
@@ -1051,58 +1207,116 @@ export function runAdapterTests(adapter) {
     await teardown();
   });
 
-  for (const [name, { status, ...changes }] of Object.entries(
+  for (const [name, { changes, withUrl, withoutUrl }] of Object.entries(
     SECOND_REQUEST_CASES
   )) {
-    const result = status ? `returns ${status}` : "gets a replay";
-    test(`${adapter.name} - ${name} ${result}`, async (t) => {
-      const sqlStore = adapter.createStore();
-      const { store, completed } = trackCompletion(sqlStore);
+    const result = adapter.givesUrl ? withUrl : withoutUrl;
+    test(`${adapter.name} - second request: ${name} gives ${result}`, (t) =>
+      checkSecondRequest(t, adapter, { second: changes, result }));
+  }
+
+  if (adapter.givesUrl) {
+    for (const [name, { firstUser, changes, result }] of Object.entries(
+      USER_CASES
+    )) {
+      test(`${adapter.name} - second request: ${name} gives ${result}`, (t) =>
+        checkSecondRequest(
+          t,
+          adapter,
+          { first: { user: firstUser }, second: changes, result },
+          {
+            scope: (request) =>
+              adapter.getHeader(request, "x-user") ?? undefined
+          }
+        ));
+    }
+
+    test(`${adapter.name} - a request in progress does not block a different path`, async (t) => {
+      const store = adapter.createStore();
       const { mount, request, teardown } = await adapter.setup();
       const middleware = adapter.createMiddleware({ store });
-      const handlerCalls = [];
-      for (const [method, path] of [
-        ["POST", "/test"],
-        ["PATCH", "/test"],
-        ["POST", "/other"]
-      ]) {
-        mount(method, path, middleware, async (_req, res) => {
-          handlerCalls.push(`${method} ${path}`);
-          return res.send({ handledBy: `${method} ${path}` });
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      mount("POST", "/test", middleware, async (_req, res) => {
+        started.resolve();
+        await release.promise;
+        return res.send({ path: "/test" });
+      });
+      mount("POST", "/other", middleware, async (_req, res) =>
+        res.send({ path: "/other" })
+      );
+      const send = (path) =>
+        request({
+          method: "POST",
+          path,
+          headers: { "idempotency-key": PROBLEM_KEY },
+          body: { foo: "bar" }
         });
-      }
-      const send = async ({
-        method = "POST",
-        path = "/test",
-        host = "a.example",
-        key = "second-request-key-11111",
-        body = { foo: "bar" }
-      }) =>
-        normalizeResponse(
-          await request({
-            method,
-            path,
-            headers: { host, "idempotency-key": key },
-            body
-          })
-        );
 
-      const first = await send({});
-      await completed;
-      const second = await send(changes);
+      const first = send("/test");
+      await started.promise;
+      const second = await send("/other");
+      release.resolve();
 
-      t.strictSame(first.body, { handledBy: "POST /test" });
-      t.strictSame(handlerCalls, ["POST /test"]);
-      t.equal(second.status, status ?? 200);
-      if (!status) {
-        t.strictSame(second.body, first.body);
-        t.equal(second.headers["x-idempotent-replayed"], "true");
-      }
-
+      t.strictSame(second.body, { path: "/other" });
+      t.strictSame((await first).body, { path: "/test" });
       await teardown();
-      await sqlStore.close();
     });
   }
+
+  for (const [name, scope] of [
+    [
+      "a scope that fails",
+      () => {
+        throw new Error("no session");
+      }
+    ],
+    ...(adapter.givesUrl
+      ? []
+      : [["a scope that the adapter does not support", () => "user-1"]])
+  ]) {
+    test(`${adapter.name} - refuses a request with ${name}`, async (t) => {
+      t.capture(console, "error");
+      const { store, calls } = createRecordingStore();
+      const { status, body } = await sendOnce(
+        adapter,
+        { store, scope },
+        { headers: { "idempotency-key": PROBLEM_KEY } },
+        async (_req, res) => {
+          t.fail("called the handler");
+          return res.send({});
+        }
+      );
+
+      t.equal(status, 503);
+      t.equal(body.type, "https://js.idempot.dev/problems#scope-unavailable");
+      t.strictSame(calls, []);
+    });
+  }
+
+  test(`${adapter.name} - replays a record from an earlier version`, async (t) => {
+    const store = adapter.createStore();
+    const fingerprint = await generateFingerprint('{"foo":"bar"}');
+    await store.startProcessing(PROBLEM_KEY, fingerprint, 60000);
+    await store.complete(PROBLEM_KEY, {
+      status: 201,
+      headers: { "content-type": "application/json" },
+      body: '{"saved":true}'
+    });
+
+    const { status, body } = await sendOnce(
+      adapter,
+      { store },
+      { headers: { "idempotency-key": PROBLEM_KEY } },
+      async (_req, res) => {
+        t.fail("called the handler");
+        return res.send({});
+      }
+    );
+
+    t.equal(status, 201);
+    t.strictSame(body, { saved: true });
+  });
 
   // Test: Torn lookup (byKey miss, byFingerprint hit for the same key) with a
   // processing record must 409, not execute the handler uncached.
@@ -1210,14 +1424,14 @@ export function runAdapterTests(adapter) {
   // startProcessing loses the race, and the recheck observes the torn shape
   // {byKey: null, byFingerprint: <same-key record>}.
   test(`${adapter.name} - torn recheck with processing fingerprint record returns 409`, async (t) => {
-    let lookupCalls = 0;
+    let recheckCalls = 0;
     let startProcessingCalls = 0;
     const store = {
       lookup: async (key, fingerprint) => {
-        lookupCalls++;
-        if (lookupCalls === 1) {
+        if (startProcessingCalls === 0) {
           return { byKey: null, byFingerprint: null };
         }
+        recheckCalls++;
         return {
           byKey: null,
           byFingerprint: {
@@ -1256,7 +1470,7 @@ export function runAdapterTests(adapter) {
     t.equal(response.status, 409, "should return 409 for in-flight request");
     t.equal(callCount, 0, "handler must not run for an in-flight key");
     t.equal(startProcessingCalls, 1, "startProcessing should be called once");
-    t.equal(lookupCalls, 2, "recheck lookup should be issued once");
+    t.equal(recheckCalls, 1, "recheck lookup should be issued once");
 
     await teardown();
   });
@@ -1266,14 +1480,14 @@ export function runAdapterTests(adapter) {
   // fallback (getCachedResponse reads byKey, so the recheck promotion is what
   // makes the completed winner's response visible to the loser).
   test(`${adapter.name} - torn recheck with complete fingerprint record replays`, async (t) => {
-    let lookupCalls = 0;
+    let recheckCalls = 0;
     let startProcessingCalls = 0;
     const store = {
       lookup: async (key, fingerprint) => {
-        lookupCalls++;
-        if (lookupCalls === 1) {
+        if (startProcessingCalls === 0) {
           return { byKey: null, byFingerprint: null };
         }
+        recheckCalls++;
         return {
           byKey: null,
           byFingerprint: {
@@ -1322,7 +1536,7 @@ export function runAdapterTests(adapter) {
       "replayed body, not handler body"
     );
     t.equal(startProcessingCalls, 1, "startProcessing should be called once");
-    t.equal(lookupCalls, 2, "recheck lookup should be issued once");
+    t.equal(recheckCalls, 1, "recheck lookup should be issued once");
 
     const replayHeader =
       response.headers["x-idempotent-replayed"] ||
@@ -1703,10 +1917,7 @@ export function runAdapterTests(adapter) {
     // Express and Fastify save the response after they send it.
     await new Promise((done) => setImmediate(done));
 
-    t.strictSame(
-      calls.map(([name]) => name),
-      ["lookup", "startProcessing"]
-    );
+    t.equal(calls.at(-1)[0], "startProcessing", "does not save the response");
     t.equal(response.status, 200);
     t.strictSame(response.body, { huge: true });
     t.strictSame(
@@ -1908,11 +2119,11 @@ export function runAdapterTests(adapter) {
 
   // Test: Resilience retries until success
   test(`${adapter.name} - withResilience retries until success`, async (t) => {
-    let attempts = 0;
+    const lookedUpKeys = [];
     const flakyStore = {
-      lookup: () => {
-        attempts++;
-        if (attempts < 3) {
+      lookup: (key) => {
+        lookedUpKeys.push(key);
+        if (lookedUpKeys.length < 3) {
           throw new Error("Transient error");
         }
         return Promise.resolve({ byKey: null, byFingerprint: null });
@@ -1938,7 +2149,9 @@ export function runAdapterTests(adapter) {
     );
 
     t.equal(response.status, 200, "should succeed after retries");
-    t.equal(attempts, 3, "should retry 3 times");
+    const [firstKey] = lookedUpKeys;
+    const attempts = lookedUpKeys.filter((key) => key === firstKey);
+    t.equal(attempts.length, 3, "should retry 3 times");
 
     await teardown();
   });
