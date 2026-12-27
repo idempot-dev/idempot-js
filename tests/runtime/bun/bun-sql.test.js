@@ -60,6 +60,7 @@ function errorWithSecret(message) {
 runStoreTests({
   name: "bun-sql sqlite",
   test,
+  claims: true,
   createStore: () => new BunSqlIdempotencyStore("sqlite://:memory:")
 });
 
@@ -329,6 +330,35 @@ describe("BunSqlIdempotencyStore", () => {
       await expect(
         store.startProcessing("fresh-key", undefined, 60000)
       ).rejects.toThrow(/NOT NULL/);
+    });
+  });
+
+  describe("complete", () => {
+    test.each([
+      ["three times if each update ends in a deadlock", 1213, 3],
+      ["once after an error that is not a deadlock", 1205, 1]
+    ])("on MySQL, sends the update %s", async (_, errno, times) => {
+      const mysqlStore = new BunSqlIdempotencyStore(
+        "mysql://user:pass@localhost:3306/test"
+      );
+      const failure = Object.assign(new Error("The update failed"), { errno });
+      let updates = 0;
+      replaceConnections(mysqlStore, async (sql) => {
+        if (sql.startsWith("UPDATE")) {
+          updates++;
+          throw failure;
+        }
+        return [];
+      });
+
+      await expect(
+        mysqlStore.complete(
+          "key",
+          { status: 200, headers: {}, body: "ok" },
+          { claim: { expiresAt: 1 }, ttlMs: 60000 }
+        )
+      ).rejects.toBe(failure);
+      expect(updates).toBe(times);
     });
   });
 

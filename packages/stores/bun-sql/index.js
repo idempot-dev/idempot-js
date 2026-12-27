@@ -8,6 +8,7 @@
 // @ts-nocheck - bun:sqlite and bun:sql are only available in Bun runtime
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
+import { IdempotencyClaimLostError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
@@ -42,6 +43,8 @@ const TABLE_LOCK_TIMEOUT_MS = 100;
 const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
+const MYSQL_DEADLOCK = 1213;
+const MAX_SAVE_ATTEMPTS = 3;
 
 /**
  * Limit the wait of a PostgreSQL statement for a lock. Without a limit, a
@@ -435,11 +438,15 @@ export class BunSqlIdempotencyStore {
    * @param {string} key - The request key
    * @param {string} fingerprint - The request fingerprint
    * @param {number} ttlMs - Time to live in milliseconds
-   * @returns {Promise<void>}
+   * @param {{lockTtlMs: number}} [lock] - Time that the claim holds the key, in place of `ttlMs`
+   * @returns {Promise<{expiresAt: number}>} The claim, to give to `complete`
    */
-  async startProcessing(key, fingerprint, ttlMs) {
+  async startProcessing(key, fingerprint, ttlMs, lock) {
     await this.#ready();
     const now = Date.now();
+    // Each claim of a key has a later time than the claim before it, so the
+    // time identifies the claim.
+    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -455,19 +462,19 @@ export class BunSqlIdempotencyStore {
         WHERE key = ? AND expires_at <= ?
       `
         )
-        .run(fingerprint, now + ttlMs, key, now);
+        .run(fingerprint, claim.expiresAt, key, now);
       if (reclaimed.changes > 0) {
-        return;
+        return claim;
       }
     } else {
       const keyColumn = this.isMySQL ? "`key`" : '"key"';
       const reclaimSql = `UPDATE idempotency_records SET fingerprint = ${this.isMySQL ? "?" : "$2"}, status = 'processing', expires_at = ${this.isMySQL ? "?" : "$3"}, response_status = NULL, response_headers = NULL, response_body = NULL WHERE ${keyColumn} = ${this.isMySQL ? "?" : "$1"} AND expires_at <= ${this.isMySQL ? "?" : "$4"}`;
       const reclaimParams = this.isMySQL
-        ? [fingerprint, now + ttlMs, key, now]
-        : [key, fingerprint, now + ttlMs, now];
+        ? [fingerprint, claim.expiresAt, key, now]
+        : [key, fingerprint, claim.expiresAt, now];
       const reclaimed = await this.db.unsafe(reclaimSql, reclaimParams);
       if (writtenRows(reclaimed) > 0) {
-        return;
+        return claim;
       }
     }
 
@@ -481,36 +488,64 @@ export class BunSqlIdempotencyStore {
         VALUES (?, ?, 'processing', ?)
       `
           )
-          .run(key, fingerprint, Date.now() + ttlMs);
+          .run(key, fingerprint, claim.expiresAt);
       } else {
         const keyColumn = this.isMySQL ? "`key`" : '"key"';
 
         if (this.isMySQL) {
           await this.db.unsafe(
             `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
-            [key, fingerprint, Date.now() + ttlMs]
+            [key, fingerprint, claim.expiresAt]
           );
         } else {
           await this.db.unsafe(
             `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES ($1, $2, 'processing', $3)`,
-            [key, fingerprint, Date.now() + ttlMs]
+            [key, fingerprint, claim.expiresAt]
           );
         }
       }
     } catch (error) {
       throw toClaimError(error, key);
     }
+    return claim;
   }
 
   /**
    * Mark a request as complete with its response
    * @param {string} key - The request key
    * @param {StoredResponse} response - The response object
+   * @param {{claim: any, ttlMs: number}} [claimed] - The claim, and the time to live of the response
    * @returns {Promise<void>}
-   * @throws {Error} If no record found for key
+   * @throws {IdempotencyClaimLostError} If the request no longer holds its claim
+   * @throws {Error} If no claim is given and no record found for key
    */
-  async complete(key, response) {
+  async complete(key, response, claimed) {
     await this.#ready();
+    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
+    const saved = await this.#saveResponse(key, response, {
+      expiresAt,
+      claimedAt: claimed?.claim.expiresAt ?? null
+    });
+    if (!saved) {
+      throw claimed
+        ? new IdempotencyClaimLostError(`Claim lost for key: ${key}`)
+        : new Error(`No record found for key: ${key}`);
+    }
+  }
+
+  /**
+   * @param {string} key
+   * @param {StoredResponse} response
+   * @param {{expiresAt: number | null, claimedAt: number | null}} times - the new expiry time, and the
+   *   expiry time that the record must have. With `null`, the record keeps its time and can have any.
+   * @returns {Promise<boolean>} whether the record exists and has the response
+   */
+  async #saveResponse(key, response, { expiresAt, claimedAt }) {
+    const values = [
+      response.status,
+      JSON.stringify(response.headers),
+      response.body
+    ];
 
     if (this.isSqlite) {
       const result = this.db
@@ -520,58 +555,54 @@ export class BunSqlIdempotencyStore {
         SET status = 'complete',
             response_status = ?,
             response_headers = ?,
-            response_body = ?
-        WHERE key = ?
+            response_body = ?,
+            expires_at = COALESCE(?, expires_at)
+        WHERE key = ? AND expires_at = COALESCE(?, expires_at)
       `
         )
-        .run(
-          response.status,
-          JSON.stringify(response.headers),
-          response.body,
-          key
-        );
+        .run(...values, expiresAt, key, claimedAt);
+      return result.changes > 0;
+    }
 
-      if (result.changes === 0) {
-        throw new Error(`No record found for key: ${key}`);
-      }
-    } else {
-      const keyColumn = this.isMySQL ? "`key`" : '"key"';
+    if (!this.isMySQL) {
+      const result = await this.db.unsafe(
+        `UPDATE idempotency_records SET status = 'complete', response_status = $1, response_headers = $2, response_body = $3, expires_at = COALESCE($4, expires_at) WHERE "key" = $5 AND expires_at = COALESCE($6, expires_at)`,
+        [...values, expiresAt, key, claimedAt]
+      );
+      return writtenRows(result) > 0;
+    }
 
-      let result;
-      if (this.isMySQL) {
-        result = await this.db.unsafe(
-          `UPDATE idempotency_records SET status = 'complete', response_status = ?, response_headers = ?, response_body = ? WHERE ${keyColumn} = ?`,
-          [
-            response.status,
-            JSON.stringify(response.headers),
-            response.body,
-            key
-          ]
-        );
-      } else {
-        result = await this.db.unsafe(
-          `UPDATE idempotency_records SET status = 'complete', response_status = $1, response_headers = $2, response_body = $3 WHERE ${keyColumn} = $4`,
-          [
-            response.status,
-            JSON.stringify(response.headers),
-            response.body,
-            key
-          ]
-        );
-      }
+    const result = await this.#saveOnMysql(
+      "UPDATE idempotency_records SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE `key` = ? AND expires_at = COALESCE(?, expires_at)",
+      [...values, expiresAt, key, claimedAt]
+    );
+    if (writtenRows(result) > 0) {
+      return true;
+    }
+    // The record can already have this response and this expiry time.
+    const rows = await this.db.unsafe(
+      "SELECT 1 FROM idempotency_records WHERE `key` = ? AND status = 'complete' AND expires_at = COALESCE(?, expires_at)",
+      [key, expiresAt]
+    );
+    return rows.length > 0;
+  }
 
-      let found = writtenRows(result) > 0;
-      if (!found && this.isMySQL) {
-        // The record can exist and already have this response.
-        const rows = await this.db.unsafe(
-          "SELECT 1 FROM idempotency_records WHERE `key` = ?",
-          [key]
-        );
-        found = rows.length > 0;
+  /**
+   * Run an update, and run it again after a deadlock. The purge of a lookup
+   * locks the index entry of a record before its row, and the update locks
+   * them in the reverse order. MySQL then undoes one of the two statements.
+   * @param {string} sql
+   * @param {any[]} values
+   * @param {number} [attempts]
+   */
+  async #saveOnMysql(sql, values, attempts = MAX_SAVE_ATTEMPTS) {
+    try {
+      return await this.db.unsafe(sql, values);
+    } catch (error) {
+      if (error.errno !== MYSQL_DEADLOCK || attempts === 1) {
+        throw error;
       }
-      if (!found) {
-        throw new Error(`No record found for key: ${key}`);
-      }
+      return this.#saveOnMysql(sql, values, attempts - 1);
     }
   }
 }
