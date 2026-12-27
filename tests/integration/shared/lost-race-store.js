@@ -33,11 +33,11 @@ export function createLostRaceStore(store, { missRecheck = false } = {}) {
       }
       return store.lookup(key, fingerprint);
     },
-    async startProcessing(key, fingerprint, ttlMs) {
-      return store.startProcessing(key, fingerprint, ttlMs);
+    async startProcessing(...args) {
+      return store.startProcessing(...args);
     },
-    async complete(key, response) {
-      return store.complete(key, response);
+    async complete(...args) {
+      return store.complete(...args);
     },
     async close() {
       return store.close();
