@@ -52,12 +52,9 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * How the flow reads a request.
  * @typedef {Object} FlowRequest
  * @property {string} method - In upper case
- * @property {string} [url] - The URL that the server received, before a rewrite
- *   and with the prefix of a router. Without it, a key has one record for all
- *   paths and methods, and a request is refused if the application sets
- *   `scope`.
- * @property {unknown} [source] - The request of the framework, for `scope`.
- *   Without it, a request is refused if the application sets `scope`
+ * @property {string} url - The URL that the server received, before a rewrite
+ *   and with the prefix of a router
+ * @property {unknown} source - The request of the framework, for `scope`
  * @property {(name: string) => string | undefined} getHeader - Gets the value
  *   of a header. The name is in lower case.
  * @property {() => string | ArrayBuffer | Promise<string | ArrayBuffer>} readBody -
@@ -270,9 +267,6 @@ export function createRequestFlow(options) {
     let owner;
     if (opts.scope) {
       try {
-        if (url === undefined || source === undefined) {
-          throw new Error("This adapter does not support the option scope");
-        }
         owner = findOwner(opts.scope, source);
         scopeFailures.reset();
       } catch (error) {
@@ -287,7 +281,7 @@ export function createRequestFlow(options) {
 
   /**
    * Claims a valid key, or finds why the handler must not run.
-   * @param {{method: string, url?: string, owner?: string, key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
+   * @param {{method: string, url: string, owner?: string, key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
    * @returns {Promise<FlowOutcome>}
    */
   const claimKey = async ({
@@ -315,16 +309,13 @@ export function createRequestFlow(options) {
     }
 
     // Problems and logs have `key`. The store has `recordKey`.
-    const { recordKey, fingerprint } =
-      url === undefined
-        ? { recordKey: key, fingerprint: bodyFingerprint }
-        : identifyRequest({
-            method,
-            url,
-            owner,
-            key,
-            bodyFingerprint
-          });
+    const { recordKey, fingerprint } = identifyRequest({
+      method,
+      url,
+      owner,
+      key,
+      bodyFingerprint
+    });
 
     const refuseUnavailable = () =>
       refuse(storeUnavailableResponse({ status: 503, instance }));
@@ -394,7 +385,7 @@ export function createRequestFlow(options) {
           await store.lookup(recordKey, fingerprint),
           recordKey
         );
-        if (!lookup.byKey && url !== undefined) {
+        if (!lookup.byKey) {
           earlier = reconcileLookup(
             await store.lookup(key, bodyFingerprint),
             key

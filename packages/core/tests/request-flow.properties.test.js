@@ -20,8 +20,8 @@ const createFlow = (options) =>
 
 const request = ({
   method = "POST",
-  url,
-  source,
+  url = "/orders",
+  source = {},
   key = KEY,
   body = BODY
 } = {}) => ({
@@ -184,7 +184,7 @@ test("property: only a request with a valid key gets to the body and the store",
         assert.equal(reads, isClaim ? 1 : 0);
         assert.deepEqual(
           calls.map(([name]) => name),
-          isClaim ? ["lookup", "startProcessing"] : []
+          isClaim ? ["lookup", "lookup", "startProcessing"] : []
         );
       }
     )
@@ -348,13 +348,29 @@ test("property: the handler runs only after a claim, for each result of the stor
         const lookups = [firstLookup, secondLookup];
         const { begin } = createFlow({
           store: {
-            async lookup() {
+            async lookup(key, fingerprint) {
+              if (key === KEY) {
+                return { byKey: null, byFingerprint: null };
+              }
               calls.push("lookup");
               const result = lookups.shift();
               if (result === FAILED) {
                 throw new Error("lookup failed");
               }
-              return result;
+              // The records with the identity that the store gets
+              const identified = (record) =>
+                record && {
+                  ...record,
+                  key: record.key === KEY ? key : record.key,
+                  fingerprint:
+                    record.fingerprint === FINGERPRINT
+                      ? fingerprint
+                      : record.fingerprint
+                };
+              return {
+                byKey: identified(result.byKey),
+                byFingerprint: identified(result.byFingerprint)
+              };
             },
             async startProcessing() {
               calls.push("claim");
@@ -625,7 +641,7 @@ test("property: a record from an earlier version applies by the earlier rules, b
         const needsClaim = after(firstLookup) === undefined;
 
         assert.equal(
-          describe(await begin(request({ url: "/orders" }))),
+          describe(await begin(request())),
           after(firstLookup, afterClaim)
         );
         assert.equal(claimedKey !== undefined, needsClaim);
@@ -665,7 +681,7 @@ test("property: scope gives a valid owner, or the request does not use the store
         });
 
         const outcome = await begin({
-          ...request({ url: "/orders", source: {} }),
+          ...request(),
           readBody: () => {
             reads++;
             return BODY;

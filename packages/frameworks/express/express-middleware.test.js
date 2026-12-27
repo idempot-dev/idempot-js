@@ -396,7 +396,6 @@ for (const [version, createApp] of [
 
 runAdapterTests({
   name: "express",
-  givesUrl: true,
   getHeader: (req, name) => req.get(name),
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = express();
