@@ -43,6 +43,8 @@ The store creates a table named `idempotency_records` with:
 - `response_body` (MEDIUMTEXT)
 - `expires_at` (BIGINT, Unix time in milliseconds, indexed)
 
+The `key` column contains a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
+
 The first operation creates the table and its indexes if the table does not exist. Operations wait for this setup, for at most 5 seconds. If the setup fails, the store logs the cause, and the next operation starts the setup again.
 
 Run one lookup before your application accepts requests. If the database has a problem, the store logs the cause at startup and the lookup fails. To let the application start in that case, catch the error, and a later operation starts the setup again. Without this step, the first requests can wait longer than the store timeout of the middleware (500 ms by default), and the middleware responds with 503.

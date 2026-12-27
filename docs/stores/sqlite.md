@@ -29,6 +29,10 @@ process.on("SIGINT", () => {
 });
 ```
 
+## Stored keys
+
+The `key` column contains a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
+
 ## API
 
 ### `new SqliteIdempotencyStore(options)`

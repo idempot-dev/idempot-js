@@ -124,18 +124,19 @@ app.post("/orders", idempotency({ store }), async (c) => {
 
 The middleware accepts an options object with the following properties:
 
-| Option           | Type               | Default               | Description                                                                                                                                |
-| ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `store`          | `IdempotencyStore` | required              | Storage backend (Redis, PostgreSQL, MySQL, SQLite)                                                                                         |
-| `required`       | `boolean`          | `true`                | Whether the `Idempotency-Key` header is required                                                                                           |
-| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay                                                                         |
-| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key. If a handler runs longer, a retry can run it again                          |
-| `minKeyLength`   | `number`           | `21`                  | Minimum length for idempotency keys                                                                                                        |
-| `maxKeyLength`   | `number`           | `255`                 | Maximum length for idempotency keys                                                                                                        |
-| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude from request fingerprint                                                                                            |
-| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                                                                    |
-| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header of the `409` response for a request in progress. `false` removes the header                          |
-| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body. Only applied to JSON responses; markdown responses remain unchanged. |
+| Option           | Type               | Default               | Description                                                                                                                                                                             |
+| ---------------- | ------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`          | `IdempotencyStore` | required              | Storage backend (Redis, PostgreSQL, MySQL, SQLite)                                                                                                                                      |
+| `required`       | `boolean`          | `true`                | Whether the `Idempotency-Key` header is required                                                                                                                                        |
+| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay                                                                                                                      |
+| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key. If a handler runs longer, a retry can run it again                                                                       |
+| `minKeyLength`   | `number`           | `21`                  | Minimum length for idempotency keys                                                                                                                                                     |
+| `maxKeyLength`   | `number`           | `255`                 | Maximum length for idempotency keys                                                                                                                                                     |
+| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude from request fingerprint                                                                                                                                         |
+| `scope`          | `Function`         | `undefined`           | Gives the user of a request, so that two users with the same key cannot get the response of each other. See [Separate users](https://js.idempot.dev/guide/configuration#separate-users) |
+| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                                                                                                                 |
+| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header of the `409` response for a request in progress. `false` removes the header                                                                       |
+| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body. Only applied to JSON responses; markdown responses remain unchanged.                                              |
 
 **Resilience options:**
 

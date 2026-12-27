@@ -47,6 +47,10 @@ To disable automatic resends, set `autoResendUnfulfilledCommands: false` on the 
 
 The [ioredis offline queue](https://github.com/redis/ioredis#offline-queue) is separate from resends. A queued command can still run after reconnect, even if the caller times out. Set `enableOfflineQueue: false` to fail commands instead of queueing them when the client cannot send them.
 
+## Stored keys
+
+The Redis key of a record contains the prefix and a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
+
 ## API
 
 ### `new RedisIdempotencyStore(options)`

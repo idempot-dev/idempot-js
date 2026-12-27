@@ -28,6 +28,7 @@ An unknown option causes an error when you create the middleware, also in `resil
 | `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255                                                                |
 | `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255                                                                |
 | `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint                                                             |
+| `scope`          | `Function`         | `undefined`           | Gives the user of a request, so that users do not share keys. See [Separate users](#separate-users)                        |
 | `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                                                    |
 | `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress                                                            |
 | `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body                                                       |
@@ -60,6 +61,190 @@ app.post("/orders", idempotency({ store, required: false }), handler);
 ```
 
 Setting `required: false` can be helpful during gradual rollout of idempotency protection.
+
+## Identity of an operation
+
+The middleware finds the record of a request by these values:
+
+- The HTTP method
+- The path that the server received, with the prefix of a router and before a rewrite
+- The user, if you set [`scope`](#separate-users)
+- The idempotency key
+
+A client can thus use a key again on a different endpoint, and the handler of that endpoint runs. A retry must use the same URL. The middleware compares the path as text: `/orders` and `/orders/` are two operations, also if your framework sends them to the same handler.
+
+The host is not part of the identity. If two hosts share a store and serve different tenants, return the tenant in `scope`. If two services share a table or a prefix, give each service its own, or combine the service name with the user in `scope`.
+
+The query string is part of the payload. A request with the same key and a different query string gets a `422`. `excludeFields` has no effect on the query string.
+
+A request with a new key and the payload of an earlier request gets a `409`, but only for the same method, path and user.
+
+## Separate users
+
+By default, all clients share their keys. If two users send the same key and the same body to the same endpoint, the second user gets the response of the first. To prevent this, set `scope`. It gets the request of the framework and returns the user:
+
+::: code-group
+
+```javascript [Hono]
+app.use("/orders", authenticate);
+app.post(
+  "/orders",
+  idempotency({
+    store,
+    scope: (c) => {
+      const id = c.get("user")?.id;
+      if (id === undefined) {
+        throw new Error("The request has no user");
+      }
+      return id;
+    }
+  }),
+  createOrder
+);
+```
+
+```javascript [Express]
+app.use(express.json(), authenticate);
+app.post(
+  "/orders",
+  idempotency({
+    store,
+    scope: (req) => {
+      const id = req.user?.id;
+      if (id === undefined) {
+        throw new Error("The request has no user");
+      }
+      return id;
+    }
+  }),
+  createOrder
+);
+```
+
+```javascript [Fastify]
+const middleware = idempotency({
+  store,
+  scope: (request) => {
+    const id = request.user?.id;
+    if (id === undefined) {
+      throw new Error("The request has no user");
+    }
+    return id;
+  }
+});
+app.post("/orders", { preHandler: [authenticate, middleware] }, createOrder);
+```
+
+```javascript [Bun]
+// The wrapper has no step before it, so an outer function finds the user.
+const users = new WeakMap();
+const createOrderOnce = idempotency({
+  store,
+  scope: (req) => {
+    const id = users.get(req)?.id;
+    if (id === undefined) {
+      throw new Error("The request has no user");
+    }
+    return id;
+  }
+})(createOrder);
+
+const routes = {
+  "/orders": async (req, server) => {
+    const user = await authenticate(req);
+    if (!user) {
+      return new Response(null, { status: 401 });
+    }
+    users.set(req, user);
+    return createOrderOnce(req, server);
+  }
+};
+```
+
+:::
+
+Obey these rules:
+
+- Run the authentication before the middleware.
+- Return a value that the server verified, for example the user ID of a session. Do not return a header that the client can set to any value.
+- Return a value that stays the same for the user. Do not return a token, because a retry with a new token runs the handler again.
+- If each request must have a user, throw an error for a request without one, as in the examples. The result `undefined` means that the request has no user. All requests without a user share their keys. If `scope` returns `req.user?.id` without a check, a missing user or ID removes the protection without an error.
+
+The result must be a string that is not empty, a safe integer or `undefined`. An integer is equal to its text: `42` and `"42"` are the same user. The function must be synchronous and must not read the body.
+
+If the function throws or returns a different value, the client gets a [`503`](../reference/errors.md#scope-unavailable) and the handler does not run. The middleware logs the error, so do not put a token in its message.
+
+The middleware calls `scope` only for a request with a valid key that it processes.
+
+To combine a tenant and a user, use `JSON.stringify`. Simple text such as `${tenant}-${user}` can be the same for two different pairs:
+
+```javascript
+idempotency({
+  store,
+  scope: (req) => {
+    const { tenantId, id } = req.user ?? {};
+    if (!tenantId || !id) {
+      throw new Error("The request has no tenant or no user");
+    }
+    return JSON.stringify([tenantId, id]);
+  }
+});
+```
+
+Make sure that each value exists. `JSON.stringify` changes a missing value to `null`, and the middleware cannot find this error.
+
+## Upgrade to records for each route
+
+This section applies to the major versions of the framework packages that add `scope`. Earlier versions find a record only by the key and the body.
+
+No table changes. The `key` column now contains a hash of the method, the path, the user and the key of the client. Hashes start with `v2,`. You cannot find a record by the key that the client sent. The log entries `Failed to cache response:` and `The idempotency record cannot be replayed:` contain that key.
+
+### Changes for clients
+
+| Request after a completed request                         | Earlier versions | Now              |
+| --------------------------------------------------------- | ---------------- | ---------------- |
+| The same key and body on a different path or method       | Replay           | The handler runs |
+| The same key and a different body on a different path     | `422`            | The handler runs |
+| A new key and the same body on a different path           | `409`            | The handler runs |
+| The same key and body with a different query string       | Replay           | `422`            |
+| A new key and the same body with a different query string | `409`            | The handler runs |
+
+### Records from earlier versions
+
+If an operation has no record, the middleware looks for a record from an earlier version with the same key. That record applies by the earlier rules until it expires, so a retry that a client sends after the upgrade gets its replay. The record also does not contain its path. Until it expires, a request with the same key to a different endpoint gets the old response or a `422`, and its handler does not run. A record from an earlier version with a different key has no effect. The handler thus runs for a new key with the payload of such a record.
+
+A record from an earlier version does not contain its user. Until it expires, a different user with the same key and body gets its response, also if you set `scope`. If this risk is not acceptable, delete these records after the last server of the earlier version stops. A retry of a request with a deleted record runs the handler again. On a large MySQL table, a deletion without `LIMIT` can make requests fail with a `503`.
+
+::: code-group
+
+```sql [PostgreSQL and SQLite]
+DELETE FROM idempotency_records WHERE key NOT LIKE 'v2,%';
+```
+
+```sql [MySQL]
+-- Repeat this statement until it deletes 0 rows
+DELETE FROM idempotency_records WHERE `key` NOT LIKE 'v2,%' LIMIT 1000;
+```
+
+```bash [Redis]
+# For a different prefix, change the pattern. The pattern also matches the
+# earlier records of each store with a prefix that starts with this prefix.
+redis-cli --scan --pattern 'idempotency:*' |
+  grep -v 'v2,[0-9a-f]\{61\}$' |
+  tr '\n' '\0' |
+  xargs -0 -r -n 100 redis-cli DEL
+```
+
+:::
+
+Another service can write records with the key of the client to the same table. The middleware cannot tell them from records of an earlier version. Give that service a different table or prefix.
+
+### Deploy the upgrade
+
+- Set `scope` in the same deployment as the upgrade. If you add it later, or change what it returns, the middleware does not find the earlier records. A retry then runs the handler again.
+- A server of an earlier version does not find the records of the new version. While both run, a retry on an old server runs the handler again. Two simultaneous requests, one on each version, also run it two times. If this is not acceptable, stop the old servers before you start the new ones.
+- After a rollback, the earlier version does not find the records of the new version. A retry then runs the handler again.
+- A new request now needs two lookups. If the store can read but cannot write, the failure rate of the circuit breaker is thus 33% and not 50%. An `errorThresholdPercentage` from 34 to 49 no longer opens the circuit in this case. The client still gets a `503`.
 
 ## Key Length Validation
 
