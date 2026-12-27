@@ -1,5 +1,5 @@
 import { Given, When } from "@cucumber/cucumber";
-import { generateFingerprint } from "../../../packages/core/src/fingerprint.js";
+import { storedIdentity } from "../../../packages/core/tests/stored-identity.js";
 import { UnavailableIdempotencyStore } from "./unavailable-store.js";
 
 Given(
@@ -51,8 +51,12 @@ Given("the key {string} is currently being processed", async function (key) {
   // Pre-populate store with "processing" state for the SAME payload the
   // concurrent scenarios send ({"foo":"bar"}), so this is a same-payload
   // retry (-> 409), not a fingerprint-mismatch (which would be -> 422).
-  const fingerprint = await generateFingerprint(JSON.stringify({ foo: "bar" }));
-  await this.store.startProcessing(key, fingerprint, 60000);
+  const { recordKey, fingerprint } = await storedIdentity({
+    url: this.requestPath,
+    key,
+    body: JSON.stringify({ foo: "bar" })
+  });
+  await this.store.startProcessing(recordKey, fingerprint, 60000);
 });
 
 Given(

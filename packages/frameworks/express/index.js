@@ -2,7 +2,7 @@
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
  * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
- * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("@idempot/core").IdempotencyOptions<import("express").Request>} IdempotencyOptions
  */
 
 import { captureNodeResponse } from "@idempot/core";
@@ -28,7 +28,7 @@ function sendCachedResponse(res, { status, headers, body }) {
 /**
  * Express middleware for idempotency
  * @param {IdempotencyOptions} options - Middleware options
- * @returns {((req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: IdempotencyCircuit }}
+ * @returns {((req: import("express").Request<any, any, any, any>, res: import("express").Response, next: import("express").NextFunction) => Promise<void>) & { circuit: IdempotencyCircuit }}
  */
 export function idempotency(options) {
   const { begin, circuit } = createRequestFlow(options);
@@ -40,6 +40,9 @@ export function idempotency(options) {
     try {
       const answer = begin({
         method: req.method,
+        // `req.url` does not have the prefix of a router.
+        url: req.originalUrl,
+        source: req,
         getHeader: (name) => req.headers[name],
         readBody: () => readParsedBody(req, req.body)
       });

@@ -1,14 +1,16 @@
 import { Then } from "@cucumber/cucumber";
 
-Then("an idempotency record should exist with key {string}", function (key) {
-  const records = this.getIdempotencyRecords();
-  const record = records.find((r) => r.key === key);
-  if (!record) {
-    throw new Error(
-      `No idempotency record found for key "${key}". Records: ${JSON.stringify(records)}`
-    );
+Then(
+  "an idempotency record should exist with key {string}",
+  async function (key) {
+    const [record] = await this.getIdempotencyRecordsFor(key);
+    if (!record) {
+      throw new Error(
+        `No idempotency record found for key "${key}". Records: ${JSON.stringify(this.getIdempotencyRecords())}`
+      );
+    }
   }
-});
+);
 
 Then("the idempotency record status should be {string}", function (status) {
   const records = this.getIdempotencyRecords();
@@ -55,9 +57,8 @@ Then(
 
 Then(
   "{int} idempotency records should exist with key {string}",
-  function (count, key) {
-    const records = this.getIdempotencyRecords();
-    const matchingRecords = records.filter((r) => r.key === key);
+  async function (count, key) {
+    const matchingRecords = await this.getIdempotencyRecordsFor(key);
     if (matchingRecords.length !== count) {
       throw new Error(
         `Expected ${count} idempotency records for key "${key}", got ${matchingRecords.length}`

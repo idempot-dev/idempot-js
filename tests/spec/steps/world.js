@@ -1,4 +1,5 @@
 import { setWorldConstructor, After, Before } from "@cucumber/cucumber";
+import { storedIdentity } from "../../../packages/core/tests/stored-identity.js";
 import { SqliteIdempotencyStore } from "../../../packages/stores/sqlite/index.js";
 
 class IdempotencyWorld {
@@ -107,6 +108,17 @@ class IdempotencyWorld {
       .prepare("SELECT COUNT(*) as count FROM idempotency_records")
       .get();
     return result.count;
+  }
+
+  /** The records for a key that the client sends to the endpoint */
+  async getIdempotencyRecordsFor(key) {
+    const { recordKey } = await storedIdentity({
+      method: this.requestMethod,
+      url: this.requestPath,
+      key,
+      body: ""
+    });
+    return this.getIdempotencyRecords().filter((r) => r.key === recordKey);
   }
 
   getIdempotencyRecords() {

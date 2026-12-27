@@ -3,7 +3,11 @@ import express from "express";
 import { idempotency } from "../../packages/frameworks/express/index.js";
 import { generateIdempotencyKey } from "./shared/shared-helpers.js";
 import { generateTableName } from "./shared/mysql-helpers.js";
-import { makeRequest, makeRequestWithoutKey } from "./shared/request.js";
+import {
+  identifyApiRequest,
+  makeRequest,
+  makeRequestWithoutKey
+} from "./shared/request.js";
 import {
   createNodeMysqlStore,
   removeNodeMysqlStore,
@@ -46,6 +50,10 @@ t.test("Express + MySQL - first request creates record", async (t) => {
   const { store, port, tableName } = t.context;
   const key = generateIdempotencyKey();
 
+  const { recordKey } = await identifyApiRequest({
+    idempotencyKey: key,
+    body: { foo: "bar" }
+  });
   const response = await makeRequest(port, {
     idempotencyKey: key,
     body: { foo: "bar" }
@@ -58,15 +66,15 @@ t.test("Express + MySQL - first request creates record", async (t) => {
     "should return correct body"
   );
 
-  await waitForIdempotencyRecordComplete(store, key);
+  await waitForIdempotencyRecordComplete(store, recordKey);
 
   const [rows] = await store.pool.query(
     `SELECT * FROM \`${tableName}\` WHERE \`key\` = ?`,
-    [key]
+    [recordKey]
   );
 
   t.equal(rows.length, 1, "should have one idempotency record");
-  t.equal(rows[0].key, key, "key should match");
+  t.equal(rows[0].key, recordKey, "key should match");
   t.equal(rows[0].status, "complete", "status should be complete");
 });
 
@@ -76,12 +84,16 @@ t.test(
     const { store, port, tableName } = t.context;
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(store, key);
+    await waitForIdempotencyRecordComplete(store, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: key,
@@ -98,7 +110,7 @@ t.test(
 
     const [rows] = await store.pool.query(
       `SELECT * FROM \`${tableName}\` WHERE \`key\` = ?`,
-      [key]
+      [recordKey]
     );
 
     t.equal(rows.length, 1, "should still have one idempotency record");
