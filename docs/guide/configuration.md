@@ -19,18 +19,18 @@ An unknown option causes an error when you create the middleware, also in `resil
 
 ### Core Options
 
-| Option           | Type               | Default               | Description                                                                                |
-| ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------ |
-| `store`          | `IdempotencyStore` | **required**          | Storage backend for persisting idempotency records                                         |
-| `required`       | `boolean`          | `true`                | Whether requests must include an `Idempotency-Key` header                                  |
-| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay                         |
-| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key. See [Lock time](#lock-time) |
-| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255                                |
-| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255                                |
-| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint                             |
-| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                    |
-| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress                            |
-| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body                       |
+| Option           | Type               | Default               | Description                                                                                                                |
+| ---------------- | ------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `store`          | `IdempotencyStore` | **required**          | Storage backend for persisting idempotency records                                                                         |
+| `required`       | `boolean`          | `true`                | Whether requests must include an `Idempotency-Key` header                                                                  |
+| `ttlMs`          | `number`           | `86400000` (24 hours) | Time in milliseconds that a saved response is available for replay, from 1 to 31536000000 (1 year)                         |
+| `lockTtlMs`      | `number`           | `900000` (15 minutes) | Time in milliseconds that a request in progress holds its key, from 1 to 31536000000 (1 year). See [Lock time](#lock-time) |
+| `minKeyLength`   | `number`           | `21`                  | Minimum allowed length for idempotency keys, from 21 to 255                                                                |
+| `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255                                                                |
+| `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint                                                             |
+| `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                                                    |
+| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress                                                            |
+| `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body                                                       |
 
 ### Resilience Options
 
