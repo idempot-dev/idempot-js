@@ -1,7 +1,7 @@
 import { test } from "tap";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { idempotency } from "./index.js";
-import { generateFingerprint } from "@idempot/core";
+import { storedIdentity } from "../../core/tests/stored-identity.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import { RACE_KEY } from "../../core/tests/race-store-helper.js";
 import {
@@ -120,11 +120,12 @@ for (const [name, body] of [
     const handler = idempotency({ store })(() => new Response());
 
     await handler(requestWithBody({ key: RACE_KEY, body }));
-    t.strictSame(calls[0], [
-      "lookup",
-      RACE_KEY,
-      await generateFingerprint(body)
-    ]);
+    const { recordKey, fingerprint } = await storedIdentity({
+      url: "/test",
+      key: RACE_KEY,
+      body
+    });
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
   });
 }
 
@@ -155,10 +156,7 @@ test("bun - does not save an error from the handler", async (t) => {
   );
 
   t.equal(error, handlerError);
-  t.strictSame(
-    calls.map(([method]) => method),
-    ["lookup", "startProcessing"]
-  );
+  t.equal(calls.at(-1)[0], "startProcessing", "does not save the response");
 });
 
 test("bun - the handler gets the URL, the method and the headers", async (t) => {
@@ -224,6 +222,8 @@ test("bun - the response waits for the store", async (t) => {
 
 runAdapterTests({
   name: "bun",
+  givesUrl: true,
+  getHeader: (req, name) => req.headers.get(name),
   // The adapter does not complete the claim of a handler that throws.
   unsupportedReplays: ["an error from the handler"],
   createReplayApp: (middleware, { status, headers, body, chunks }) => {

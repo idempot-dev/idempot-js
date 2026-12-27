@@ -43,8 +43,8 @@ Make one commit for each adapter, with `feat`, the scope of the package and `!`.
 - [x] 6.1 Hono: give `c.req.url` and `c`. Verify with the shared tests, with one application at two prefixes through `app.route()`, and with a test through `@hono/node-server` with two `Host` headers. Pin the shared operation of `app.mount()` in a test.
 - [x] 6.2 Express: give `req.originalUrl` and `req`. Verify with the shared tests, and with one router at two prefixes in Express 4 and 5.
 - [x] 6.3 Fastify: give `request.originalUrl` and `request`, with a fallback for versions without this property. Verify with the shared tests, with one plugin at two prefixes, and with `rewriteUrl` that maps two paths to one. Run the last test also on Fastify 4.0.0.
-- [ ] 6.4 Bun: give `req.url` and `req`. Verify with the shared tests and the tests in `tests/runtime/bun`.
-- [ ] 6.5 Set the type of the request in each adapter. Verify with a type test in which `scope` reads a property of the framework request, and in which a wrong property is an error.
+- [x] 6.4 Bun: give `req.url` and `req`. Verify with the shared tests and the tests in `tests/runtime/bun`.
+- [x] 6.5 Set the type of the request in each adapter. Verify with a type test in which `scope` reads a property of the framework request, and in which a wrong property is an error.
 - [ ] 6.6 Make `url` mandatory in `FlowRequest` and remove the path without it and the property of task 5.2. Commit with the type `refactor(core)`. Verify that `pnpm test:verify-coverage` passes.
 
 ## 7. Document the change

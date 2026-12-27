@@ -25,6 +25,23 @@ serve({
 // @ts-expect-error the handler must return a response
 middleware(() => "text");
 
+idempotency({ store, scope: (req) => req.headers.get("x-user") ?? undefined });
+// @ts-expect-error `scope` gets the type of the framework
+idempotency({ store, scope: (req) => req.unknownProperty });
+
+const tenantMiddleware = idempotency({
+  store,
+  scope: (/** @type {import("bun").BunRequest<"/:tenant/orders">} */ req) =>
+    req.params.tenant
+});
+tenantMiddleware((req) => new Response(req.params.tenant));
+tenantMiddleware((/** @type {Request} */ req) => new Response(req.url));
+tenantMiddleware(
+  // @ts-expect-error `scope` needs the parameters of a different route
+  (/** @type {import("bun").BunRequest<"/orders/:id">} */ req) =>
+    new Response(req.params.id)
+);
+
 // @ts-expect-error unknown option
 idempotency({ store, headerName: "X" });
 // @ts-expect-error store is required
