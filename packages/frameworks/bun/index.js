@@ -2,7 +2,11 @@
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").ResilienceOptions} ResilienceOptions
  * @typedef {import("@idempot/core").IdempotencyCircuit} IdempotencyCircuit
- * @typedef {import("@idempot/core").IdempotencyOptions} IdempotencyOptions
+ */
+
+/**
+ * @template {Request} [Req=Request]
+ * @typedef {import("@idempot/core").IdempotencyOptions<Req>} IdempotencyOptions
  */
 
 import {
@@ -32,14 +36,15 @@ import {
  *   }
  * });
  *
- * @param {IdempotencyOptions} options - Idempotency options
- * @returns {(<Args extends [req: Request, ...rest: any[]]>(handler: (...args: Args) => Response | Promise<Response>) => (...args: Args) => Promise<Response>) & { circuit: IdempotencyCircuit }}
+ * @template {Request} [Req=Request]
+ * @param {IdempotencyOptions<Req>} options - Idempotency options
+ * @returns {(<Args extends [req: Req, ...rest: any[]]>(handler: (...args: Args) => Response | Promise<Response>) => (...args: Args) => Promise<Response>) & { circuit: IdempotencyCircuit }}
  */
 export const idempotency = (options) => {
   const { begin, circuit } = createRequestFlow(options);
 
   /**
-   * @template {[req: Request, ...rest: any[]]} Args
+   * @template {[req: Req, ...rest: any[]]} Args
    * @param {(...args: Args) => Response | Promise<Response>} handler
    * @returns {(...args: Args) => Promise<Response>}
    */
@@ -48,6 +53,8 @@ export const idempotency = (options) => {
       const [req] = args;
       const outcome = await begin({
         method: req.method,
+        url: req.url,
+        source: req,
         getHeader: (name) => req.headers.get(name) ?? undefined,
         // A clone, because the handler reads the body of the request itself.
         readBody: () => req.clone().arrayBuffer()
