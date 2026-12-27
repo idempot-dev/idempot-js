@@ -134,7 +134,7 @@ describe("BunSqlIdempotencyStore", () => {
       const statements = await lookupStatements("mysql://u:p@h/postgres_app");
 
       expect(statements).toContain("SHOW INDEX");
-      expect(statements).toMatch(/DELETE .* LIMIT 10/);
+      expect(statements).toMatch(/ORDER BY RAND\(\) LIMIT 10/);
       expect(statements).not.toContain("$1");
     });
 

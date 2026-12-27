@@ -400,15 +400,18 @@ export class BunSqlIdempotencyStore {
         byFingerprint: toRecord(byFingerprintRow)
       };
     } else {
-      // PostgreSQL doesn't support LIMIT in DELETE, use subquery. Without the
-      // ORDER BY, PostgreSQL can read the whole table in each lookup after a
-      // purge of many records, until it updates the statistics of the table.
-      // Without "+ 0", it can read all expired records for the same reason.
-      const deleteSql = this.isPostgres
-        ? "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10) AND expires_at + 0 <= $1"
-        : "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10";
-      const deleteParams = [now];
-      await this.db.unsafe(deleteSql, deleteParams);
+      if (this.isMySQL) {
+        await this.#purgeMysql(now);
+      } else {
+        // PostgreSQL doesn't support LIMIT in DELETE, use subquery. Without the
+        // ORDER BY, PostgreSQL can read the whole table in each lookup after a
+        // purge of many records, until it updates the statistics of the table.
+        // Without "+ 0", it can read all expired records for the same reason.
+        await this.db.unsafe(
+          "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10) AND expires_at + 0 <= $1",
+          [now]
+        );
+      }
 
       const keyColumn = this.isMySQL ? "`key`" : '"key"';
       const paramPlaceholder = this.isMySQL ? "?" : "$1";
@@ -430,6 +433,31 @@ export class BunSqlIdempotencyStore {
         byFingerprint: toRecord(byFingerprintResult[0])
       };
     }
+  }
+
+  /**
+   * Delete at most 10 expired records by primary key. A delete by `expires_at`
+   * locks the index entry before the row, and also the entry of the next
+   * record. It can then deadlock with `complete`, which locks the row first.
+   * @param {number} now
+   * @returns {Promise<void>}
+   */
+  async #purgeMysql(now) {
+    // Parallel lookups must not all purge the same records, so each one takes
+    // 10 at random.
+    const expired = await this.db.unsafe(
+      "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10",
+      [now]
+    );
+    if (expired.length === 0) {
+      return;
+    }
+    // A request can claim or complete a record after the read, so compare the
+    // time again. Without "+ 0", MySQL can use the index on expires_at.
+    await this.db.unsafe(
+      `DELETE FROM idempotency_records WHERE \`key\` IN (${expired.map(() => "?").join(", ")}) AND expires_at + 0 <= ?`,
+      [...expired.map(({ key }) => key), now]
+    );
   }
 
   /**
@@ -587,9 +615,10 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * Run an update, and run it again after a deadlock. The purge of a lookup
-   * locks the index entry of a record before its row, and the update locks
-   * them in the reverse order. MySQL then undoes one of the two statements.
+   * Run an update, and run it again after a deadlock. Other statements, such as
+   * the purge of an earlier version of the store, can lock the index entry of a
+   * record before its row, and the update locks them in the reverse order.
+   * MySQL then undoes one of the two statements.
    * @param {string} sql
    * @param {any[]} values
    */
