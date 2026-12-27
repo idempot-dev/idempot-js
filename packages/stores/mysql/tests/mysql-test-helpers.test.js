@@ -100,7 +100,7 @@ test("createFakeMysqlPool - unguarded batched lookup is not emulated (guard drif
   // whose SELECT drops it must get no row emulation so store tests fail
   // loudly instead of passing on drifted SQL.
   const result = await pool.query(
-    "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10; SELECT * FROM idempotency_records WHERE `key` = ? OR fingerprint = ?",
+    "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10; SELECT * FROM idempotency_records WHERE `key` = ? OR fingerprint = ?",
     [Date.now(), "test-key", "test-fp"]
   );
   t.same(result[0][1], [], "drifted batched SELECT must get no rows");
@@ -135,14 +135,14 @@ test("createFakeMysqlPool - partially guarded batched lookup is not emulated (gu
   );
 
   const result = await pool.query(
-    "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10; SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ?)",
+    "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10; SELECT * FROM idempotency_records WHERE (`key` = ? AND expires_at > ?) OR (fingerprint = ?)",
     [Date.now(), "test-key", Date.now(), "test-fp"]
   );
   t.same(result[0][1], [], "partially guarded batched SELECT must get no rows");
   t.end();
 });
 
-test("createFakeMysqlPool - purge reclaims at most the DELETE LIMIT", async (t) => {
+test("createFakeMysqlPool - a purge reads at most 10 expired keys", async (t) => {
   const pool = createFakeMysqlPool();
   const now = Date.now();
   for (let i = 0; i < 12; i++) {
@@ -157,25 +157,14 @@ test("createFakeMysqlPool - purge reclaims at most the DELETE LIMIT", async (t) 
     });
   }
 
-  await pool.query(
-    "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10",
+  const [expired] = await pool.query(
+    "SELECT `key` FROM (SELECT `key` FROM idempotency_records WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10",
     [now]
   );
 
-  t.equal(
-    pool.__store.size,
-    2,
-    "only the LIMIT 10 oldest expired rows are reclaimed"
-  );
-  t.equal(
-    pool.__store.has("expired-0"),
-    false,
-    "oldest expired row should be reclaimed"
-  );
-  t.equal(
-    pool.__store.has("expired-11"),
-    true,
-    "expired row beyond the LIMIT should survive"
+  t.same(
+    expired,
+    Array.from({ length: 10 }, (_, i) => ({ key: `expired-${i}` }))
   );
   t.end();
 });
@@ -255,9 +244,10 @@ test("createFakeMysqlPool - DELETE removes expired records", async (t) => {
     response_body: null
   });
 
-  await pool.query("DELETE FROM idempotency_records WHERE expires_at <= ?", [
-    Date.now()
-  ]);
+  await pool.query(
+    "DELETE FROM idempotency_records WHERE `key` IN (?) AND expires_at + 0 <= ?",
+    [["expired-key", "valid-key"], Date.now()]
+  );
 
   t.equal(
     pool.__store.has("expired-key"),
@@ -295,35 +285,6 @@ test("createFakeMysqlPool - SELECT without WHERE clause returns empty", async (t
     result,
     [[], []],
     "should return empty result for SELECT without WHERE"
-  );
-  t.end();
-});
-
-test("createFakeMysqlPool - DELETE_EXPIRED without params uses Date.now()", async (t) => {
-  const pool = createFakeMysqlPool();
-  const pastExpiry = Date.now() - 1000;
-  pool.__store.set("expired-key", {
-    key: "expired-key",
-    fingerprint: "fp",
-    status: "processing",
-    expires_at: pastExpiry,
-    response_status: null,
-    response_headers: null,
-    response_body: null
-  });
-
-  const result = await pool.query(
-    "DELETE FROM idempotency_records WHERE expires_at <= now()"
-  );
-  t.equal(
-    result[0].affectedRows,
-    1,
-    "should delete expired record when no params passed"
-  );
-  t.equal(
-    pool.__store.has("expired-key"),
-    false,
-    "expired key should be deleted"
   );
   t.end();
 });

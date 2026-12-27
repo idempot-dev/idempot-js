@@ -385,13 +385,17 @@ t.test(
     const connection = await pool.getConnection();
     t.teardown(() => connection.release());
 
-    // The purge locks the index entry of the record and waits for its row. The
-    // update has the row, and needs the index entry for the new expiry time.
+    // The purge of an earlier version locks the index entry of the record and
+    // waits for its row. The update has the row, and needs the index entry for
+    // the new expiry time.
     await connection.beginTransaction();
     await connection.query(
       `SELECT * FROM \`${tableName}\` WHERE \`key\` = 'a' FOR UPDATE`
     );
-    const lookup = store.lookup("b", "fb");
+    const purge = pool.query(
+      `DELETE FROM \`${tableName}\` WHERE expires_at <= ? LIMIT 10`,
+      [Date.now()]
+    );
     await sleep(200);
     const errors = [];
     store.pool = {
@@ -406,10 +410,100 @@ t.test(
     } finally {
       store.pool = pool;
       await connection.commit();
-      await lookup;
+      await purge;
     }
 
     t.strictSame(errors, ["ER_LOCK_DEADLOCK"]);
     t.strictSame((await store.lookup("a", "fa")).byKey?.response, response);
   }
 );
+
+for (const [state, lockTtlMs] of [
+  ["in progress", 30000],
+  ["expired", 1]
+]) {
+  t.test(
+    `a lookup does not deadlock with the completion of a record that is ${state}`,
+    async (t) => {
+      const { store, tableName } = t.context;
+      const claim = await store.startProcessing("a", "fa", 60000, {
+        lockTtlMs
+      });
+      await sleep(10);
+      const { pool } = store;
+      const connection = await pool.getConnection();
+      t.teardown(() => connection.release());
+
+      await connection.beginTransaction();
+      await connection.query(
+        `SELECT * FROM \`${tableName}\` WHERE \`key\` = 'a' FOR UPDATE`
+      );
+      const lookup = store.lookup("b", "fb");
+      await sleep(200);
+      const statements = [];
+      store.pool = {
+        query: (...args) => {
+          statements.push(args[0]);
+          return connection.query(...args);
+        }
+      };
+      try {
+        await store.complete("a", response, { claim, ttlMs: 60000 });
+      } finally {
+        store.pool = pool;
+        await connection.commit();
+      }
+
+      t.equal(statements.length, 1, "the update is not repeated");
+      t.same(await lookup, { byKey: null, byFingerprint: null });
+      t.strictSame((await store.lookup("a", "fa")).byKey?.response, response);
+    }
+  );
+}
+
+t.test("parallel lookups purge different records", async (t) => {
+  const { store, tableName } = t.context;
+  await store.lookup("a", "fa");
+  await store.pool.query(
+    `INSERT INTO \`${tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES ?`,
+    [Array.from({ length: 100 }, (_, i) => [`${i}`, `f${i}`, "complete", i])]
+  );
+  const { pool } = store;
+  const purged = [];
+  store.pool = {
+    async query(sql, values) {
+      if (sql.startsWith("DELETE")) {
+        purged.push(...values[0]);
+        return [{}];
+      }
+      return pool.query(sql, values);
+    }
+  };
+  for (let i = 0; i < 5; i++) {
+    await store.lookup("a", "fa");
+  }
+  store.pool = pool;
+
+  t.equal(purged.length, 50);
+  t.ok(new Set(purged).size > 10);
+});
+
+t.test("a lookup removes 10 expired records and no other", async (t) => {
+  const { store, tableName } = t.context;
+  await store.startProcessing("live", "f-live", 60000);
+  await store.pool.query(
+    `INSERT INTO \`${tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES ?`,
+    [Array.from({ length: 12 }, (_, i) => [`${i}`, `f${i}`, "complete", i])]
+  );
+  const keys = async () => {
+    const [rows] = await store.pool.query(
+      `SELECT \`key\` FROM \`${tableName}\``
+    );
+    return rows.map(({ key }) => key);
+  };
+
+  await store.lookup("a", "fa");
+  t.equal((await keys()).length, 3);
+  await store.lookup("a", "fa");
+  t.same(await keys(), ["live"]);
+});

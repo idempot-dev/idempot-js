@@ -117,9 +117,9 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 
 See [mysql2 documentation](https://github.com/sidorares/node-mysql2#connection-options) for all available options.
 
-When the store creates its own pool it enables `multipleStatements` so the
-expired-record cleanup and the record lookup run in one round trip (all
-values are bound placeholders). Pools passed via the `pool` option keep
+When the store creates its own pool it enables `multipleStatements` so a lookup
+reads the record and the expired keys in one round trip (all values are bound
+placeholders). It sends a second statement only to delete expired records. Pools passed via the `pool` option keep
 mysql2's defaults; lookups then use a single `key = ? OR fingerprint = ?`
 SELECT instead.
 

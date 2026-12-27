@@ -178,37 +178,62 @@ export class MysqlIdempotencyStore {
   async lookup(key, fingerprint) {
     await this.#ready();
     const now = Date.now();
+    // Parallel lookups must not all purge the same records, so each one takes
+    // 10 at random.
+    const expiredSql = `SELECT \`key\` FROM (SELECT \`key\` FROM \`${this.tableName}\` WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10`;
+    // One round trip instead of two: match on key OR fingerprint, then
+    // disambiguate by value. `key` is the primary key so at most one row
+    // can match it; the fingerprint index is not unique (transient
+    // concurrent 'processing' rows can share a fingerprint), and any
+    // matching row leads to the same replay or conflict decision. The
+    // expiry guard sits inside each OR arm: the purge only reclaims up to
+    // 10 rows, so expired records must never surface from this SELECT.
+    const recordsSql = `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)`;
+    const recordsValues = [key, now, fingerprint, now];
+
+    /** @type {any[]} */
+    let expired;
     /** @type {any[]} */
     let rows;
     if (this.multipleStatements) {
-      // Store-owned pool: cleanup and lookup in a single round trip.
-      const [results] = await this.pool.query(
-        `DELETE FROM \`${this.tableName}\` WHERE expires_at <= ? LIMIT 10; SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)`,
-        [now, key, now, fingerprint, now]
-      );
-      rows = results[1];
+      // Store-owned pool: both reads in a single round trip.
+      const [results] = await this.pool.query(`${expiredSql}; ${recordsSql}`, [
+        now,
+        ...recordsValues
+      ]);
+      [expired, rows] = /** @type {any[][]} */ (results);
     } else {
-      await this.pool.query(
-        `DELETE FROM \`${this.tableName}\` WHERE expires_at <= ? LIMIT 10`,
-        [now]
+      [expired] = /** @type {any} */ (await this.pool.query(expiredSql, [now]));
+      [rows] = /** @type {any} */ (
+        await this.pool.query(recordsSql, recordsValues)
       );
-
-      // One round trip instead of two: match on key OR fingerprint, then
-      // disambiguate by value. `key` is the primary key so at most one row
-      // can match it; the fingerprint index is not unique (transient
-      // concurrent 'processing' rows can share a fingerprint), and any
-      // matching row leads to the same replay or conflict decision. The
-      // expiry guard sits inside each OR arm: the purge above only
-      // reclaims up to 10 rows, so expired records must never surface
-      // from this SELECT.
-      const result = await this.pool.query(
-        `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? AND expires_at > ?) OR (fingerprint = ? AND expires_at > ?)`,
-        [key, now, fingerprint, now]
-      );
-      rows = /** @type {any[]} */ (result[0]);
     }
+    await this.#purge(
+      expired.map((row) => row.key),
+      now
+    );
 
     return selectRecords(rows, key, fingerprint);
+  }
+
+  /**
+   * Delete records by primary key. A delete by `expires_at` locks the index
+   * entry before the row, and also the entry of the next record. It can then
+   * deadlock with `complete`, which locks the row first.
+   * @param {string[]} keys
+   * @param {number} now - a record that expires later stays, because a request
+   *   claimed or completed it after the read
+   * @returns {Promise<void>}
+   */
+  async #purge(keys, now) {
+    if (keys.length === 0) {
+      return;
+    }
+    // Without "+ 0", MySQL can use the index on expires_at.
+    await this.pool.query(
+      `DELETE FROM \`${this.tableName}\` WHERE \`key\` IN (?) AND expires_at + 0 <= ?`,
+      [keys, now]
+    );
   }
 
   /**
@@ -282,9 +307,10 @@ export class MysqlIdempotencyStore {
   }
 
   /**
-   * Run an update, and run it again after a deadlock. The purge of a lookup
-   * locks the index entry of a record before its row, and the update locks
-   * them in the reverse order. MySQL then undoes one of the two statements.
+   * Run an update, and run it again after a deadlock. Other statements, such as
+   * the purge of an earlier version of the store, can lock the index entry of a
+   * record before its row, and the update locks them in the reverse order.
+   * MySQL then undoes one of the two statements.
    * @param {string} sql
    * @param {any[]} values
    * @param {number} [attempts]
