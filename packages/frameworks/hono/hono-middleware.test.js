@@ -133,7 +133,7 @@ test("hono - different binary bodies have different fingerprints", async (t) => 
     await app.request(requestWithBody({ key: RACE_KEY, body }));
   }
   const [first, second] = calls
-    .filter(([method]) => method === "lookup")
+    .filter(([method]) => method === "startProcessing")
     .map(([, , fingerprint]) => fingerprint);
   t.type(first, "string");
   t.not(first, second);

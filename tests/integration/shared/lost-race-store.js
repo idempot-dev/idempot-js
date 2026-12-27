@@ -3,8 +3,9 @@
  * interleaving required to exercise the middleware's catch-and-reroute path
  * deterministically against a real driver:
  *
- *   - The FIRST `lookup` misses, as if the loser checked before the winner's
- *     record was inserted. This routes the loser into `startProcessing`.
+ *   - Each `lookup` before `startProcessing` misses, as if the loser checked
+ *     before the winner's record was inserted. This routes the loser into
+ *     `startProcessing`.
  *   - `startProcessing` delegates to the real store, so a pre-created winner
  *     record makes the real driver raise its duplicate-key constraint, which
  *     the store translates to `IdempotencyKeyExistsError`.
@@ -21,19 +22,16 @@
  * @param {{ missRecheck?: boolean }} [options]
  */
 export function createLostRaceStore(store, { missRecheck = false } = {}) {
-  let lookupCount = 0;
+  let isClaimed = false;
   return {
     async lookup(key, fingerprint) {
-      lookupCount += 1;
-      if (lookupCount === 1) {
-        return { byKey: null, byFingerprint: null };
-      }
-      if (missRecheck) {
+      if (!isClaimed || missRecheck) {
         return { byKey: null, byFingerprint: null };
       }
       return store.lookup(key, fingerprint);
     },
     async startProcessing(...args) {
+      isClaimed = true;
       return store.startProcessing(...args);
     },
     async complete(...args) {
