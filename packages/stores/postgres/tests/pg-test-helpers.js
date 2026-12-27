@@ -38,6 +38,12 @@ function parseSql(sql) {
   ) {
     return { operation: "PURGE_LOOKUP", table: "idempotency_records" };
   }
+  if (
+    normalized.startsWith("SELECT 1") &&
+    normalized.includes("KEY = $1 AND STATUS = 'COMPLETE' AND EXPIRES_AT = $2")
+  ) {
+    return { operation: "FIND_COMPLETION", table: "idempotency_records" };
+  }
   if (normalized.startsWith("CREATE")) {
     return { operation: "CREATE", table: null };
   }
@@ -147,11 +153,22 @@ export function createFakePgPool() {
         }
 
         case "UPDATE": {
-          const [responseStatus, responseHeaders, responseBody, key] = params;
+          const [
+            responseStatus,
+            responseHeaders,
+            responseBody,
+            key,
+            expiresAt,
+            claimedAt
+          ] = params;
           const record = store.get(key);
-          if (record) {
+          if (
+            record &&
+            record.expires_at === (claimedAt ?? record.expires_at)
+          ) {
             store.set(key, {
               ...record,
+              expires_at: expiresAt ?? record.expires_at,
               status: "complete",
               response_status: responseStatus,
               response_headers: responseHeaders,
@@ -160,6 +177,14 @@ export function createFakePgPool() {
             return { rows: [], rowCount: 1 };
           }
           return { rows: [], rowCount: 0 };
+        }
+
+        case "FIND_COMPLETION": {
+          const [key, expiresAt] = params;
+          const record = store.get(key);
+          const found =
+            record?.status === "complete" && record.expires_at === expiresAt;
+          return { rows: found ? [{}] : [], rowCount: Number(found) };
         }
 
         default:
