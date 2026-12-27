@@ -60,9 +60,50 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     server.close();
   });
 
+  test("saves a response when MySQL ends its update because of a deadlock", async () => {
+    const response = { status: 201, headers: {}, body: "created" };
+    const claim = await store.startProcessing("a", "fa", 60000, {
+      lockTtlMs: 30000
+    });
+    const { db } = store;
+    const connection = await db.reserve();
+
+    // The purge locks the index entry of the record and waits for its row. The
+    // update has the row, and needs the index entry for the new expiry time.
+    await connection.unsafe("START TRANSACTION");
+    await connection.unsafe(
+      "SELECT * FROM idempotency_records WHERE `key` = 'a' FOR UPDATE"
+    );
+    const lookup = store.lookup("b", "fb");
+    await sleep(200);
+    const errors = [];
+    const { unsafe } = db;
+    db.unsafe = (sql, values) => {
+      if (!sql.startsWith("UPDATE")) {
+        return unsafe(sql, values);
+      }
+      return connection.unsafe(sql, values).catch((error) => {
+        errors.push(error.errno);
+        throw error;
+      });
+    };
+    try {
+      await store.complete("a", response, { claim, ttlMs: 60000 });
+    } finally {
+      db.unsafe = unsafe;
+      await connection.unsafe("COMMIT");
+      connection.release();
+      await lookup;
+    }
+
+    expect(errors).toEqual([1213]);
+    expect((await store.lookup("a", "fa")).byKey?.response).toEqual(response);
+  });
+
   runStoreTests({
     name: "bun-sql mysql",
     test,
+    claims: true,
     createStore: () =>
       new BunSqlIdempotencyStore(MYSQL_URL, { allowPublicKeyRetrieval: true })
   });
