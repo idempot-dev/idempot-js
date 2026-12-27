@@ -123,12 +123,12 @@ The module [`request-flow.js`](https://github.com/idempot-dev/idempot-js/blob/ma
 
 ### Options
 
-| Export                                | Description                                                                             |
-| ------------------------------------- | --------------------------------------------------------------------------------------- |
-| `defaultOptions`                      | The default value of each option. The default `store` is `null`.                        |
-| `applyDefaults(defaults, options)`    | Returns the options, with the default for each option that is missing or `undefined`.   |
-| `validateIdempotencyOptions(options)` | Throws if an option is unknown or invalid. It does not throw if `store` is `undefined`. |
-| `validateExcludeFields(fields)`       | Throws if `fields` is not a valid `excludeFields` value.                                |
+| Export                                | Description                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `defaultOptions`                      | The default value of each option. The default `store` is `null`.                                                                                                                                                                                                                                                                                 |
+| `applyDefaults(defaults, options)`    | Returns the options, with the default for each option that is missing or `undefined`.                                                                                                                                                                                                                                                            |
+| `validateIdempotencyOptions(options)` | Throws if an option is unknown or invalid. It does not throw if `store` is `undefined`. It accepts `scope`, but does not apply it. The adapters of idempot-js do not support `scope` yet: they refuse each request with a valid key. If your adapter calls the store itself, reject `scope`: if not, users can get the responses of other users. |
+| `validateExcludeFields(fields)`       | Throws if `fields` is not a valid `excludeFields` value.                                                                                                                                                                                                                                                                                         |
 
 For the options and their defaults, see [Configuration](/guide/configuration#configuration-options).
 

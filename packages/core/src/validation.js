@@ -91,6 +91,20 @@ function validateTimeToLive(value, name) {
 }
 
 /**
+ * Validates that a value is a function, without a call to it
+ * @param {*} value
+ * @param {string} name
+ */
+function validateFunction(value, name) {
+  if (value === null) {
+    throw new Error(`${name} cannot be null`);
+  }
+  if (typeof value !== "function") {
+    throw new Error(`${name} must be a function`);
+  }
+}
+
+/**
  * Validates an optional option if present
  * @param {Object} obj
  * @param {string} key
@@ -236,7 +250,9 @@ function validateResilienceOptions(resilience) {
 }
 
 /**
- * Validates idempotency options
+ * Validates idempotency options. It accepts `scope`, but only the internal
+ * request flow applies it. An adapter that calls the store itself must reject
+ * `scope`, because else its users share their keys.
  * @param {Partial<Record<keyof IdempotencyOptions, unknown>>} [options]
  * @throws {Error} if any option is invalid
  */
@@ -325,15 +341,8 @@ export function validateIdempotencyOptions(options = {}) {
     }
   });
 
-  // Validate errorFormatter: function or undefined
-  validateOptional(options, "errorFormatter", (v, name) => {
-    if (v === null) {
-      throw new Error(`${name} cannot be null`);
-    }
-    if (typeof v !== "function") {
-      throw new Error(`${name} must be a function`);
-    }
-  });
+  validateOptional(options, "scope", validateFunction);
+  validateOptional(options, "errorFormatter", validateFunction);
 
   // Validate resilience: nested object
   validateOptional(options, "resilience", (v, name) => {

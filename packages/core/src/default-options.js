@@ -6,6 +6,7 @@ import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
  */
 
 /**
+ * @template [Request=any] - The request of the framework, which `scope` gets
  * @typedef {Object} IdempotencyOptions
  * @property {boolean} [required] - Whether the Idempotency-Key header is required for all requests
  * @property {number} [ttlMs] - Time-to-live in milliseconds for idempotency records
@@ -16,6 +17,7 @@ import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
  * @property {number} [minKeyLength] - Minimum allowed length for the Idempotency-Key header value (default: 21)
  * @property {ResilienceOptions} [resilience] - Circuit breaker and retry configuration for store operations
  * @property {number | false} [retryAfterMs] - Time in milliseconds that a client must wait before it retries a request that is still in progress. The `Retry-After` header of the 409 response gives it in whole seconds, rounded up. With `false`, the response does not have the header.
+ * @property {(request: Request) => string | number | undefined} [scope] - Gives the user, the tenant or another owner of the idempotency key, so that two owners cannot get the response of each other. `undefined` means that the request has no owner. It must be synchronous and must not read the body. If it throws or gives another value, the client gets a 503 and the handler does not run.
  * @property {ErrorFormatter} [errorFormatter] - Optional function to transform RFC 9457 problem details into a custom error response body. Only applied to JSON responses; markdown responses remain unchanged.
  */
 
@@ -53,6 +55,9 @@ const DEFAULT_OPTIONS = {
 
   /** Time before a client retries a request that is still in progress. The library cannot know how long the request takes, so this is a hint. */
   retryAfterMs: 1000,
+
+  /** Optional function that gives the owner of an idempotency key. Without it, all clients share their keys. */
+  scope: undefined,
 
   /** Optional function to transform RFC 9457 problem details into a custom error response body. */
   errorFormatter: undefined,

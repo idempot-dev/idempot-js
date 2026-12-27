@@ -5,8 +5,12 @@
  * @typedef {import("./store/interface.js").StoredResponse} StoredResponse
  * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
- * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
+ */
+
+/**
+ * @template [Request=any]
+ * @typedef {import("./default-options.js").IdempotencyOptions<Request>} IdempotencyOptions
  */
 
 export { generateFingerprint } from "./fingerprint.js";

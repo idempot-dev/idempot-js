@@ -263,6 +263,17 @@ const OPTIONS = {
       }
     ]
   },
+  scope: {
+    valid: fc.constant(() => "user"),
+    faults: [
+      nullFault("scope"),
+      {
+        name: "not a function",
+        values: anythingExcept((value) => typeof value === "function"),
+        message: "scope must be a function"
+      }
+    ]
+  },
   errorFormatter: {
     valid: fc.func(fc.anything()),
     faults: [

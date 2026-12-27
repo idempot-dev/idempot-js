@@ -13,7 +13,7 @@ const describeCause = (error) =>
     .join();
 
 /**
- * Logs the failures of one operation of a store. It logs a cause that repeats
+ * Logs the failures of one operation, for example of a store. It logs a cause that repeats
  * only once, and only the fields of an error that are safe to log.
  */
 export class FailureLog {
