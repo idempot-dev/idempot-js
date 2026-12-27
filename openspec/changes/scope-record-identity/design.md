@@ -31,15 +31,15 @@ A new internal module, `packages/core/src/request-identity.js`, makes both strin
 
 ```text
 scope       = [method, path, user or null]
-key         = "v2," + sha256(JSON([...scope, client key]))
-fingerprint = "v2," + sha256(JSON([...scope, query, body hash]))
+key         = "v2," + sha256(JSON([...scope, client key])), first 61 digits
+fingerprint = "v2," + sha256(JSON([...scope, query, body hash])), first 61 digits
 ```
 
 The body hash is the result of `generateFingerprint`, which does not change. JSON keeps the borders between the values clear. `null` for a request without a user cannot be equal to a user, because a user is always text there.
 
 Reasons:
 
-- The result always has 67 characters, so it fits the current tables of all stores.
+- The result always has 64 characters: the prefix and the first 61 hexadecimal digits (244 bits) of the hash. Before version 2.0.4 of the MySQL store, its guide gave `fingerprint` the type `VARCHAR(64)`, and the store does not change a table that exists. A longer value causes an error there, or MySQL cuts it.
 - The comma makes the stored key an invalid client key. A client thus cannot select a record through the fallback of decision 5.
 - The prefix also keeps the new fingerprints apart from the old ones, which are 16 hexadecimal digits. A lookup thus never finds an old record through a new fingerprint.
 - SHA-256 is necessary because the client controls the path and the key. A collision in xxHash64 is practical to compute, and here it gives the response of a different user.

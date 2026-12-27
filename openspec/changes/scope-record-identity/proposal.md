@@ -34,7 +34,7 @@ Not in scope:
 
 - **Core:** `request-flow.js`, `default-options.js`, `validation.js`, `problem-json.js`, a new internal module for the identity, and their tests.
 - **Adapters:** Hono, Express, Fastify and Bun give the URL and their request object to the request flow.
-- **Stores:** no change. The key and the fingerprint that a store receives have a new format of 67 characters, which fits all current tables.
+- **Stores:** no change. The key and the fingerprint that a store receives have a new format of 64 characters, which fits all tables from the current and the earlier guides.
 - **Tools that read the table:** the `key` column no longer contains the key of the client. A query for a client key finds only records from earlier versions.
 - **Release:** two pull requests. The first adds the interface to core and must be released before the adapters use it (`AGENTS.md`). The second is a major release of the adapters, but not of core.
 - **Documentation:** the configuration guide, the guide for shared middleware, the reference for core and errors, the page of problem types, the framework and store pages, the package READMEs and `ARCHITECTURE.md`.

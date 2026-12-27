@@ -1668,9 +1668,10 @@ export function runAdapterTests(adapter) {
     await new Promise((done) => setImmediate(done));
     const entries = logged();
     t.strictSame(
-      entries.map(({ args }) => args),
+      entries.map(({ args }) => args.slice(0, 2)),
       [["Failed to cache response:", new Error("WRONGPASS")]]
     );
+    t.equal(entries[0].args[2].key, "test-key-123456789012");
     t.equal(entries[0].args[1].stack, completeError.stack);
     t.notMatch(
       inspect(entries, { depth: Infinity }),
@@ -1709,7 +1710,7 @@ export function runAdapterTests(adapter) {
     t.equal(response.status, 200);
     t.strictSame(response.body, { huge: true });
     t.strictSame(
-      logged().map(({ args }) => args),
+      logged().map(({ args }) => args.slice(0, 2)),
       [["Failed to cache response:", tooLong]]
     );
     await teardown();

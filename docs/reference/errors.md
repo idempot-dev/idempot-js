@@ -208,8 +208,10 @@ Returned when the idempotency store is temporarily unavailable (circuit breaker 
 If a handler runs for longer than [`lockTtlMs`](../guide/configuration.md#lock-time), its request can lose the claim of the key. The store then rejects the response with `IdempotencyClaimLostError`, and the middleware logs it:
 
 ```
-Failed to cache response: IdempotencyClaimLostError: Claim lost for key: ...
+Failed to cache response: IdempotencyClaimLostError: Claim lost for key: ... { key: '...', instance: 'urn:uuid:...' }
 ```
+
+The `key` at the end is the key that the client sent.
 
 The client still gets the response, and the circuit breaker does not count the error. There are two causes:
 

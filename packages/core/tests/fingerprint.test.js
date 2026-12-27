@@ -12,6 +12,18 @@ test("generateFingerprint - handles empty body", async (t) => {
   t.not(fp1, fp2, "empty string and empty JSON should differ");
 });
 
+// Records from earlier versions have these values.
+for (const [name, body, fingerprint] of [
+  ["a JSON body", '{"b":1,"a":[true,null]}', "9a21b7707b0a4592"],
+  ["a text body", "plain text", "72897690574bebc8"],
+  ["a binary body", Buffer.from("08c801", "hex"), "e88eafd469e7499a"],
+  ["an empty body", "", "ef46db3751d8e999"]
+]) {
+  test(`generateFingerprint - gives the stored value for ${name}`, async (t) => {
+    t.equal(await generateFingerprint(body), fingerprint);
+  });
+}
+
 test("generateFingerprint - bytes that are not UTF-8", async (t) => {
   const bytes = Buffer.from("08c801", "hex");
   const fingerprint = await generateFingerprint(bytes);
