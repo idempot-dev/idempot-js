@@ -30,6 +30,9 @@ function validateAdapter(adapter) {
   if (typeof adapter.createStore !== "function") {
     throw new Error("Adapter must have a 'createStore' function");
   }
+  if (typeof adapter.getHeader !== "function") {
+    throw new Error("Adapter must have a 'getHeader' function");
+  }
   if (typeof adapter.createReplayApp !== "function") {
     throw new Error("Adapter must have a 'createReplayApp' function");
   }
@@ -224,57 +227,46 @@ const PROBLEM_CASES = {
 
 /**
  * The second request, after `POST /test` completed. It differs from the first
- * request only in the fields of `changes`.
- *
- * The result is "replay", "run" if the handler runs, or the status of an error.
- * `withUrl` is the result if the adapter gives the URL to core.
+ * request only in the fields of `changes`. The result is "replay", "run" if the
+ * handler runs, or the status of an error.
  */
 const SECOND_REQUEST_CASES = {
-  "the same request": { changes: {}, withoutUrl: "replay", withUrl: "replay" },
+  "the same request": { changes: {}, result: "replay" },
   "the same key and body on a different path": {
     changes: { path: "/other" },
-    withoutUrl: "replay",
-    withUrl: "run"
+    result: "run"
   },
   "the same key and a different body on a different path": {
     changes: { path: "/other", body: { foo: "different" } },
-    withoutUrl: 422,
-    withUrl: "run"
+    result: "run"
   },
   "a new key and the same body on a different path": {
     changes: { path: "/other", key: "second-request-key-22222" },
-    withoutUrl: 409,
-    withUrl: "run"
+    result: "run"
   },
   "the same key and body with a slash at the end of the path": {
     changes: { path: "/test/" },
-    withoutUrl: "replay",
-    withUrl: "run"
+    result: "run"
   },
   "the same key and body with a different method": {
     changes: { method: "PATCH" },
-    withoutUrl: "replay",
-    withUrl: "run"
+    result: "run"
   },
   "the same key and body with a different query string": {
     changes: { path: "/test?dryRun=false" },
-    withoutUrl: "replay",
-    withUrl: 422
+    result: 422
   },
   "a new key and the same body with a different query string": {
     changes: { path: "/test?dryRun=false", key: "second-request-key-22222" },
-    withoutUrl: 409,
-    withUrl: "run"
+    result: "run"
   },
   "a new key and the same body": {
     changes: { key: "second-request-key-22222" },
-    withoutUrl: 409,
-    withUrl: 409
+    result: 409
   },
   "the same key and body with a different host": {
     changes: { host: "b.example" },
-    withoutUrl: "replay",
-    withUrl: "replay"
+    result: "replay"
   }
 };
 
@@ -511,18 +503,15 @@ function failToConvert(t, text) {
  * @param {Function} adapter.createReplayApp - (middleware, response) => { post, close }.
  *   `post(key)` resolves to { status, headers, body }, with the body as a Buffer
  * @param {string[]} [adapter.unsupportedReplays] - Names of REPLAY_CASES to skip
- * @param {boolean} [adapter.givesUrl] - The adapter gives the URL and the request to core
- * @param {Function} [adapter.getHeader] - (request, name) => string | undefined.
+ * @param {Function} adapter.getHeader - (request, name) => string | undefined.
  *   Reads a header of the request that `scope` gets
  */
 export function runAdapterTests(adapter) {
   validateAdapter(adapter);
 
   /** The key and the fingerprint that the store gets for `POST /test` */
-  const identify = async ({ key, body }) =>
-    adapter.givesUrl
-      ? storedIdentity({ url: "/test", key, body })
-      : { recordKey: key, fingerprint: await generateFingerprint(body) };
+  const identify = ({ key, body }) =>
+    storedIdentity({ url: "/test", key, body });
 
   for (const [name, response] of Object.entries(REPLAY_CASES)) {
     if (adapter.unsupportedReplays?.includes(name)) {
@@ -1207,92 +1196,81 @@ export function runAdapterTests(adapter) {
     await teardown();
   });
 
-  for (const [name, { changes, withUrl, withoutUrl }] of Object.entries(
+  for (const [name, { changes, result }] of Object.entries(
     SECOND_REQUEST_CASES
   )) {
-    const result = adapter.givesUrl ? withUrl : withoutUrl;
     test(`${adapter.name} - second request: ${name} gives ${result}`, (t) =>
       checkSecondRequest(t, adapter, { second: changes, result }));
   }
 
-  if (adapter.givesUrl) {
-    for (const [name, { firstUser, changes, result }] of Object.entries(
-      USER_CASES
-    )) {
-      test(`${adapter.name} - second request: ${name} gives ${result}`, (t) =>
-        checkSecondRequest(
-          t,
-          adapter,
-          { first: { user: firstUser }, second: changes, result },
-          {
-            scope: (request) =>
-              adapter.getHeader(request, "x-user") ?? undefined
-          }
-        ));
-    }
-
-    test(`${adapter.name} - a request in progress does not block a different path`, async (t) => {
-      const store = adapter.createStore();
-      const { mount, request, teardown } = await adapter.setup();
-      const middleware = adapter.createMiddleware({ store });
-      const started = Promise.withResolvers();
-      const release = Promise.withResolvers();
-      mount("POST", "/test", middleware, async (_req, res) => {
-        started.resolve();
-        await release.promise;
-        return res.send({ path: "/test" });
-      });
-      mount("POST", "/other", middleware, async (_req, res) =>
-        res.send({ path: "/other" })
-      );
-      const send = (path) =>
-        request({
-          method: "POST",
-          path,
-          headers: { "idempotency-key": PROBLEM_KEY },
-          body: { foo: "bar" }
-        });
-
-      const first = send("/test");
-      await started.promise;
-      const second = await send("/other");
-      release.resolve();
-
-      t.strictSame(second.body, { path: "/other" });
-      t.strictSame((await first).body, { path: "/test" });
-      await teardown();
-    });
-  }
-
-  for (const [name, scope] of [
-    [
-      "a scope that fails",
-      () => {
-        throw new Error("no session");
-      }
-    ],
-    ...(adapter.givesUrl
-      ? []
-      : [["a scope that the adapter does not support", () => "user-1"]])
-  ]) {
-    test(`${adapter.name} - refuses a request with ${name}`, async (t) => {
-      t.capture(console, "error");
-      const { store, calls } = createRecordingStore();
-      const { status, body } = await sendOnce(
+  for (const [name, { firstUser, changes, result }] of Object.entries(
+    USER_CASES
+  )) {
+    test(`${adapter.name} - second request: ${name} gives ${result}`, (t) =>
+      checkSecondRequest(
+        t,
         adapter,
-        { store, scope },
-        { headers: { "idempotency-key": PROBLEM_KEY } },
-        async (_req, res) => {
-          t.fail("called the handler");
-          return res.send({});
+        { first: { user: firstUser }, second: changes, result },
+        {
+          scope: (request) => adapter.getHeader(request, "x-user") ?? undefined
         }
-      );
-
-      t.equal(status, 503);
-      t.equal(body.type, "https://js.idempot.dev/problems#scope-unavailable");
-      t.strictSame(calls, []);
-    });
+      ));
   }
+
+  test(`${adapter.name} - a request in progress does not block a different path`, async (t) => {
+    const store = adapter.createStore();
+    const { mount, request, teardown } = await adapter.setup();
+    const middleware = adapter.createMiddleware({ store });
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    mount("POST", "/test", middleware, async (_req, res) => {
+      started.resolve();
+      await release.promise;
+      return res.send({ path: "/test" });
+    });
+    mount("POST", "/other", middleware, async (_req, res) =>
+      res.send({ path: "/other" })
+    );
+    const send = (path) =>
+      request({
+        method: "POST",
+        path,
+        headers: { "idempotency-key": PROBLEM_KEY },
+        body: { foo: "bar" }
+      });
+
+    const first = send("/test");
+    await started.promise;
+    const second = await send("/other");
+    release.resolve();
+
+    t.strictSame(second.body, { path: "/other" });
+    t.strictSame((await first).body, { path: "/test" });
+    await teardown();
+  });
+
+  test(`${adapter.name} - refuses a request with a scope that fails`, async (t) => {
+    t.capture(console, "error");
+    const { store, calls } = createRecordingStore();
+    const { status, body } = await sendOnce(
+      adapter,
+      {
+        store,
+        scope: () => {
+          throw new Error("no session");
+        }
+      },
+      { headers: { "idempotency-key": PROBLEM_KEY } },
+      async (_req, res) => {
+        t.fail("called the handler");
+        return res.send({});
+      }
+    );
+
+    t.equal(status, 503);
+    t.equal(body.type, "https://js.idempot.dev/problems#scope-unavailable");
+    t.strictSame(calls, []);
+  });
 
   test(`${adapter.name} - replays a record from an earlier version`, async (t) => {
     const store = adapter.createStore();

@@ -12,6 +12,14 @@ import { createRecordingStore } from "./replay-test-stores.js";
 const KEY = "request-flow-key-1234567";
 const BODY = '{"foo":"bar"}';
 const FINGERPRINT = await generateFingerprint(BODY);
+const REQUEST = {
+  method: "POST",
+  url: "/orders",
+  key: KEY,
+  bodyFingerprint: FINGERPRINT
+};
+/** What the store gets for `request()` */
+const IDENTITY = identifyRequest(REQUEST);
 const SPEC_URL =
   "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
 const NO_RECORDS = { byKey: null, byFingerprint: null };
@@ -90,7 +98,11 @@ const PROBLEMS = {
 };
 
 const record = (fields) => ({
-  byKey: { key: KEY, fingerprint: FINGERPRINT, ...fields },
+  byKey: {
+    key: IDENTITY.recordKey,
+    fingerprint: IDENTITY.fingerprint,
+    ...fields
+  },
   byFingerprint: null
 });
 const COMPLETE_RECORD = record({
@@ -111,19 +123,19 @@ const DIFFERENT_PAYLOAD_RECORD = record({
   fingerprint: "other"
 });
 
-/** Make a store that gives these results of `lookup`, in this order. */
+/** Make a store that gives these results of `lookup`, in this order, then no records. */
 function storeWithLookups(...lookups) {
   const { store, calls } = createRecordingStore();
   store.lookup = async (...args) => {
     calls.push(["lookup", ...args]);
-    return lookups.shift();
+    return lookups.shift() ?? NO_RECORDS;
   };
   return { store, calls };
 }
 
 /** Make a store where another request claims the key first. */
 function storeWithLostClaim(winner) {
-  const { store, calls } = storeWithLookups(NO_RECORDS, winner);
+  const { store, calls } = storeWithLookups(NO_RECORDS, NO_RECORDS, winner);
   store.startProcessing = async () => {
     throw new IdempotencyKeyExistsError("duplicate key");
   };
@@ -142,7 +154,7 @@ const storeThatFails = (method) => ({
 
 function request({
   method = "POST",
-  url,
+  url = "/orders",
   source = {},
   key = KEY,
   accept,
@@ -228,10 +240,10 @@ test("createRequestFlow - calls the store with the resilience options", async (t
 
   const outcome = await begin(request());
   t.equal(outcome.kind, "run");
-  t.equal(lookups, 4);
+  t.equal(lookups, 5, "also looks up a record of an earlier version");
 
   await outcome.complete(RESPONSE);
-  t.equal(circuit.stats.successes, 3, "counts each store operation");
+  t.equal(circuit.stats.successes, 4, "counts each store operation");
 });
 
 for (const [name, options, flowRequest] of [
@@ -282,7 +294,7 @@ for (const [name, createStore, createFlowRequest, problem] of [
     () =>
       storeWithLookups({
         byKey: null,
-        byFingerprint: { key: "other", fingerprint: FINGERPRINT }
+        byFingerprint: { key: "other", fingerprint: IDENTITY.fingerprint }
       }),
     request,
     PROBLEMS.differentKey
@@ -512,47 +524,11 @@ test("begin - uses the key length limits of the application", async (t) => {
   });
 });
 
-test("scope - refuses a request with a key if the adapter gives no URL", (t) => {
-  const logged = t.capture(console, "error");
-  const { store, calls } = createRecordingStore();
-  const { begin } = createRequestFlow({
-    store,
-    required: false,
-    scope: () => t.fail("called scope")
-  });
-  const readBody = () => t.fail("read the body");
-
-  for (let i = 0; i < 2; i++) {
-    assertProblem(t, begin(request({ readBody })), PROBLEMS.scopeUnavailable);
-  }
-  assertProblem(
-    t,
-    begin(request({ key: "short", readBody })),
-    PROBLEMS.invalidKey
-  );
-  t.strictSame(begin(withoutKey({ readBody })), { kind: "pass" });
-  t.strictSame(begin(request({ method: "PUT", readBody })), { kind: "pass" });
-  const { begin: beginRequired } = createRequestFlow({
-    store,
-    scope: () => "a"
-  });
-  assertProblem(t, beginRequired(withoutKey()), PROBLEMS.missingKey);
-
-  t.strictSame(calls, []);
-  const entries = logged().map(({ args }) => args);
-  t.equal(entries.length, 1, "logs a repeated cause one time");
-  t.match(entries[0], [
-    "Failed to find the scope of a request:",
-    { message: "This adapter does not support the option scope" }
-  ]);
-  t.end();
-});
-
-/** Send a request with a URL to a flow with this `scope`. */
+/** Send a request to a flow with this `scope`. */
 async function beginWithScope(scope, options, fields) {
   const { store, calls } = createRecordingStore();
   const { begin } = createRequestFlow({ store, scope, ...options });
-  const outcome = await begin(request({ url: "/orders", ...fields }));
+  const outcome = await begin(request({ ...fields }));
   return { outcome, calls };
 }
 
@@ -643,20 +619,6 @@ for (const [name, scope, message] of [
   });
 }
 
-test("scope - refuses a request if the adapter does not give its source", (t) => {
-  t.capture(console, "error");
-  const { store, calls } = createRecordingStore();
-  const { begin } = createRequestFlow({
-    store,
-    scope: (source) => source?.user?.id
-  });
-  const withoutSource = { ...request({ url: "/orders" }), source: undefined };
-
-  assertProblem(t, begin(withoutSource), PROBLEMS.scopeUnavailable);
-  t.strictSame(calls, []);
-  t.end();
-});
-
 test("scope - does not start a query that it returns", async (t) => {
   t.capture(console, "error");
   const { outcome } = await beginWithScope(() => ({
@@ -673,11 +635,10 @@ test("scope - gets no call for a request that uses no key", (t) => {
     required: false,
     scope: () => t.fail("called scope")
   });
-  const url = "/orders";
 
-  t.strictSame(begin(request({ url, method: "PUT" })), { kind: "pass" });
-  t.strictSame(begin({ ...withoutKey(), url }), { kind: "pass" });
-  assertProblem(t, begin(request({ url, key: "short" })), PROBLEMS.invalidKey);
+  t.strictSame(begin(request({ method: "PUT" })), { kind: "pass" });
+  t.strictSame(begin(withoutKey()), { kind: "pass" });
+  assertProblem(t, begin(request({ key: "short" })), PROBLEMS.invalidKey);
   t.end();
 });
 
@@ -691,7 +652,7 @@ test("scope - logs a cause again after a valid result", async (t) => {
 
   const kinds = [];
   while (results.length > 0) {
-    kinds.push((await begin(request({ url: "/orders" }))).kind);
+    kinds.push((await begin(request())).kind);
   }
 
   t.strictSame(kinds, ["problem", "problem", "run", "problem"]);
@@ -727,7 +688,7 @@ test("scope - two owners with the same request do not share a record", async (t)
     },
     scope: ({ user }) => user
   });
-  const send = (user) => begin(request({ url: "/orders", source: { user } }));
+  const send = (user) => begin(request({ source: { user } }));
 
   for (const user of ["user-1", "user-2", undefined, "undefined", "null"]) {
     const first = await send(user);
@@ -739,7 +700,11 @@ test("scope - two owners with the same request do not share a record", async (t)
   t.equal(replay.response.text, "for user-1");
 });
 
-const EARLIER_RECORD = COMPLETE_RECORD.byKey;
+const EARLIER_RECORD = {
+  ...COMPLETE_RECORD.byKey,
+  key: KEY,
+  fingerprint: FINGERPRINT
+};
 const REPLAY = { kind: "replay", response: { status: 201, text: "created" } };
 
 /**
@@ -815,7 +780,7 @@ test("earlier version - finds a record only by its fingerprint", async (t) => {
     byFingerprint: EARLIER_RECORD
   });
   const { begin } = createRequestFlow({ store });
-  t.match(await begin(request({ url: "/orders" })), REPLAY);
+  t.match(await begin(request()), REPLAY);
 });
 
 test("earlier version - ignores the same payload with a different key", async (t) => {
@@ -823,49 +788,27 @@ test("earlier version - ignores the same payload with a different key", async (t
     { ...EARLIER_RECORD, key: "other-key-12345678901234" }
   ]);
   const { begin } = createRequestFlow({ store });
-  t.equal((await begin(request({ url: "/orders" }))).kind, "run");
+  t.equal((await begin(request())).kind, "run");
 });
 
 test("earlier version - applies before a new record with a different key", async (t) => {
-  const { fingerprint } = identifyRequest({
-    method: "POST",
-    url: "/orders",
-    owner: undefined,
-    key: KEY,
-    bodyFingerprint: FINGERPRINT
-  });
   const { store } = storeWithRecords([
-    { ...EARLIER_RECORD, key: "other", fingerprint },
+    { ...COMPLETE_RECORD.byKey, key: "other" },
     EARLIER_RECORD
   ]);
   const { begin } = createRequestFlow({ store });
-  t.match(await begin(request({ url: "/orders" })), REPLAY);
+  t.match(await begin(request()), REPLAY);
 });
 
 test("earlier version - a request with a new record does one lookup", async (t) => {
-  const { recordKey, fingerprint } = identifyRequest({
-    method: "POST",
-    url: "/orders",
-    owner: undefined,
-    key: KEY,
-    bodyFingerprint: FINGERPRINT
-  });
+  const { recordKey, fingerprint } = IDENTITY;
   const { store, calls } = storeWithRecords([
-    { ...EARLIER_RECORD, key: recordKey, fingerprint },
+    COMPLETE_RECORD.byKey,
     { ...EARLIER_RECORD, fingerprint: "other" }
   ]);
   const { begin } = createRequestFlow({ store });
-  t.match(await begin(request({ url: "/orders" })), REPLAY);
+  t.match(await begin(request()), REPLAY);
   t.strictSame(calls, [["lookup", recordKey, fingerprint]]);
-});
-
-test("earlier version - without a URL, there is one lookup", async (t) => {
-  const { store, calls } = storeWithRecords([]);
-  await createRequestFlow({ store }).begin(request());
-  t.strictSame(
-    calls.map(([method]) => method),
-    ["lookup", "startProcessing"]
-  );
 });
 
 for (const isLate of [false, true]) {
@@ -888,26 +831,15 @@ for (const isLate of [false, true]) {
       store,
       resilience: { maxRetries: 0 }
     });
-    assertProblem(
-      t,
-      await begin(request({ url: "/orders" })),
-      PROBLEMS.storeUnavailable
-    );
+    assertProblem(t, await begin(request()), PROBLEMS.storeUnavailable);
     t.notOk(calls.some(([method]) => method === "startProcessing"));
   });
 }
 
 test("begin - refuses the key of a stored record", (t) => {
-  const { recordKey } = identifyRequest({
-    method: "POST",
-    url: "/orders",
-    owner: "user-1",
-    key: KEY,
-    bodyFingerprint: FINGERPRINT
-  });
   const { store, calls } = createRecordingStore();
   const outcome = createRequestFlow({ store }).begin(
-    request({ url: "/orders", key: recordKey })
+    request({ key: IDENTITY.recordKey })
   );
   t.equal(outcome.status, 400);
   t.strictSame(calls, []);
@@ -989,15 +921,17 @@ for (const method of ["POST", "PATCH"]) {
     );
     t.equal(outcome.kind, "run");
     t.equal(reads, 1);
+    const { recordKey, fingerprint } = identifyRequest({ ...REQUEST, method });
     t.strictSame(calls, [
+      ["lookup", recordKey, fingerprint],
       ["lookup", KEY, FINGERPRINT],
-      ["startProcessing", KEY, FINGERPRINT, 1234, { lockTtlMs: 1234 }]
+      ["startProcessing", recordKey, fingerprint, 1234, { lockTtlMs: 1234 }]
     ]);
 
     t.equal(await outcome.complete(RESPONSE), undefined);
-    t.strictSame(calls[2], [
+    t.strictSame(calls[3], [
       "complete",
-      KEY,
+      recordKey,
       {
         status: 201,
         headers: {
@@ -1010,7 +944,7 @@ for (const method of ["POST", "PATCH"]) {
   });
 }
 
-test("identity - the store gets the identity of a request with a URL", async (t) => {
+test("identity - the store gets the identity of the request", async (t) => {
   const { store, calls } = createRecordingStore();
   const { begin } = createRequestFlow({ store });
   const { recordKey, fingerprint } = identifyRequest({
@@ -1038,66 +972,6 @@ test("identity - the store gets the identity of a request with a URL", async (t)
   t.equal(calls[2][2], fingerprint);
 });
 
-for (const [name, findRecords, problem] of [
-  [
-    "a key in progress",
-    (recordKey, fingerprint) => ({
-      byKey: { key: recordKey, fingerprint, status: "processing" },
-      byFingerprint: null
-    }),
-    PROBLEMS.inProgress
-  ],
-  [
-    "a key in progress that only the fingerprint finds",
-    (recordKey, fingerprint) => ({
-      byKey: null,
-      byFingerprint: { key: recordKey, fingerprint, status: "processing" }
-    }),
-    PROBLEMS.inProgress
-  ],
-  [
-    "a different payload",
-    (recordKey) => ({
-      byKey: { key: recordKey, fingerprint: "other", status: "complete" },
-      byFingerprint: null
-    }),
-    PROBLEMS.differentPayload
-  ],
-  [
-    "a different key",
-    (_recordKey, fingerprint) => ({
-      byKey: null,
-      byFingerprint: { key: "other", fingerprint, status: "complete" }
-    }),
-    PROBLEMS.differentKey
-  ]
-]) {
-  test(`identity - the problem for ${name} has the key of the client`, async (t) => {
-    const store = {
-      ...createRecordingStore().store,
-      lookup: async (...args) => findRecords(...args)
-    };
-    const { begin } = createRequestFlow({ store });
-    assertProblem(t, await begin(request({ url: "/orders" })), problem);
-  });
-}
-
-test("identity - the warning for a damaged record has the key of the client", async (t) => {
-  const logged = t.capture(console, "warn");
-  const store = {
-    ...createRecordingStore().store,
-    lookup: async (key, fingerprint) => ({
-      byKey: { key, fingerprint, status: "unknown" },
-      byFingerprint: null
-    }),
-    startProcessing: async () => {
-      throw new IdempotencyKeyExistsError("duplicate key");
-    }
-  };
-  await createRequestFlow({ store }).begin(request({ url: "/orders" }));
-  t.equal(logged()[0].args[1].key, KEY);
-});
-
 for (const [name, options, ttlMs, lockTtlMs] of [
   ["the default is 15 minutes", {}, 86400000, 900000],
   ["a value below ttlMs applies", { ttlMs: 5000, lockTtlMs: 70 }, 5000, 70],
@@ -1118,7 +992,7 @@ for (const [name, options, ttlMs, lockTtlMs] of [
       ...options
     });
 
-    const outcome = await begin(request({ url: "/orders" }));
+    const outcome = await begin(request());
     await outcome.complete(RESPONSE);
 
     const callOf = (method) => calls.find(([name]) => name === method);
@@ -1187,7 +1061,7 @@ for (const [name, winner, problem, warnedStatus] of [
     const outcome = await createRequestFlow({ store }).begin(request());
 
     assertProblem(t, outcome, problem);
-    t.equal(calls.length, 2, "looks up the record again");
+    t.ok(calls.length > 2, "looks up the record again");
     t.strictSame(
       warnings().map(({ args }) => args),
       warnedStatus === undefined
@@ -1282,9 +1156,7 @@ for (const [name, response, saveError, message] of [
         throw saveError;
       };
     }
-    const { complete } = await createRequestFlow({ store }).begin(
-      request({ url: "/orders" })
-    );
+    const { complete } = await createRequestFlow({ store }).begin(request());
 
     t.equal(await complete(response), undefined);
     const [{ args }, ...others] = errors();

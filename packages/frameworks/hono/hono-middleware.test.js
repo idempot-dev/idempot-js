@@ -236,7 +236,6 @@ for (const [title, install, expected] of [
 
 runAdapterTests({
   name: "hono",
-  givesUrl: true,
   getHeader: (c, name) => c.req.header(name),
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = new Hono();

@@ -369,7 +369,6 @@ for (const [title, adaptRequest, runs] of [
 
 runAdapterTests({
   name: "fastify",
-  givesUrl: true,
   getHeader: (request, name) => request.headers[name],
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = Fastify();
