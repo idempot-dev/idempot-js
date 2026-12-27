@@ -1,8 +1,9 @@
 /**
+ * Converts any value to a string, and never throws.
  * @param {any} value
  * @returns {string}
  */
-const toText = (value) => {
+export const toText = (value) => {
   try {
     return String(value);
   } catch {
