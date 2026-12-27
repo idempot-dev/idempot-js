@@ -1,4 +1,4 @@
-import { toLoggable } from "./to-loggable.js";
+import { toLoggable, toText } from "./to-loggable.js";
 
 /**
  * Identifies the cause of a failure, to find a repeated one. Some connection
@@ -9,7 +9,7 @@ import { toLoggable } from "./to-loggable.js";
 const describeCause = (error) =>
   [error, error?.cause]
     .flatMap((value) => [value?.message ?? value, value?.code])
-    .map(String)
+    .map(toText)
     .join();
 
 /**
