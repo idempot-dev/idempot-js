@@ -33,7 +33,8 @@ runStoreTests({
   createStore: () => {
     const pool = createFakeMysqlPool();
     return new MysqlIdempotencyStore({ pool });
-  }
+  },
+  claims: true
 });
 
 test("MysqlIdempotencyStore - uses batched lookup when pool supports multiple statements", async (t) => {
@@ -600,4 +601,42 @@ test("MysqlIdempotencyStore - an undefined top-level option keeps the value in t
     host: "nested",
     user: "u"
   });
+});
+
+test("MysqlIdempotencyStore - stops after three deadlocks in a row", async (t) => {
+  const pool = createFakeMysqlPool();
+  const store = new MysqlIdempotencyStore({ pool });
+  const claim = await store.startProcessing("key", "fp", 60000);
+  const deadlock = Object.assign(new Error("Deadlock found"), { errno: 1213 });
+  pool.query = sinon.fake.rejects(deadlock);
+
+  await t.rejects(
+    store.complete(
+      "key",
+      { status: 200, headers: {}, body: "ok" },
+      { claim, ttlMs: 60000 }
+    ),
+    deadlock
+  );
+  t.equal(pool.query.callCount, 3);
+});
+
+test("MysqlIdempotencyStore - sends a completion only once after an error that is not a deadlock", async (t) => {
+  const pool = createFakeMysqlPool();
+  const store = new MysqlIdempotencyStore({ pool });
+  const claim = await store.startProcessing("key", "fp", 60000);
+  const timeout = Object.assign(new Error("Lock wait timeout exceeded"), {
+    errno: 1205
+  });
+  pool.query = sinon.fake.rejects(timeout);
+
+  await t.rejects(
+    store.complete(
+      "key",
+      { status: 200, headers: {}, body: "ok" },
+      { claim, ttlMs: 60000 }
+    ),
+    timeout
+  );
+  t.equal(pool.query.callCount, 1);
 });

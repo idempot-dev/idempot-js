@@ -184,11 +184,19 @@ export function createFakeMysqlPool() {
       }
 
       if (parsed.operation === "UPDATE") {
-        const [responseStatus, responseHeaders, responseBody, key] = params;
+        const [
+          responseStatus,
+          responseHeaders,
+          responseBody,
+          expiresAt,
+          key,
+          claimedAt
+        ] = params;
         const record = store.get(key);
-        if (record) {
+        if (record && record.expires_at === (claimedAt ?? record.expires_at)) {
           store.set(key, {
             ...record,
+            expires_at: expiresAt ?? record.expires_at,
             status: "complete",
             response_status: responseStatus,
             response_headers: responseHeaders,

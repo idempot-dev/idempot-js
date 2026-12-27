@@ -373,3 +373,43 @@ t.test("keys that differ only in case are different keys", async (t) => {
   t.equal((await store.lookup("CaseKey-1", "x")).byKey.fingerprint, "fp-1");
   t.equal((await store.lookup("casekey-1", "x")).byKey.fingerprint, "fp-2");
 });
+
+t.test(
+  "a response is saved when MySQL ends its update because of a deadlock",
+  async (t) => {
+    const { store, tableName } = t.context;
+    const claim = await store.startProcessing("a", "fa", 60000, {
+      lockTtlMs: 30000
+    });
+    const { pool } = store;
+    const connection = await pool.getConnection();
+    t.teardown(() => connection.release());
+
+    // The purge locks the index entry of the record and waits for its row. The
+    // update has the row, and needs the index entry for the new expiry time.
+    await connection.beginTransaction();
+    await connection.query(
+      `SELECT * FROM \`${tableName}\` WHERE \`key\` = 'a' FOR UPDATE`
+    );
+    const lookup = store.lookup("b", "fb");
+    await sleep(200);
+    const errors = [];
+    store.pool = {
+      query: (...args) =>
+        connection.query(...args).catch((error) => {
+          errors.push(error.code);
+          throw error;
+        })
+    };
+    try {
+      await store.complete("a", response, { claim, ttlMs: 60000 });
+    } finally {
+      store.pool = pool;
+      await connection.commit();
+      await lookup;
+    }
+
+    t.strictSame(errors, ["ER_LOCK_DEADLOCK"]);
+    t.strictSame((await store.lookup("a", "fa")).byKey?.response, response);
+  }
+);
