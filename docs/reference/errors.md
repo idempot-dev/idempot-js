@@ -65,7 +65,7 @@ Returned when the key fails validation (too short, too long, or contains commas)
 {
   "type": "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07#section-2.1",
   "title": "Invalid Idempotency-Key",
-  "detail": "Idempotency key must be between 21 and 255 characters",
+  "detail": "Idempotency-Key must be between 21-255 characters",
   "status": 400,
   "instance": "urn:uuid:def456...",
   "retryable": false,
