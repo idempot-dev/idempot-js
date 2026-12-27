@@ -5,7 +5,10 @@
 // For property-based tests, see redis.properties.test.js
 import { test } from "tap";
 import sinon from "sinon";
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError
+} from "@idempot/core";
 import { RedisIdempotencyStore } from "@idempot/redis-store";
 import { createFakeRedisClient } from "./tests/redis-test-helpers.js";
 import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
@@ -39,6 +42,7 @@ test("RedisIdempotencyStore - loser does not overwrite winner's record", async (
 runStoreTests({
   name: "redis-unit",
   test,
+  keepsExpired: false,
   createStore: () => {
     const client = createFakeRedisClient();
     return new RedisIdempotencyStore({ client });
@@ -196,6 +200,39 @@ test("RedisIdempotencyStore - claim script propagates an index write error and p
   t.equal(error, driverError);
   t.equal((await store.lookup("test-key", "test-fp")).byKey?.key, "test-key");
   t.equal(await client.get("fingerprint:test-fp"), null);
+});
+
+test("RedisIdempotencyStore - completion script rejects an unexpected reply as an infrastructure error", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const claim = await store.startProcessing("test-key", "test-fp", 60000);
+  client.eval = sinon.fake.resolves(null);
+
+  const error = await store
+    .complete(
+      "test-key",
+      { status: 200, headers: {}, body: "test" },
+      { claim, ttlMs: 60000 }
+    )
+    .catch((error) => error);
+
+  t.type(error, Error);
+  t.notOk(error instanceof IdempotencyClaimLostError);
+});
+
+test("RedisIdempotencyStore - a saved response creates a missing fingerprint entry", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const claim = await store.startProcessing("test-key", "test-fp", 60000);
+  await client.del("fingerprint:test-fp");
+
+  await store.complete(
+    "test-key",
+    { status: 200, headers: {}, body: "test" },
+    { claim, ttlMs: 60000 }
+  );
+
+  t.equal(await client.get("fingerprint:test-fp"), "test-key");
 });
 
 test("RedisIdempotencyStore - complete throws when TTL is expired", async (t) => {

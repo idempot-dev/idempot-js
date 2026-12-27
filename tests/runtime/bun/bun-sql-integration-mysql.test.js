@@ -103,7 +103,6 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   runStoreTests({
     name: "bun-sql mysql",
     test,
-    claims: true,
     createStore: () =>
       new BunSqlIdempotencyStore(MYSQL_URL, { allowPublicKeyRetrieval: true })
   });

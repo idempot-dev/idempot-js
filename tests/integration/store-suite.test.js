@@ -21,7 +21,6 @@ t.test("PostgreSQL", async (t) => {
   runStoreTests({
     name: "postgres",
     test: (name, run) => t.test(name, run),
-    claims: true,
     createStore: () => new PostgresIdempotencyStore(postgresOptions(schema))
   });
 });
@@ -32,7 +31,6 @@ t.test("MySQL", async (t) => {
   runStoreTests({
     name: "mysql",
     test: (name, run) => t.test(name, run),
-    claims: true,
     createStore: () => createNodeMysqlStore(tableName)
   });
 });
@@ -41,5 +39,6 @@ t.test("MySQL", async (t) => {
 runStoreTests({
   name: "redis",
   test: t.test.bind(t),
+  keepsExpired: false,
   createStore: async () => (await createRedisStore()).store
 });

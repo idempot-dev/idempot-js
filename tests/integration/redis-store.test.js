@@ -1,6 +1,9 @@
 import { once } from "node:events";
 import t from "tap";
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError
+} from "@idempot/core";
 import { RedisIdempotencyStore } from "../../packages/stores/redis/node-redis.js";
 import { cleanupRedis, createRedisStore } from "./shared/redis.js";
 import { createRedisReplyProxy } from "./shared/redis-reply-proxy.js";
@@ -266,7 +269,7 @@ for (const resend of [true, false]) {
       t.equal(await client.ping(), "PONG");
       const result = await claim;
       if (resend) {
-        t.equal(result, undefined);
+        t.equal(result.fingerprint, "fa");
         t.equal(claimCommands, 2);
         t.equal(await observer.get(indexKey("fa")), "a");
         t.equal((await otherStore.lookup("b", "fa")).byFingerprint?.key, "a");
@@ -279,6 +282,80 @@ for (const resend of [true, false]) {
     }
   );
 }
+
+const response = { status: 200, headers: {}, body: "ok" };
+const LOCK = { lockTtlMs: 1000 };
+
+t.test("a saved response renews its fingerprint entry", async (t) => {
+  const { client, store } = await setup(t);
+  const claim = await store.startProcessing("a", "fa", 60000, LOCK);
+  await store.complete("a", response, { claim, ttlMs: 60000 });
+
+  for (const name of [recordKey("a"), indexKey("fa")]) {
+    const ttl = await client.pttl(name);
+    t.ok(ttl > 50000 && ttl <= 60000, `${name} expires with the response`);
+  }
+});
+
+t.test("a saved response creates a missing fingerprint entry", async (t) => {
+  const { client, store } = await setup(t);
+  const claim = await store.startProcessing("a", "fa", 60000, LOCK);
+  await client.del(indexKey("fa"));
+  await store.complete("a", response, { claim, ttlMs: 60000 });
+
+  t.equal((await store.lookup("other", "fa")).byFingerprint?.key, "a");
+  t.ok((await client.pttl(indexKey("fa"))) > 50000);
+});
+
+t.test("a saved response keeps the entry of another key", async (t) => {
+  const { client, store } = await setup(t);
+  const claim = await store.startProcessing("a", "fa", 60000, LOCK);
+  await store.startProcessing("b", "fa", 60000, { lockTtlMs: 30000 });
+  await store.complete("a", response, { claim, ttlMs: 60000 });
+
+  t.equal(await client.get(indexKey("fa")), "b");
+  t.ok((await client.pttl(indexKey("fa"))) <= 30000);
+  t.equal((await store.lookup("a", "fa")).byKey?.status, "complete");
+});
+
+t.test("a lost claim does not change the index", async (t) => {
+  const { client, store } = await setup(t);
+  const claim = await store.startProcessing("a", "fa", 60000, LOCK);
+  await client.del(recordKey("a"), indexKey("fa"));
+  await store.startProcessing("a", "fb", 60000, { lockTtlMs: 30000 });
+  const record = await client.get(recordKey("a"));
+
+  await t.rejects(
+    store.complete("a", response, { claim, ttlMs: 60000 }),
+    IdempotencyClaimLostError
+  );
+  t.equal(await client.get(recordKey("a")), record);
+  t.equal(await client.get(indexKey("fa")), null);
+  t.equal(await client.get(indexKey("fb")), "a");
+  t.ok((await client.pttl(indexKey("fb"))) <= 30000);
+});
+
+t.test("a completion that the client sends again succeeds", async (t) => {
+  const { client: observer } = await setup(t);
+  const proxy = await createRedisReplyProxy(t, observer.options);
+  const client = observer.duplicate({ port: proxy.port });
+  const store = new RedisIdempotencyStore({ client });
+  t.teardown(() => client.disconnect());
+  const claim = await store.startProcessing("a", "fa", 60000, LOCK);
+  const sendCommand = t.capture(client, "sendCommand", client.sendCommand);
+
+  const dropped = proxy.dropNextReply();
+  const completed = store.complete("a", response, { claim, ttlMs: 60000 });
+  await dropped;
+  const saved = await observer.get(recordKey("a"));
+  t.equal(JSON.parse(saved).status, "complete");
+  proxy.allowReconnect();
+  await completed;
+
+  const sent = sendCommand().filter(({ args }) => args[0].name === "eval");
+  t.equal(sent.length, 2);
+  t.equal(await observer.get(recordKey("a")), saved);
+});
 
 t.test(
   "an index write denied by Redis leaves the claimed record",

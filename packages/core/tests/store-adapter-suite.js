@@ -56,9 +56,15 @@ async function assertOneClaimWins(store, key, fingerprint) {
  *   test function of the runner, from tap or bun:test
  * @param {() => any} adapter.createStore - returns a store, or a promise of
  *   one. The stores can share a database, because each test has its own keys.
- * @param {boolean} [adapter.claims] - true if the store supports `lockTtlMs`
+ * @param {boolean} [adapter.keepsExpired] - false if the database itself removes
+ *   a record when its time ends
  */
-export function runStoreTests({ name, test, createStore, claims = false }) {
+export function runStoreTests({
+  name,
+  test,
+  createStore,
+  keepsExpired = true
+}) {
   /**
    * @param {string} title
    * @param {(store: any, key: string, fingerprint: string) => any} run
@@ -229,9 +235,7 @@ export function runStoreTests({ name, test, createStore, claims = false }) {
     }
   );
 
-  if (claims) {
-    runClaimTests(storeTest);
-  }
+  runClaimTests(storeTest, keepsExpired);
 
   test(`${name} - lookup rejects when it cannot read`, async () => {
     const store = await createStore();
@@ -246,8 +250,9 @@ const claimLost = { name: "IdempotencyClaimLostError" };
 /**
  * Test the calls that give `lockTtlMs` and a claim.
  * @param {(title: string, run: (store: any, key: string, fingerprint: string) => any) => void} storeTest
+ * @param {boolean} keepsExpired
  */
-function runClaimTests(storeTest) {
+function runClaimTests(storeTest, keepsExpired) {
   const lateResponse = { ...response, body: "late" };
   const claimKey = (store, key, fingerprint, lockTtlMs) =>
     store.startProcessing(key, fingerprint, TTL_MS, { lockTtlMs });
@@ -381,20 +386,18 @@ function runClaimTests(storeTest) {
   );
 
   storeTest(
-    "a late completion before another claim is saved or rejected",
+    `a late completion before another claim is ${keepsExpired ? "saved" : "rejected"}`,
     async (store, key, fingerprint) => {
       const claim = await claimKey(store, key, fingerprint, 1);
       await sleep(EXPIRED_MS);
-      const saved = await store
-        .complete(key, response, { claim, ttlMs: TTL_MS })
-        .then(() => true)
-        .catch((error) => {
-          assert.equal(error.name, claimLost.name);
-          return false;
-        });
+      const completion = store.complete(key, response, {
+        claim,
+        ttlMs: TTL_MS
+      });
+      await (keepsExpired ? completion : assert.rejects(completion, claimLost));
 
       const { byKey } = await store.lookup(key, fingerprint);
-      assert.deepEqual(byKey?.response, saved ? response : undefined);
+      assert.deepEqual(byKey?.response, keepsExpired ? response : undefined);
     }
   );
 

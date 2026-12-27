@@ -27,6 +27,32 @@ export function createFakeRedisClient() {
     return store.get(key) ?? null;
   }
 
+  /** Do the steps of the script that completes a claim. */
+  function completeClaim(
+    recordKey,
+    indexKey,
+    claimedAt,
+    newExpiresAt,
+    record,
+    key,
+    ttlSeconds
+  ) {
+    const current = JSON.parse(read(recordKey));
+    if (current?.expiresAt !== claimedAt) {
+      const isRepeat =
+        current?.status === "complete" && current.expiresAt === newExpiresAt;
+      return isRepeat ? "saved" : "lost";
+    }
+    const expiresAt = Date.now() + ttlSeconds * 1000;
+    store.set(recordKey, record);
+    store.expiryTimers.set(recordKey, expiresAt);
+    if ((read(indexKey) ?? key) === key) {
+      store.set(indexKey, key);
+      store.expiryTimers.set(indexKey, expiresAt);
+    }
+    return "saved";
+  }
+
   const client = {
     __store: store,
 
@@ -56,15 +82,11 @@ export function createFakeRedisClient() {
     quit: sinon.fake.resolves(undefined),
 
     eval: sinon.fake(
-      async (
-        _script,
-        _keyCount,
-        recordKey,
-        indexKey,
-        record,
-        key,
-        ttlSeconds
-      ) => {
+      async (script, _keyCount, recordKey, indexKey, ...args) => {
+        if (script.includes("cjson.decode")) {
+          return completeClaim(recordKey, indexKey, ...args);
+        }
+        const [record, key, ttlSeconds] = args;
         if (read(recordKey)) {
           return "exists";
         }

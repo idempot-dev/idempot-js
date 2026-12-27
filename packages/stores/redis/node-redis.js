@@ -7,7 +7,10 @@
 
 /** @typedef {import("ioredis").Redis} Redis */
 
-import { IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError
+} from "@idempot/core";
 
 const DEFAULT_PREFIX = "idempotency:";
 
@@ -17,6 +20,28 @@ const CLAIM_AND_INDEX = `
   end
   redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
   return 'claimed'
+`;
+
+// A client can send the script again after a lost reply. The second run finds
+// the expiry time of the first run and does not write.
+const COMPLETE_AND_INDEX = `
+  local current = redis.call('GET', KEYS[1])
+  if not current then
+    return 'lost'
+  end
+  local record = cjson.decode(current)
+  if record.expiresAt ~= tonumber(ARGV[1]) then
+    if record.status == 'complete' and record.expiresAt == tonumber(ARGV[2]) then
+      return 'saved'
+    end
+    return 'lost'
+  end
+  redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[5])
+  local indexed = redis.call('GET', KEYS[2])
+  if not indexed or indexed == ARGV[4] then
+    redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[5])
+  end
+  return 'saved'
 `;
 
 /**
@@ -118,17 +143,17 @@ export class RedisIdempotencyStore {
    * @param {string} key - The request key
    * @param {string} fingerprint - The request fingerprint
    * @param {number} ttlMs - Time to live in milliseconds
-   * @returns {Promise<void>}
+   * @param {{lockTtlMs: number}} [lock] - Time that the claim holds the key, in place of `ttlMs`
+   * @returns {Promise<{expiresAt: number, fingerprint: string}>} The claim, to give to `complete`
    */
-  async startProcessing(key, fingerprint, ttlMs) {
-    const record = {
-      key,
-      fingerprint,
-      status: "processing",
-      expiresAt: Date.now() + ttlMs
-    };
+  async startProcessing(key, fingerprint, ttlMs, lock) {
+    const holdMs = lock?.lockTtlMs ?? ttlMs;
+    // Each claim of a key has a later time than the claim before it, so the
+    // time identifies the claim.
+    const expiresAt = Date.now() + holdMs;
+    const record = { key, fingerprint, status: "processing", expiresAt };
 
-    const ttlSeconds = Math.ceil(ttlMs / 1000);
+    const ttlSeconds = Math.ceil(holdMs / 1000);
 
     const result = await this.client.eval(
       CLAIM_AND_INDEX,
@@ -148,16 +173,23 @@ export class RedisIdempotencyStore {
     if (result !== "claimed") {
       throw new Error("Unexpected Redis claim reply");
     }
+    return { expiresAt, fingerprint };
   }
 
   /**
    * Mark a request as complete with its response
    * @param {string} key - The request key
    * @param {StoredResponse} response - The response object
+   * @param {{claim: any, ttlMs: number}} [claimed] - The claim, and the time to live of the response
    * @returns {Promise<void>}
-   * @throws {Error} If no record found for key
+   * @throws {IdempotencyClaimLostError} If the request no longer holds its claim
+   * @throws {Error} If no claim is given and no record found for key
    */
-  async complete(key, response) {
+  async complete(key, response, claimed) {
+    if (claimed) {
+      return this.#completeClaim(key, response, claimed);
+    }
+
     // Fetch existing record
     const existingJson = await this.client.get(`${this.prefix}${key}`);
     if (!existingJson) {
@@ -178,6 +210,43 @@ export class RedisIdempotencyStore {
       );
     } else {
       throw new Error(`Record expired or missing for key: ${key}`);
+    }
+  }
+
+  /**
+   * @param {string} key
+   * @param {StoredResponse} response
+   * @param {{claim: any, ttlMs: number}} claimed
+   * @returns {Promise<void>}
+   */
+  async #completeClaim(key, response, { claim, ttlMs }) {
+    const { fingerprint } = claim;
+    const expiresAt = Date.now() + ttlMs;
+    const record = {
+      key,
+      fingerprint,
+      status: "complete",
+      expiresAt,
+      response
+    };
+
+    const result = await this.client.eval(
+      COMPLETE_AND_INDEX,
+      2,
+      `${this.prefix}${key}`,
+      this.#indexKey(fingerprint),
+      claim.expiresAt,
+      expiresAt,
+      JSON.stringify(record),
+      key,
+      Math.ceil(ttlMs / 1000)
+    );
+
+    if (result === "lost") {
+      throw new IdempotencyClaimLostError(`Claim lost for key: ${key}`);
+    }
+    if (result !== "saved") {
+      throw new Error("Unexpected Redis completion reply");
     }
   }
 }
