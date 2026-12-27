@@ -126,3 +126,33 @@ t.test("adds no status constraint to an existing table", async (t) => {
   t.equal((await store.lookup("key", "fp")).byKey.status, "complete");
   await t.resolves(client.query(insertUnknownStatus(schema)));
 });
+
+t.test("a purge deletes a record that a claim renews", async (t) => {
+  const { schema, client, createStore } = await setupSchema(t);
+  const store = createStore();
+  await store.startProcessing("key", "old", -1);
+  await client.query("BEGIN");
+  await client.query(
+    `UPDATE ${schema}.idempotency_records
+     SET fingerprint = 'new', expires_at = $1 WHERE key = 'key'`,
+    [Date.now() + 60000]
+  );
+
+  const lookup = store.lookup("other", "other");
+  // Wait until the DELETE waits for the row, and not for the lock of an index.
+  const deadline = Date.now() + 4000;
+  let blocked = false;
+  while (!blocked && Date.now() < deadline) {
+    await sleep(10);
+    const { rows } = await store.pool.query(
+      `SELECT 1 FROM pg_stat_activity
+       WHERE wait_event = 'transactionid' AND query LIKE '%DELETE%${schema}%'`
+    );
+    blocked = rows.length > 0;
+  }
+  await client.query("COMMIT");
+  await lookup;
+
+  t.ok(blocked, "the purge waited for the claim");
+  t.equal((await store.lookup("key", "new")).byKey, null);
+});
