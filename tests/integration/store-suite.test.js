@@ -32,6 +32,7 @@ t.test("MySQL", async (t) => {
   runStoreTests({
     name: "mysql",
     test: (name, run) => t.test(name, run),
+    claims: true,
     createStore: () => createNodeMysqlStore(tableName)
   });
 });

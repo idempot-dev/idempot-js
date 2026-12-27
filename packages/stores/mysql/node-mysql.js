@@ -6,6 +6,7 @@
  */
 
 import { createRequire } from "node:module";
+import { IdempotencyClaimLostError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   prepareMysqlTable,
@@ -15,6 +16,9 @@ import {
 import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
+
+const ER_LOCK_DEADLOCK = 1213;
+const MAX_SAVE_ATTEMPTS = 3;
 
 /**
  * Probe whether a user-supplied mysql2 pool was created with
@@ -212,11 +216,15 @@ export class MysqlIdempotencyStore {
    * @param {string} key
    * @param {string} fingerprint
    * @param {number} ttlMs
-   * @returns {Promise<void>}
+   * @param {{lockTtlMs: number}} [lock] - time that the claim holds the key, in place of `ttlMs`
+   * @returns {Promise<{expiresAt: number}>} the claim, to give to `complete`
    */
-  async startProcessing(key, fingerprint, ttlMs) {
+  async startProcessing(key, fingerprint, ttlMs, lock) {
     await this.#ready();
     const now = Date.now();
+    // Each claim of a key has a later time than the claim before it, so the
+    // time identifies the claim.
+    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -225,38 +233,72 @@ export class MysqlIdempotencyStore {
     /** @type {any} */
     const reclaimed = await this.pool.query(
       `UPDATE \`${this.tableName}\` SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE \`key\` = ? AND expires_at <= ?`,
-      [fingerprint, now + ttlMs, key, now]
+      [fingerprint, claim.expiresAt, key, now]
     );
     if (reclaimed[0].affectedRows > 0) {
-      return;
+      return claim;
     }
 
     try {
       await this.pool.query(
         `INSERT INTO \`${this.tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
-        [key, fingerprint, now + ttlMs]
+        [key, fingerprint, claim.expiresAt]
       );
     } catch (error) {
       throw toClaimError(error, key);
     }
+    return claim;
   }
 
   /**
    * Mark a request as complete
    * @param {string} key
    * @param {StoredResponse} response
+   * @param {{claim: any, ttlMs: number}} [claimed] - the claim, and the time to live of the response
    * @returns {Promise<void>}
+   * @throws {IdempotencyClaimLostError} if the request no longer holds its claim
    */
-  async complete(key, response) {
+  async complete(key, response, claimed) {
     await this.#ready();
+    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     /** @type {any} */
-    const result = await this.pool.query(
-      `UPDATE \`${this.tableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ? WHERE \`key\` = ?`,
-      [response.status, JSON.stringify(response.headers), response.body, key]
+    const result = await this.#save(
+      `UPDATE \`${this.tableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE \`key\` = ? AND expires_at = COALESCE(?, expires_at)`,
+      [
+        response.status,
+        JSON.stringify(response.headers),
+        response.body,
+        expiresAt,
+        key,
+        claimed?.claim.expiresAt ?? null
+      ]
     );
 
     if (result[0]?.affectedRows === 0) {
-      throw new Error(`No record found for key: ${key}`);
+      throw claimed
+        ? new IdempotencyClaimLostError(`Claim lost for key: ${key}`)
+        : new Error(`No record found for key: ${key}`);
+    }
+  }
+
+  /**
+   * Run an update, and run it again after a deadlock. The purge of a lookup
+   * locks the index entry of a record before its row, and the update locks
+   * them in the reverse order. MySQL then undoes one of the two statements.
+   * @param {string} sql
+   * @param {any[]} values
+   * @param {number} [attempts]
+   * @returns {Promise<any>}
+   */
+  async #save(sql, values, attempts = MAX_SAVE_ATTEMPTS) {
+    try {
+      return await this.pool.query(sql, values);
+    } catch (error) {
+      const { errno } = /** @type {{errno?: number}} */ (error);
+      if (errno !== ER_LOCK_DEADLOCK || attempts === 1) {
+        throw error;
+      }
+      return this.#save(sql, values, attempts - 1);
     }
   }
 }
