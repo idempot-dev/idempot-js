@@ -108,7 +108,7 @@ The limit depends on the runtime and is not configurable. A body with 1000 neste
 
 **Concurrent Request Processing**
 
-Returned when a request with the same idempotency key is already being processed.
+Returned when a request for the same [operation](../guide/configuration.md#identity-of-an-operation) with the same idempotency key is already being processed.
 
 ```json
 {
@@ -131,11 +131,11 @@ Returned when a request with the same idempotency key is already being processed
 
 One case behaves differently. If the record for the key expired before the retry arrived, the claim reclaims the expired row and the retry is processed as a new request: the response is executed again and cached under the same key. No `409` is involved. See [Record Retention](../guide/configuration.md#record-retention) for the expiry policy.
 
-If every retry returns this error, the stored record can be damaged, for example after a manual edit or a partial restore. The middleware then logs the warning `The idempotency record cannot be replayed:` with the `key`, the `status` of the record and the `instance` of the error response. The error continues until the record expires. If you delete the record, the next retry runs the handler again, so first make sure that the original request did not take effect.
+If every retry returns this error, the stored record can be damaged, for example after a manual edit or a partial restore. The middleware then logs the warning `The idempotency record cannot be replayed:` with the `key`, the `status` of the record and the `instance` of the error response. The error continues until the record expires. The `key` in the log is the key that the client sent. The store contains a hash, so you cannot find the record by this key. If you delete the record, the next retry runs the handler again, so first make sure that the original request did not take effect.
 
 **Fingerprint Conflict**
 
-Returned when a different idempotency key was used for the same request payload.
+Returned when a different idempotency key was used for the same request payload, with the same method, path, query string and user.
 
 ```json
 {
@@ -159,7 +159,7 @@ Returned when a different idempotency key was used for the same request payload.
 
 **Key Reuse with Different Payload**
 
-Returned when an idempotency key is reused with a different request body.
+Returned when an idempotency key is reused with a different request body or query string, for the same method, path and user.
 
 ```json
 {
@@ -176,8 +176,7 @@ Returned when an idempotency key is reused with a different request body.
 **How to fix:**
 
 - Generate a new unique idempotency key for different requests
-- Idempotency keys must uniquely identify both the operation AND the payload
-- This prevents accidental reuse of keys across different operations
+- For a retry, send the same body and the same query string as in the first request
 
 ### 503 Service Unavailable
 
@@ -202,6 +201,28 @@ Returned when the idempotency store is temporarily unavailable (circuit breaker 
 - The circuit breaker will test recovery automatically
 - Check store health (database connections, Redis availability, etc.)
 - Find the cause in the server log, in an entry that starts with `Idempotency store lookup failed:` or `Idempotency store startProcessing failed:`. See [Failure Behavior](/guide/configuration#failure-behavior)
+
+<a id="scope-unavailable"></a>
+
+**Scope Unavailable**
+
+Returned when the function [`scope`](../guide/configuration.md#separate-users) of the application throws an error or returns a value that is not valid. The middleware does not claim the key, and the handler does not run.
+
+```json
+{
+  "type": "https://js.idempot.dev/problems#scope-unavailable",
+  "title": "Request scope is unavailable",
+  "detail": "The server cannot find the scope of the idempotency key. Please retry.",
+  "status": 503,
+  "instance": "urn:uuid:stu901...",
+  "retryable": true
+}
+```
+
+**How to fix:**
+
+- As a client, wait and send the same request with the same idempotency key
+- As an operator, find the cause in the server log, in an entry that starts with `Failed to find the scope of a request:`. The middleware logs a repeated cause one time, until `scope` gives a valid result
 
 ## Lost Claims
 

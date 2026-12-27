@@ -23,8 +23,8 @@ const sharedIdempotency = idempotency({
 });
 
 // Each endpoint uses the SAME middleware instance
-// The request fingerprint uses only the body, not the URL path, so a client
-// must use a new idempotency-key for each operation
+// A record belongs to the method and the path of its request, so the endpoints
+// do not share idempotency-keys
 
 // Orders endpoint - uses shared middleware
 app.post("/orders", sharedIdempotency, async (req, res) => {
@@ -94,9 +94,8 @@ const server = app.listen(PORT, () => {
   console.log("This example demonstrates using the SAME middleware instance");
   console.log("across multiple endpoints with PostgreSQL storage.");
   console.log("");
-  console.log("Key insight: Endpoints are not isolated. The fingerprint uses");
-  console.log("only the body, not the URL path. Use a new idempotency-key for");
-  console.log("each operation.");
+  console.log("Key insight: Endpoints do not share idempotency-keys. A record");
+  console.log("belongs to the method and the path of its request.");
   console.log("");
   console.log("Circuit breaker state is shared (check /health).");
   console.log("");

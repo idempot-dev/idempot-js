@@ -64,6 +64,20 @@ The middleware does not support a parser that gives the raw stream as the body. 
 
 If the handler throws an `Error`, the middleware saves the error response of Fastify and replays it for retries with the same key. The handler does not run again until the record expires, by default after 24 hours. See [Errors in the handler](../guide/configuration.md#errors-in-the-handler).
 
+## Rewritten URLs
+
+If `rewriteUrl` maps `/v1/orders` and `/v2/orders` to one route, they are two operations, because the middleware uses `request.originalUrl`. In these cases, that property is missing or contains the result of `rewriteUrl`, so the two URLs share an operation:
+
+- Fastify before 4.19.0.
+- An application that uses `@fastify/middie` or `@fastify/express`. Read the property in a hook before you register the plugin. Fastify then keeps the first value:
+
+```javascript
+app.addHook("onRequest", async (request) => {
+  request.originalUrl;
+});
+await app.register(middie);
+```
+
 ## API
 
 ### `idempotency(options)`
@@ -77,6 +91,7 @@ Creates Fastify preHandler hook for idempotency.
 - `ttlMs`: Time in milliseconds that a saved response is available for replay (default: `86400000`, 24 hours)
 - `lockTtlMs`: Time in milliseconds that a request in progress holds its key (default: `900000`, 15 minutes). See [Lock time](../guide/configuration.md#lock-time)
 - `excludeFields`: Fields to exclude from fingerprint calculation
+- `scope`: Function that gets the Fastify request and returns its user, so that users do not share keys. See [Separate users](../guide/configuration.md#separate-users)
 - `resilience`: Circuit breaker and retry options
 - `retryAfterMs`: Wait time in the `Retry-After` header for a request in progress, or `false` for no header (default: `1000`)
 - `errorFormatter`: Function to transform RFC 9457 problem details into a custom error response body

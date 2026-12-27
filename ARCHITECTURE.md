@@ -109,7 +109,7 @@ A store imports it from `@idempot/core/sql-store`. This path is internal, and it
 
 ### fingerprint.js
 
-Generates a deterministic fingerprint from the request body. This fingerprint detects when the same idempotency key is used with different payloads.
+Generates a deterministic fingerprint from the request body. `request-identity.js` adds the route, the user and the query string to it. The result detects when the same idempotency key is used with different payloads.
 
 **Key features:**
 
@@ -254,8 +254,8 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 2. Framework adapter: Call `begin` of the request flow
 3. Core: Extract idempotency key from header
 4. Core: Validate key length (21-255 chars)
-5. Core: Generate fingerprint from request body
-6. Core: Call store.lookup(key, fingerprint). See [Identity of a Record](#identity-of-a-record)
+5. Core: Make the stored key and the fingerprint from the method, the path, the user, the client key, the query string and the body
+6. Core: Call store.lookup(key, fingerprint), then look for a record of an earlier version. See [Identity of a Record](#identity-of-a-record)
 7. Store: Query database by key and fingerprint
 8. Core: Check for conflicts (none found)
 9. Core: Call store.startProcessing(key, fingerprint, ttlMs, { lockTtlMs })
@@ -353,7 +353,7 @@ This decision replaces KTD5 from pull request #186, which kept a copy of the flo
 
 ### Identity of a Record
 
-`request-identity.js` makes the key and the fingerprint that a store gets, if the adapter gives the URL of the request to `begin`. The key contains the method, the path, the owner and the key of the client. The fingerprint contains the method, the path, the owner, the query string and the fingerprint of the body. Without a URL, a store gets the key of the client and the fingerprint of the body.
+`request-identity.js` makes the key and the fingerprint that a store gets. The key contains the method, the path, the owner and the key of the client. The fingerprint contains the method, the path, the owner, the query string and the fingerprint of the body.
 
 **Reason:** two operations can have the same key and body. If the store cannot tell them apart, the second operation gets the response of the first, or a false conflict.
 

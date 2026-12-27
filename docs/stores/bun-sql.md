@@ -115,6 +115,10 @@ ALTER TABLE idempotency_records
 
 This statement can block the table while it runs. If the table is large, run it when the application has little traffic. If it fails with `ER_DUP_ENTRY`, two keys differ only in trailing spaces, and the table does not change.
 
+## Stored keys
+
+The `key` column contains a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
+
 ## API
 
 ### `new BunSqlIdempotencyStore(connectionString, options?)`
