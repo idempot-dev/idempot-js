@@ -60,3 +60,41 @@ for (const field of ["message", "stack", "code", "errno", "cause"]) {
     t.end();
   });
 }
+
+const withSecret = () => Object.assign(() => {}, { password: "secret" });
+for (const [name, error] of [
+  ["an array", ["AUTH", "secret"]],
+  ["an array in message", { message: ["AUTH", "secret"] }],
+  [
+    "an array in message and in stack",
+    { message: ["AUTH", "secret"], stack: "Error: AUTH,secret\n    at f" }
+  ],
+  ["a function", withSecret()],
+  ["a function in message", { message: () => "secret" }],
+  ["a function in cause", new Error("failed", { cause: withSecret() })],
+  ["a Buffer", Buffer.from("secret")],
+  ["a URL", new URL("redis://user:secret@localhost")],
+  ["an object with its own toString", { toString: () => "secret" }]
+]) {
+  test(`toLoggable - shows the content of ${name}`, (t) => {
+    t.match(inspect(toLoggable(error)), "secret");
+    t.end();
+  });
+}
+
+test("toLoggable - describes an object without a message", (t) => {
+  t.equal(toLoggable({ password: "secret" }).message, "[object Object]");
+  t.end();
+});
+
+for (const value of ["failed", 42, 42n, true, Symbol("s"), null, undefined]) {
+  test(`toLoggable - keeps a thrown ${value === null ? "null" : typeof value}`, (t) => {
+    t.equal(toLoggable(value), value);
+    t.end();
+  });
+}
+
+test("toLoggable - converts a number in message to a string", (t) => {
+  t.equal(toLoggable({ message: 42 }).message, "42");
+  t.end();
+});
