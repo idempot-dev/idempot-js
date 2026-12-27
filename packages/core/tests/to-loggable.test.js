@@ -25,7 +25,7 @@ test("toLoggable - copies only the fields that are safe to log", (t) => {
 });
 
 const noString = Object.create(null);
-const PLACEHOLDER = "A value that cannot become a string";
+const PLACEHOLDER = "A value that is not safe to log";
 for (const [name, error, expected] of [
   ["an error", noString, { message: PLACEHOLDER }],
   ["a message", { message: noString }, { message: PLACEHOLDER }],
@@ -76,14 +76,14 @@ for (const [name, error] of [
   ["a URL", new URL("redis://user:secret@localhost")],
   ["an object with its own toString", { toString: () => "secret" }]
 ]) {
-  test(`toLoggable - shows the content of ${name}`, (t) => {
-    t.match(inspect(toLoggable(error)), "secret");
+  test(`toLoggable - does not show the content of ${name}`, (t) => {
+    t.notMatch(inspect(toLoggable(error)), "secret");
     t.end();
   });
 }
 
 test("toLoggable - describes an object without a message", (t) => {
-  t.equal(toLoggable({ password: "secret" }).message, "[object Object]");
+  t.equal(toLoggable({ password: "secret" }).message, PLACEHOLDER);
   t.end();
 });
 

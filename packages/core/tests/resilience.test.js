@@ -776,7 +776,7 @@ test("withResilience - logs an error that cannot become a string", async (t) => 
 
   await lookup();
   t.match(logged(), [
-    [LOOKUP_FAILED, { message: "A value that cannot become a string" }]
+    [LOOKUP_FAILED, { message: "A value that is not safe to log" }]
   ]);
 });
 
@@ -790,7 +790,7 @@ test("withResilience - logs an error with a message that cannot be read", async 
 
   await lookup();
   t.match(logged(), [
-    [LOOKUP_FAILED, { message: "A value that cannot become a string" }]
+    [LOOKUP_FAILED, { message: "A value that is not safe to log" }]
   ]);
 });
 
@@ -931,7 +931,7 @@ test("withResilience - logs a rejection that is not an error object", async (t) 
     [LOOKUP_FAILED, "second"],
     [LOOKUP_FAILED, new Error("first")],
     [LOOKUP_FAILED, new Error("second")],
-    [LOOKUP_FAILED, new Error("[object Object]")]
+    [LOOKUP_FAILED, new Error("A value that is not safe to log")]
   ]);
 });
 
