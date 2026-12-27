@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { generateFingerprint } from "../src/index.js";
+import { createRequestFlow } from "../src/request-flow.js";
 
 const response = {
   status: 200,
@@ -84,6 +86,28 @@ export function runStoreTests({
   storeTest("creates store", (store) => {
     assert.ok(store);
   });
+
+  storeTest(
+    "the request flow replays a record from an earlier version",
+    async (store, key) => {
+      const body = '{"amount":100}';
+      await store.startProcessing(key, await generateFingerprint(body), 60000);
+      await store.complete(key, response);
+
+      const outcome = await createRequestFlow({ store }).begin({
+        method: "POST",
+        url: "/payments",
+        getHeader: (header) => (header === "idempotency-key" ? key : undefined),
+        readBody: () => body
+      });
+
+      assert.equal(outcome.kind, "replay");
+      assert.deepEqual(
+        Buffer.from(outcome.response.body),
+        Buffer.from(response.body)
+      );
+    }
+  );
 
   storeTest(
     "lookup returns null without a record",
