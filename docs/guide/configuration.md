@@ -45,6 +45,8 @@ An unknown option causes an error when you create the middleware, also in `resil
 
 ## Required Idempotency Keys
 
+The middleware processes only `POST` and `PATCH`. Other methods, including `PUT` and `DELETE`, go directly to the handler even when they have no `Idempotency-Key` header.
+
 By default, the middleware rejects requests without an `Idempotency-Key` header:
 
 ```javascript
