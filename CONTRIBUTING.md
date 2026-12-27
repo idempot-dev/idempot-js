@@ -1,5 +1,32 @@
 # Contributing
 
+## What we expect from a pull request
+
+Required:
+
+- Add a test for any change in behavior.
+- Make sure that `pnpm run test:container:exec pnpm verify` passes. See [Running the checks](#running-the-checks).
+- Say what you tested and what you could not test in the pull request description.
+
+Before you submit:
+
+- For larger changes, open an issue first so we can agree on the approach. At roughly 400 changed lines, propose a stack of smaller pull requests.
+- Keep each pull request to one concern. Put unrelated refactors and reformatting in separate pull requests.
+- Start the description with what changed and why. Put the details below.
+- Follow the conventions in the code you change. Read the applicable part of [ARCHITECTURE.md](ARCHITECTURE.md) before you change an adapter or a store.
+- If a change affects protocol behavior, compare it with [SPEC.md](SPEC.md). Explain each deviation in the description.
+- If you use a coding agent, read the [AI policy](AI-POLICY.md).
+
+## Commits and history
+
+We merge pull requests with a rebase. The commits on your branch become part of the history of `main`.
+
+- Keep each commit focused on one logical change. Put a behavior change and its test in the same commit.
+- Make sure that the tests pass at each commit. Do not bypass the git hooks.
+- Use [Conventional Commits](https://www.conventionalcommits.org/). commitlint checks each message. The commit type controls releases: use `feat` or `fix` only for a change that users of a package receive.
+- Rebase your branch on `main` instead of merging `main` into it. Keep merge commits off your branch.
+- While your changes are local, mark corrections with `git commit --fixup <sha>`. Before you share or push your work, fold them into the original commits with `git rebase -i --autosquash main`. After review starts, add corrections in separate commits. Do not rewrite reviewed history without agreement.
+
 ## Quality Assurance
 
 This project maintains high code quality through automated checks that run on every commit and every PR.
