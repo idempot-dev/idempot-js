@@ -28,6 +28,7 @@ An unknown option causes an error when you create the middleware, also in `resil
 | `maxKeyLength`   | `number`           | `255`                 | Maximum allowed length for idempotency keys, from 21 to 255          |
 | `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude when generating the request fingerprint       |
 | `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                              |
+| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header for a request in progress      |
 | `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body |
 
 ### Resilience Options
@@ -310,6 +311,20 @@ fastify.post(
   }
 );
 ```
+
+## Retry-After
+
+If a request with the same key and payload is still in progress, the client gets a `409` response. The `Retry-After` header of this response tells the client how many seconds to wait before it retries.
+
+The middleware cannot know how long the first request takes, so the value is a hint. Set `retryAfterMs` to the usual duration of your operation. The header contains whole seconds, so the middleware rounds the value up:
+
+```javascript
+idempotency({ store, retryAfterMs: 5000 }); // Retry-After: 5
+```
+
+To send the response without the header, set `retryAfterMs` to `false`. Other error responses do not have the header.
+
+The Idempotency-Key draft does not define `Retry-After` for this response. The header is an addition of this library.
 
 ## Custom Error Response Format
 

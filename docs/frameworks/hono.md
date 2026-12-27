@@ -42,6 +42,7 @@ Creates Hono middleware for idempotency.
 - `ttlMs`: Time-to-live for idempotency records in milliseconds
 - `excludeFields`: Fields to exclude from fingerprint calculation
 - `resilience`: Circuit breaker and retry options
+- `retryAfterMs`: Wait time in the `Retry-After` header for a request in progress, or `false` for no header (default: `1000`)
 - `errorFormatter`: Function to transform RFC 9457 problem details into a custom error response body
 
 **Returns:** Hono middleware function with `circuit` property for monitoring.

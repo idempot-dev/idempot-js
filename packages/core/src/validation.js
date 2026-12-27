@@ -308,6 +308,18 @@ export function validateIdempotencyOptions(options = {}) {
     }
   }
 
+  // Validate retryAfterMs: positive integer or false
+  validateOptional(options, "retryAfterMs", (v, name) => {
+    if (v !== false) {
+      validateIntegerAtLeast(
+        v,
+        name,
+        1,
+        `${name} must be greater than 0, or false`
+      );
+    }
+  });
+
   // Validate errorFormatter: function or undefined
   validateOptional(options, "errorFormatter", (v, name) => {
     if (v === null) {

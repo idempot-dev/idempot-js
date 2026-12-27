@@ -145,13 +145,20 @@ const withoutKey = (fields) => ({
   getHeader: (name) => (name === "accept" ? fields?.accept : undefined)
 });
 
+/** The headers that a problem has in addition to the content type. */
+const extraHeaders = (problem) =>
+  problem === PROBLEMS.inProgress ? { "Retry-After": "1" } : {};
+
 function assertProblem(t, outcome, problem) {
   const { instance } = outcome.body;
   t.match(instance, /^urn:uuid:[0-9a-f-]{36}$/);
   t.strictSame(outcome, {
     kind: "problem",
     status: problem.status,
-    headers: { "Content-Type": "application/problem+json; charset=utf-8" },
+    headers: {
+      ...extraHeaders(problem),
+      "Content-Type": "application/problem+json; charset=utf-8"
+    },
     body: { ...problem, instance }
   });
 }
@@ -283,7 +290,10 @@ for (const [name, createStore, createFlowRequest, problem] of [
     t.strictSame(json, {
       kind: "problem",
       status: problem.status,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
+      headers: {
+        ...extraHeaders(problem),
+        "Content-Type": "application/json; charset=utf-8"
+      },
       body: { ...problem, instance: json.body.instance }
     });
 
@@ -292,7 +302,10 @@ for (const [name, createStore, createFlowRequest, problem] of [
     t.strictSame(markdown, {
       kind: "problem",
       status: problem.status,
-      headers: { "Content-Type": "text/markdown; charset=utf-8" },
+      headers: {
+        ...extraHeaders(problem),
+        "Content-Type": "text/markdown; charset=utf-8"
+      },
       body: formatAsMarkdown({ ...problem, instance })
     });
   });
@@ -333,6 +346,28 @@ for (const [name, flowRequest, problem] of [
     t.equal(markdown.headers["Content-Type"], "text/markdown; charset=utf-8");
     t.match(markdown.body, problem.title);
     t.equal(received.length, 3);
+  });
+}
+
+for (const [retryAfterMs, expected] of [
+  [undefined, "1"],
+  [1, "1"],
+  [1001, "2"],
+  [2000, "2"],
+  [false, undefined]
+]) {
+  test(`begin - sends Retry-After ${expected} for retryAfterMs ${retryAfterMs}`, async (t) => {
+    for (const errorFormatter of [undefined, () => ({ custom: true })]) {
+      const { store } = storeWithLookups(record({ status: "processing" }));
+      const { headers } = await createRequestFlow({
+        store,
+        retryAfterMs,
+        errorFormatter
+      }).begin(request());
+
+      t.equal(headers["Retry-After"], expected);
+      t.equal("Retry-After" in headers, expected !== undefined);
+    }
   });
 }
 

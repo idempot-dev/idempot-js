@@ -382,6 +382,7 @@ export function runAdapterTests(adapter) {
       problem
     }
   ] of Object.entries(PROBLEM_CASES)) {
+    const retryAfter = problem === KEY_IN_PROGRESS_PROBLEM ? "1" : undefined;
     test(`${adapter.name} - sends the problem document for ${name}`, async (t) => {
       const send = (accept) =>
         sendOnce(
@@ -404,6 +405,7 @@ export function runAdapterTests(adapter) {
         const { status, headers, body } = await send(accept);
         t.equal(status, problem.status);
         t.equal(headers["content-type"], contentType);
+        t.equal(headers["retry-after"], retryAfter);
         t.match(body.instance, /^urn:uuid:[0-9a-f-]{36}$/);
         t.strictSame(body, { ...problem, instance: body.instance });
       }
@@ -411,6 +413,7 @@ export function runAdapterTests(adapter) {
       const { status, headers, body } = await send("text/markdown");
       t.equal(status, problem.status);
       t.equal(headers["content-type"], "text/markdown; charset=utf-8");
+      t.equal(headers["retry-after"], retryAfter);
       const [instance] = body.match(/urn:uuid:[0-9a-f-]{36}/);
       t.equal(body, formatAsMarkdown({ ...problem, instance }));
     });

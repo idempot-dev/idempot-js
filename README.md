@@ -133,6 +133,7 @@ The middleware accepts an options object with the following properties:
 | `maxKeyLength`   | `number`           | `255`                 | Maximum length for idempotency keys                                                                                                        |
 | `excludeFields`  | `string[]`         | `[]`                  | Body fields to exclude from request fingerprint                                                                                            |
 | `resilience`     | `object`           | see below             | Circuit breaker and retry configuration                                                                                                    |
+| `retryAfterMs`   | `number \| false`  | `1000`                | Wait time in the `Retry-After` header of the `409` response for a request in progress. `false` removes the header                          |
 | `errorFormatter` | `Function`         | `undefined`           | Transform RFC 9457 problem details into a custom error response body. Only applied to JSON responses; markdown responses remain unchanged. |
 
 **Resilience options:**

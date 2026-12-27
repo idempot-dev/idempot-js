@@ -14,6 +14,7 @@ import { DEFAULT_RESILIENCE_OPTIONS } from "./resilience.js";
  * @property {number} [maxKeyLength] - Maximum allowed length for the Idempotency-Key header value
  * @property {number} [minKeyLength] - Minimum allowed length for the Idempotency-Key header value (default: 21)
  * @property {ResilienceOptions} [resilience] - Circuit breaker and retry configuration for store operations
+ * @property {number | false} [retryAfterMs] - Time in milliseconds that a client must wait before it retries a request that is still in progress. The `Retry-After` header of the 409 response gives it in whole seconds, rounded up. With `false`, the response does not have the header.
  * @property {ErrorFormatter} [errorFormatter] - Optional function to transform RFC 9457 problem details into a custom error response body. Only applied to JSON responses; markdown responses remain unchanged.
  */
 
@@ -45,6 +46,9 @@ const DEFAULT_OPTIONS = {
 
   /** Minimum allowed length for the Idempotency-Key header value. Default is 21 characters (nanoid default). */
   minKeyLength: 21,
+
+  /** Time before a client retries a request that is still in progress. The library cannot know how long the request takes, so this is a hint. */
+  retryAfterMs: 1000,
 
   /** Optional function to transform RFC 9457 problem details into a custom error response body. */
   errorFormatter: undefined,

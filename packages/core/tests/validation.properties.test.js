@@ -234,6 +234,29 @@ const OPTIONS = {
     max: 255,
     tooHigh: "maxKeyLength must be at most 255"
   }),
+  retryAfterMs: {
+    valid: fc.oneof(fc.constant(false), integerFrom(1, MAX_SAFE_INTEGER)),
+    faults: [
+      nullFault("retryAfterMs"),
+      {
+        name: "not a number or false",
+        values: anythingExcept(
+          (value) => typeof value === "number" || value === false
+        ),
+        message: "retryAfterMs must be a number"
+      },
+      {
+        name: "not an integer",
+        values: fc.double({ noInteger: true }),
+        message: "retryAfterMs must be an integer"
+      },
+      {
+        name: "too low",
+        values: integerBelow(1),
+        message: "retryAfterMs must be greater than 0, or false"
+      }
+    ]
+  },
   errorFormatter: {
     valid: fc.func(fc.anything()),
     faults: [
