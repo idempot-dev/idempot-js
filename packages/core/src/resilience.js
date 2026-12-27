@@ -188,7 +188,7 @@ export function withResilience(store, options = {}) {
    * first attempt; later callers get IdempotencyKeyExistsError and take the
    * lost-race path of the request flow (re-lookup -> 409/replay/422)
    * instead of issuing a doomed INSERT to the store.
-   * @type {Map<string, Promise<void>>}
+   * @type {Map<string, Promise<unknown>>}
    */
   const inFlight = new Map();
 
@@ -199,14 +199,14 @@ export function withResilience(store, options = {}) {
       return callLookup(() => store.lookup(key, fingerprint));
     },
 
-    async startProcessing(key, fingerprint, ttlMs) {
+    async startProcessing(key, ...claimArgs) {
       if (inFlight.has(key)) {
         throw new IdempotencyKeyExistsError(
           `startProcessing already in flight for this idempotency key`
         );
       }
       const attempt = callStartProcessing(() =>
-        store.startProcessing(key, fingerprint, ttlMs)
+        store.startProcessing(key, ...claimArgs)
       );
       inFlight.set(key, attempt);
       try {
@@ -216,12 +216,12 @@ export function withResilience(store, options = {}) {
       }
     },
 
-    async complete(key, response) {
+    async complete(...args) {
       // Writes are never retried: if the first attempt commits but the caller
       // never sees success, a retried write hits the unique constraint and
       // turns the indeterminate commit into a false 409 conflict (issue #185).
       // The caller logs a failure.
-      return breaker.fire(() => store.complete(key, response));
+      return breaker.fire(() => store.complete(...args));
     },
 
     async close() {
