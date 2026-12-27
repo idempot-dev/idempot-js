@@ -30,3 +30,20 @@ export async function cleanupRedis(client) {
     }
   }
 }
+
+/**
+ * Wait until the store has the response of a request.
+ * @param {{ get: (name: string) => Promise<string | null> }} client
+ * @param {string} key - The key that the store gets
+ * @returns {Promise<void>}
+ */
+export async function waitForIdempotencyRecordComplete(client, key) {
+  for (let i = 0; i < 40; i++) {
+    const record = await client.get(`idempotency:${key}`);
+    if (record && JSON.parse(record).status === "complete") {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`No complete record with the key ${key}`);
+}

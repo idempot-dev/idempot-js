@@ -2,7 +2,11 @@ import t from "tap";
 import express from "express";
 import { idempotency } from "../../packages/frameworks/express/index.js";
 import { makeRequest } from "./shared/request.js";
-import { createRedisStore, cleanupRedis } from "./shared/redis.js";
+import {
+  createRedisStore,
+  cleanupRedis,
+  waitForIdempotencyRecordComplete
+} from "./shared/redis.js";
 import { createLostRaceStore } from "./shared/lost-race-store.js";
 import { generateFingerprint } from "../../packages/core/src/fingerprint.js";
 
@@ -74,22 +78,10 @@ t.test(
       body: { foo: "bar" }
     });
 
-    // Wait for idempotency middleware to mark record as "complete" in Redis.
-    // The middleware writes the record asynchronously via res.on('finish'),
-    // so we poll until the status changes from "processing" to "complete".
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 20));
-      const record = await client.get(
-        `${prefix}:idempotency:test-key-dupe-123456789012345`
-      );
-      if (record && JSON.parse(record).status === "complete") {
-        break;
-      }
-    }
-
-    // Additional buffer to ensure the complete() Redis write is fully propagated
-    // before we make the duplicate request.
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForIdempotencyRecordComplete(
+      client,
+      "test-key-dupe-123456789012345"
+    );
 
     const response2 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",
