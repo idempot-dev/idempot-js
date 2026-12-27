@@ -18,8 +18,16 @@ const RESILIENCE = { maxRetries: 1, timeoutMs: 60_000 };
 const createFlow = (options) =>
   createRequestFlow({ resilience: RESILIENCE, ...options });
 
-const request = ({ method = "POST", key = KEY, body = BODY } = {}) => ({
+const request = ({
+  method = "POST",
+  url,
+  source,
+  key = KEY,
+  body = BODY
+} = {}) => ({
   method,
+  url,
+  source,
   getHeader: (name) => (name === "idempotency-key" ? key : undefined),
   readBody: () => body
 });
@@ -73,6 +81,7 @@ const REFUSALS = {
   "A request is outstanding for this Idempotency-Key": "in progress",
   "Idempotency-Key is already used": "different payload",
   "Fingerprint conflict": "different key",
+  "Request scope is unavailable": "scope unavailable",
   "Service temporarily unavailable": "store unavailable"
 };
 const STATUSES = {
@@ -81,6 +90,7 @@ const STATUSES = {
   "in progress": 409,
   "different payload": 422,
   "different key": 409,
+  "scope unavailable": 503,
   "store unavailable": 503
 };
 
@@ -479,4 +489,200 @@ test("property: complete never rejects", async (t) => {
       }
     )
   );
+});
+
+const operationEvent = fc.oneof(
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      name: fc.constant("request"),
+      method: fc.constantFrom("POST", "PATCH"),
+      path: fc.constantFrom("/a", "/b"),
+      query: fc.constantFrom("", "?n=1"),
+      owner: fc.constantFrom(undefined, "user-1", "user-2"),
+      key: fc.constantFrom(KEY, OTHER_KEY),
+      body: fc.constantFrom(...BODIES.slice(0, 2))
+    })
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({ name: fc.constant("complete"), run: fc.nat() })
+  }
+);
+
+test("property: a request gets a response only from its own method, path, owner and key", () =>
+  check(
+    fc.asyncProperty(
+      fc.array(operationEvent, { minLength: 2, maxLength: 30 }),
+      async (events) => {
+        const { begin } = createFlow({
+          store: createMemoryStore(),
+          scope: ({ owner }) => owner
+        });
+        const runs = [];
+
+        for (const event of events) {
+          if (event.name === "complete") {
+            const run = runs[event.run % runs.length];
+            if (run && !run.saved) {
+              run.saved = `response ${runs.indexOf(run)}`;
+              await run.complete(response(run.saved));
+            }
+            continue;
+          }
+
+          const { method, path, query, owner, key, body } = event;
+          const sameScope = runs.filter(
+            (run) =>
+              run.method === method && run.path === path && run.owner === owner
+          );
+          const hasSamePayload = (run) =>
+            run.query === query && run.body === body;
+          const earlier = sameScope.find((run) => run.key === key);
+          let expected = "run";
+          if (earlier && !hasSamePayload(earlier)) {
+            expected = "different payload";
+          } else if (earlier) {
+            expected = earlier.saved
+              ? `replay: ${earlier.saved}`
+              : "in progress";
+          } else if (sameScope.some(hasSamePayload)) {
+            expected = "different key";
+          }
+
+          const outcome = await begin(
+            request({ method, url: path + query, source: { owner }, key, body })
+          );
+          assert.equal(describe(outcome), expected);
+          if (outcome.kind === "run") {
+            runs.push({ ...event, complete: outcome.complete });
+          }
+        }
+      }
+    )
+  ));
+
+test("property: a record from an earlier version applies by the earlier rules, but only for its key", async (t) => {
+  t.capture(console, "error");
+  t.capture(console, "warn");
+  await check(
+    fc.asyncProperty(
+      orFailure(lookupResult),
+      orFailure(fc.constantFrom("claimed", "lost")),
+      orFailure(lookupResult),
+      fc.boolean(),
+      async (firstLookup, claim, secondLookup, hasNewRecordWithOtherKey) => {
+        let earlierRecords = firstLookup;
+        let claimedKey;
+        const { begin } = createFlow({
+          store: {
+            async lookup(key, fingerprint) {
+              if (key !== KEY) {
+                return {
+                  byKey: null,
+                  byFingerprint: hasNewRecordWithOtherKey
+                    ? { key: "other", fingerprint, status: "processing" }
+                    : null
+                };
+              }
+              if (earlierRecords === FAILED) {
+                throw new Error("lookup failed");
+              }
+              return earlierRecords;
+            },
+            async startProcessing(key) {
+              claimedKey = key;
+              earlierRecords = secondLookup;
+              if (claim === FAILED) {
+                throw new Error("claim failed");
+              }
+              if (claim === "lost") {
+                throw new IdempotencyKeyExistsError("duplicate key");
+              }
+            },
+            async complete() {}
+          }
+        });
+
+        const after = (lookup, otherwise) => {
+          if (lookup === FAILED) {
+            return "store unavailable";
+          }
+          const { byKey, byFingerprint } = lookup;
+          const ownRecord = byFingerprint?.key === KEY ? byFingerprint : null;
+          if (byKey || ownRecord) {
+            return (
+              outcomeOf({ byKey, byFingerprint: ownRecord }) ?? "in progress"
+            );
+          }
+          return hasNewRecordWithOtherKey ? "different key" : otherwise;
+        };
+        const afterClaim = {
+          claimed: "run",
+          lost: after(secondLookup, "in progress"),
+          [FAILED]: "store unavailable"
+        }[claim];
+        const needsClaim = after(firstLookup) === undefined;
+
+        assert.equal(
+          describe(await begin(request({ url: "/orders" }))),
+          after(firstLookup, afterClaim)
+        );
+        assert.equal(claimedKey !== undefined, needsClaim);
+        assert.notEqual(claimedKey, KEY);
+      }
+    )
+  );
+});
+
+test("property: scope gives a valid owner, or the request does not use the store", async (t) => {
+  t.capture(console, "error");
+  await check(
+    fc.asyncProperty(
+      fc.constantFrom("returns", "throws", "resolves", "rejects"),
+      fc.oneof(
+        fc.constant(undefined),
+        fc.string(),
+        fc.integer(),
+        fc.double(),
+        thrownValue
+      ),
+      async (behavior, value) => {
+        const { store, calls } = createRecordingStore();
+        let reads = 0;
+        const { begin } = createFlow({
+          store,
+          scope: () => {
+            if (behavior === "throws") {
+              throw value;
+            }
+            return {
+              returns: () => value,
+              resolves: async () => value,
+              rejects: () => Promise.reject(value)
+            }[behavior]();
+          }
+        });
+
+        const outcome = await begin({
+          ...request({ url: "/orders", source: {} }),
+          readBody: () => {
+            reads++;
+            return BODY;
+          }
+        });
+
+        const isOwner =
+          behavior === "returns" &&
+          (value === undefined ||
+            (typeof value === "string" && value !== "") ||
+            Number.isSafeInteger(value));
+        assert.equal(describe(outcome), isOwner ? "run" : "scope unavailable");
+        assert.equal(calls.length > 0, isOwner);
+        assert.equal(reads, isOwner ? 1 : 0);
+      }
+    )
+  );
+  // An unhandled rejection fails the test in the next turn.
+  await new Promise((resolve) => setImmediate(resolve));
 });
