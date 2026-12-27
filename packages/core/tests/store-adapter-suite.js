@@ -56,8 +56,9 @@ async function assertOneClaimWins(store, key, fingerprint) {
  *   test function of the runner, from tap or bun:test
  * @param {() => any} adapter.createStore - returns a store, or a promise of
  *   one. The stores can share a database, because each test has its own keys.
+ * @param {boolean} [adapter.claims] - true if the store supports `lockTtlMs`
  */
-export function runStoreTests({ name, test, createStore }) {
+export function runStoreTests({ name, test, createStore, claims = false }) {
   /**
    * @param {string} title
    * @param {(store: any, key: string, fingerprint: string) => any} run
@@ -228,9 +229,196 @@ export function runStoreTests({ name, test, createStore }) {
     }
   );
 
+  if (claims) {
+    runClaimTests(storeTest);
+  }
+
   test(`${name} - lookup rejects when it cannot read`, async () => {
     const store = await createStore();
     await store.close();
     await assert.rejects(async () => store.lookup("key", "fingerprint"));
   });
+}
+
+const TTL_MS = 60000;
+const claimLost = { name: "IdempotencyClaimLostError" };
+
+/**
+ * Test the calls that give `lockTtlMs` and a claim.
+ * @param {(title: string, run: (store: any, key: string, fingerprint: string) => any) => void} storeTest
+ */
+function runClaimTests(storeTest) {
+  const lateResponse = { ...response, body: "late" };
+  const claimKey = (store, key, fingerprint, lockTtlMs) =>
+    store.startProcessing(key, fingerprint, TTL_MS, { lockTtlMs });
+
+  /** Claim a key, and claim it again after the lock of the first claim ended. */
+  const claimTwice = async (store, key, fingerprint) => {
+    const late = await claimKey(store, key, fingerprint, 1);
+    await sleep(EXPIRED_MS);
+    const current = await claimKey(
+      store,
+      key,
+      `current-${fingerprint}`,
+      TTL_MS
+    );
+    return { late, current };
+  };
+
+  storeTest(
+    "a claim holds the key only for lockTtlMs",
+    async (store, key, fingerprint) => {
+      await claimKey(store, key, fingerprint, 1000);
+      await assert.rejects(claimKey(store, key, fingerprint, 1000), {
+        name: "IdempotencyKeyExistsError"
+      });
+      await sleep(1000 + EXPIRED_MS);
+      await assertOneClaimWins(store, key, fingerprint);
+    }
+  );
+
+  storeTest(
+    "a completed record stays for ttlMs after the completion",
+    async (store, key, fingerprint) => {
+      const claim = await claimKey(store, key, fingerprint, 1000);
+      const start = Date.now();
+      await store.complete(key, response, { claim, ttlMs: TTL_MS });
+      await sleep(1000 + EXPIRED_MS);
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.equal(byKey.status, "complete");
+      assert.deepEqual(byKey.response, response);
+      assert.ok(byKey.expiresAt >= start + TTL_MS);
+      const other = await store.lookup(`other-${key}`, fingerprint);
+      assert.equal(other.byFingerprint?.key, key);
+    }
+  );
+
+  storeTest(
+    "a late completion does not change a claim in progress",
+    async (store, key, fingerprint) => {
+      const { late } = await claimTwice(store, key, fingerprint);
+      await assert.rejects(
+        store.complete(key, lateResponse, { claim: late, ttlMs: TTL_MS }),
+        claimLost
+      );
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.equal(byKey.status, "processing");
+      assert.equal(byKey.fingerprint, `current-${fingerprint}`);
+      assert.equal(byKey.response, undefined);
+    }
+  );
+
+  storeTest(
+    "a late completion does not change a completed record",
+    async (store, key, fingerprint) => {
+      const { late, current } = await claimTwice(store, key, fingerprint);
+      await store.complete(key, response, { claim: current, ttlMs: TTL_MS });
+      await sleep(5);
+      await assert.rejects(
+        store.complete(key, lateResponse, { claim: late, ttlMs: TTL_MS }),
+        claimLost
+      );
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.deepEqual(byKey.response, response);
+    }
+  );
+
+  storeTest(
+    "completions in the same millisecond keep the first response",
+    async (store, key, fingerprint) => {
+      const { late, current } = await claimTwice(store, key, fingerprint);
+      const { now } = Date;
+      const time = now();
+      Date.now = () => time;
+      try {
+        await store.complete(key, response, { claim: current, ttlMs: TTL_MS });
+        // Some stores cannot tell this call from a repeat, so it can succeed.
+        await store
+          .complete(key, lateResponse, { claim: late, ttlMs: TTL_MS })
+          .catch((error) => assert.equal(error.name, claimLost.name));
+      } finally {
+        Date.now = now;
+      }
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.deepEqual(byKey.response, response);
+    }
+  );
+
+  storeTest(
+    "the same completion succeeds again in the same millisecond",
+    async (store, key, fingerprint) => {
+      const { now } = Date;
+      const time = now();
+      Date.now = () => time;
+      try {
+        // The record then has the same expiry time before and after the call.
+        const claim = await claimKey(store, key, fingerprint, TTL_MS);
+        await store.complete(key, response, { claim, ttlMs: TTL_MS });
+        await store.complete(key, response, { claim, ttlMs: TTL_MS });
+      } finally {
+        Date.now = now;
+      }
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.deepEqual(byKey.response, response);
+    }
+  );
+
+  storeTest(
+    "a completion without a record creates none",
+    async (store, key, fingerprint) => {
+      const claim = await claimKey(store, `other-${key}`, fingerprint, TTL_MS);
+      await assert.rejects(
+        store.complete(key, response, { claim, ttlMs: TTL_MS }),
+        claimLost
+      );
+      assert.equal((await store.lookup(key, fingerprint)).byKey, null);
+    }
+  );
+
+  storeTest(
+    "a late completion before another claim is saved or rejected",
+    async (store, key, fingerprint) => {
+      const claim = await claimKey(store, key, fingerprint, 1);
+      await sleep(EXPIRED_MS);
+      const saved = await store
+        .complete(key, response, { claim, ttlMs: TTL_MS })
+        .then(() => true)
+        .catch((error) => {
+          assert.equal(error.name, claimLost.name);
+          return false;
+        });
+
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.deepEqual(byKey?.response, saved ? response : undefined);
+    }
+  );
+
+  storeTest(
+    "a claim and a late completion at the same time do not mix",
+    async (store, key, fingerprint) => {
+      const keys = Array.from({ length: 50 }, (_, i) => `${key}-${i}`);
+      const late = await Promise.all(
+        keys.map((k) => claimKey(store, k, `late-${k}`, 1))
+      );
+      await sleep(EXPIRED_MS);
+      await Promise.allSettled(
+        keys.flatMap((k, i) => [
+          store.complete(k, response, { claim: late[i], ttlMs: TTL_MS }),
+          claimKey(store, k, `current-${k}`, TTL_MS)
+        ])
+      );
+
+      for (const k of keys) {
+        const { byKey } = await store.lookup(k, fingerprint);
+        const isLate = byKey.fingerprint === `late-${k}`;
+        assert.equal(byKey.status, isLate ? "complete" : "processing");
+        assert.deepEqual(byKey.response, isLate ? response : undefined);
+      }
+    }
+  );
 }
