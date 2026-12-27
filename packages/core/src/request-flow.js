@@ -123,11 +123,16 @@ function formatProblem(problem, errorFormatter) {
 
 /**
  * @param {ProblemDetails} problem
- * @param {string} acceptHeader
- * @param {ErrorFormatter} [errorFormatter] - Makes the body for the JSON formats
+ * @param {Object} options
+ * @param {string} options.acceptHeader
+ * @param {ErrorFormatter} [options.errorFormatter] - Makes the body for the JSON formats
+ * @param {Record<string, string>} [options.headers] - Headers to send with the content type
  * @returns {ProblemOutcome}
  */
-function createProblemOutcome(problem, acceptHeader, errorFormatter) {
+function createProblemOutcome(
+  problem,
+  { acceptHeader, errorFormatter, headers }
+) {
   const format = selectResponseFormat(acceptHeader);
   if (errorFormatter && format !== MARKDOWN_FORMAT) {
     const body = formatProblem(problem, errorFormatter);
@@ -135,7 +140,10 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
       return {
         kind: "problem",
         status: problem.status,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
+        headers: {
+          ...headers,
+          "Content-Type": "application/json; charset=utf-8"
+        },
         body
       };
     }
@@ -143,7 +151,7 @@ function createProblemOutcome(problem, acceptHeader, errorFormatter) {
   return {
     kind: "problem",
     status: problem.status,
-    headers: { "Content-Type": `${format}; charset=utf-8` },
+    headers: { ...headers, "Content-Type": `${format}; charset=utf-8` },
     body: format === MARKDOWN_FORMAT ? formatAsMarkdown(problem) : problem
   };
 }
@@ -191,7 +199,11 @@ export function createRequestFlow(options) {
   }
   validateIdempotencyOptions(opts);
   const { required, ttlMs, excludeFields, minKeyLength, maxKeyLength } = opts;
-  const { errorFormatter } = opts;
+  const { errorFormatter, retryAfterMs } = opts;
+  /** @type {Record<string, string>} */
+  const retryHeaders = retryAfterMs
+    ? { "Retry-After": String(Math.ceil(retryAfterMs / 1000)) }
+    : {};
   const { store, circuit } = withResilience(opts.store, opts.resilience);
 
   /**
@@ -211,10 +223,15 @@ export function createRequestFlow(options) {
     const instance = `urn:uuid:${randomUUID()}`;
     /**
      * @param {ProblemDetails} problem
+     * @param {Record<string, string>} [headers]
      * @returns {ProblemOutcome}
      */
-    const refuse = (problem) =>
-      createProblemOutcome(problem, getHeader("accept") ?? "", errorFormatter);
+    const refuse = (problem, headers) =>
+      createProblemOutcome(problem, {
+        acceptHeader: getHeader("accept") ?? "",
+        errorFormatter,
+        headers
+      });
 
     if (key === undefined) {
       return refuse(missingKeyResponse({ status: 400, instance }));
@@ -239,7 +256,7 @@ export function createRequestFlow(options) {
 
   /**
    * Claims a valid key, or finds why the handler must not run.
-   * @param {{key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails) => ProblemOutcome}} request
+   * @param {{key: string, instance: string, readBody: FlowRequest["readBody"], refuse: (problem: ProblemDetails, headers?: Record<string, string>) => ProblemOutcome}} request
    * @returns {Promise<FlowOutcome>}
    */
   const claimKey = async ({ key, instance, readBody, refuse }) => {
@@ -262,10 +279,13 @@ export function createRequestFlow(options) {
      * @param {string} error
      * @returns {ProblemOutcome}
      */
-    const refuseConflict = (status, error) =>
-      refuse(
-        conflictErrorResponse(status, error, { instance, idempotencyKey: key })
-      );
+    const refuseConflict = (status, error) => {
+      const problem = conflictErrorResponse(status, error, {
+        instance,
+        idempotencyKey: key
+      });
+      return refuse(problem, problem.retryable ? retryHeaders : undefined);
+    };
 
     /**
      * Finds the outcome that the store already has for this request. Without an

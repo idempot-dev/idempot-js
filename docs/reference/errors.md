@@ -124,7 +124,8 @@ Returned when a request with the same idempotency key is already being processed
 
 **How to fix:**
 
-- Wait briefly and retry with the same idempotency key
+- If the response has a [`Retry-After`](../guide/configuration.md#retry-after) header, wait for that number of seconds. If it does not, wait briefly
+- Retry with the same idempotency key
 - The first request will complete and be cached
 - Subsequent retries will return the cached response
 
