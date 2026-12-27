@@ -1,7 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
 import { test } from "tap";
-import { withResilience, IdempotencyKeyExistsError } from "@idempot/core";
+import {
+  IdempotencyClaimLostError,
+  IdempotencyKeyExistsError,
+  withResilience
+} from "@idempot/core";
 
 /** Await a promise while keeping its rejection handled for the test. */
 function wrappedCatch(promise) {
@@ -437,6 +441,27 @@ test("withResilience - complete failures trip the circuit breaker", async (t) =>
 
   t.equal(calls, 1, "complete should reach the store once");
   t.ok(circuit.opened, "circuit should open after complete failures");
+});
+
+test("withResilience - lost claims in complete keep the circuit closed", async (t) => {
+  const error = new IdempotencyClaimLostError("claim lost");
+  const { store, circuit } = withResilience(
+    {
+      lookup: async () => ({ byKey: null, byFingerprint: null }),
+      startProcessing: async () => {},
+      complete: async () => {
+        throw error;
+      },
+      close: async () => {}
+    },
+    { volumeThreshold: 1, errorThresholdPercentage: 1 }
+  );
+
+  for (let i = 0; i < 5; i++) {
+    await t.rejects(store.complete("key", {}), error);
+  }
+
+  t.notOk(circuit.opened);
 });
 
 test("withResilience - coalesces concurrent same-key startProcessing", async (t) => {
