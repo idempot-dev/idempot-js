@@ -17,17 +17,24 @@ You can reuse the same idempotency middleware instance across multiple endpoints
 
 ## How It Works
 
-The middleware uses request fingerprints to distinguish operations. The fingerprint includes:
+The middleware identifies an operation by its idempotency key and by a fingerprint of the request body. The fingerprint does not include the fields in `excludeFields`, the HTTP method or the path.
 
-- Request body content
-- HTTP method
-- Excluded fields (if configured)
+The middleware thus does not isolate endpoints from each other. This also applies to separate middleware instances that use the same store. After a `POST /orders` completes with key A, a `POST /payments` gives these results until the record expires:
 
-Each endpoint naturally creates different fingerprints because they have different request bodies and paths. This means:
+| Key          | Body      | Result of `POST /payments`                                             |
+| ------------ | --------- | ---------------------------------------------------------------------- |
+| A            | Same      | Replay of the `/orders` response. The `/payments` handler does not run |
+| A            | Different | `422` "Idempotency-Key is already used"                                |
+| A new key, B | Same      | `409` "Fingerprint conflict"                                           |
+| A new key, B | Different | The `/payments` handler runs                                           |
 
-- Same idempotency key on `/orders` → one operation
-- Same idempotency key on `/payments` → different operation
-- Same idempotency key on same endpoint with same body → duplicate detected
+### Use a New Key for Each Operation
+
+A client must make a new idempotency key for each operation, and use the same key again only to retry that operation. If a client uses the key of an order for a payment with the same body, the payment does not occur and the client gets no error.
+
+### Give Each Endpoint a Different Body
+
+A new key is not sufficient if two endpoints can get the same body, for example `{"amount": 100}`. The second request gets a `409`. To prevent this, add a field that identifies the operation to the body, for example `"operation": "payment"`. Do not add this field to `excludeFields`.
 
 ## Basic Pattern
 
@@ -164,4 +171,4 @@ app.post("/b", middleware, handlerB);
 
 ## Key Takeaway
 
-Sharing middleware is safe and recommended when endpoints need the same idempotency behavior. The request fingerprinting ensures proper isolation between endpoints while giving you centralized monitoring and configuration.
+Share one middleware instance when endpoints need the same configuration and circuit breaker. The middleware does not isolate the endpoints: clients must use a new key for each operation, and endpoints that can get the same body need a field that identifies the operation.
