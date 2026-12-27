@@ -5,7 +5,7 @@
 Required:
 
 - Add a test for any change in behavior.
-- Make sure that `pnpm run test:container:exec pnpm verify` passes. See [Running the checks](#running-the-checks).
+- Make sure that `pnpm run test:container:exec pnpm verify` passes. If you change only `.md` files or files in `docs/`, `pnpm verify:fast` is sufficient. See [Running the checks](#running-the-checks).
 - Say what you tested and what you could not test in the pull request description.
 
 Before you submit:
@@ -45,24 +45,24 @@ This project maintains high code quality through automated checks that run on ev
 
 Run these before committing:
 
-| Command                         | Purpose                                           |
-| ------------------------------- | ------------------------------------------------- |
-| `pnpm run check`                | Lint + format check                               |
-| `pnpm run lint`                 | ESLint only                                       |
-| `pnpm run format:check`         | Prettier check only                               |
-| `pnpm run test`                 | Unit tests, no services required                  |
-| `pnpm run test:verify-coverage` | **Verify 100% coverage** (required before commit) |
-| `pnpm run test:coverage`        | Detailed coverage report                          |
-| `pnpm run test:spec`            | Spec tests (Cucumber)                             |
-| `pnpm run test:integration`     | Integration tests                                 |
-| `pnpm run test:bun`             | Bun runtime tests                                 |
+| Command                         | Purpose                                         |
+| ------------------------------- | ----------------------------------------------- |
+| `pnpm run check`                | Lint + format check                             |
+| `pnpm run lint`                 | ESLint only                                     |
+| `pnpm run format:check`         | Prettier check only                             |
+| `pnpm run test`                 | Unit tests, no services required                |
+| `pnpm run test:verify-coverage` | **Verify 100% coverage** (required before push) |
+| `pnpm run test:coverage`        | Detailed coverage report                        |
+| `pnpm run test:spec`            | Spec tests (Cucumber)                           |
+| `pnpm run test:integration`     | Integration tests                               |
+| `pnpm run test:bun`             | Bun runtime tests                               |
 
 ### Coverage Requirements
 
 **100% coverage is required** — all statements, branches, functions, and lines must be covered.
 
 ```bash
-# Verify coverage before committing
+# Verify coverage before you push
 pnpm run test:container:exec pnpm run test:verify-coverage
 
 # Debug uncovered lines
