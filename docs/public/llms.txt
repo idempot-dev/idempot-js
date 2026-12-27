@@ -4,7 +4,7 @@
 
 Key facts:
 
-- Install one framework middleware package (@idempot/express-middleware, @idempot/fastify-middleware, @idempot/hono-middleware, or @idempot/bun-handler) plus one store package (@idempot/redis-store, @idempot/postgres-store, @idempot/mysql-store, @idempot/sqlite-store, or @idempot/bun-sql-store)
+- Install one framework middleware package (@idempot/express-middleware, @idempot/fastify-middleware, @idempot/hono-middleware, or @idempot/bun-handler) plus one store package (@idempot/redis-store, @idempot/postgres-store, @idempot/mysql-store, @idempot/sqlite-store (Node.js only), or @idempot/bun-sql-store (Bun only))
 - Pass a store instance to the `idempotency()` middleware via the `store` option
 - Clients send the `Idempotency-Key` header; duplicate requests replay the cached response with `x-idempotent-replayed: true`
 - Error responses follow RFC 9457 (Problem Details); `application/problem+json` is the default
@@ -49,8 +49,8 @@ Links point to markdown sources in the GitHub repository. The published document
 - [Redis](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/redis.md): Redis storage backend for Node.js and Bun
 - [PostgreSQL](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/postgres.md): PostgreSQL storage backend
 - [MySQL](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/mysql.md): MySQL storage backend
-- [SQLite](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/sqlite.md): SQLite storage backend
-- [Bun SQL](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/bun-sql.md): Bun SQL storage backend (SQLite, PostgreSQL, MySQL)
+- [SQLite](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/sqlite.md): SQLite storage backend, for Node.js only
+- [Bun SQL](https://raw.githubusercontent.com/idempot-dev/idempot-js/main/docs/stores/bun-sql.md): Bun SQL storage backend (SQLite, PostgreSQL, MySQL), for Bun only
 
 ## Reference
 
