@@ -401,8 +401,9 @@ export class BunSqlIdempotencyStore {
       // PostgreSQL doesn't support LIMIT in DELETE, use subquery. Without the
       // ORDER BY, PostgreSQL can read the whole table in each lookup after a
       // purge of many records, until it updates the statistics of the table.
+      // Without "+ 0", it can read all expired records for the same reason.
       const deleteSql = this.isPostgres
-        ? "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10)"
+        ? "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10) AND expires_at + 0 <= $1"
         : "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10";
       const deleteParams = [now];
       await this.db.unsafe(deleteSql, deleteParams);
