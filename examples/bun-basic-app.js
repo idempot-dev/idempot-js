@@ -6,7 +6,7 @@ import { ulid } from "ulid";
 const app = new Hono();
 const store = new BunSqlIdempotencyStore("sqlite://:memory:");
 
-// Basic usage with default options (optional idempotency-key)
+// Basic usage with default options (required idempotency-key)
 app.post("/orders", idempotency({ store }), async (c) => {
   // Simulate order creation
   const body = await c.req.json();
@@ -89,21 +89,21 @@ console.log("Server running at http://localhost:3000");
 console.log("");
 console.log("Try these requests:");
 console.log("");
-console.log("# Create order (optional idempotency-key)");
+console.log("# Create order (required idempotency-key)");
 console.log("curl -X POST http://localhost:3000/orders \\");
 console.log('  -H "Content-Type: application/json" \\');
-console.log('  -H "idempotency-key: order-123" \\');
+console.log('  -H "idempotency-key: demo-order-000000000001" \\');
 console.log('  -d \'{"item": "widget", "quantity": 5}\'');
 console.log("");
 console.log("# Replay - same key and body returns cached response");
 console.log("curl -X POST http://localhost:3000/orders \\");
 console.log('  -H "Content-Type: application/json" \\');
-console.log('  -H "idempotency-key: order-123" \\');
+console.log('  -H "idempotency-key: demo-order-000000000001" \\');
 console.log('  -d \'{"item": "widget", "quantity": 5}\'');
 console.log("");
 console.log("# Payment (required idempotency-key)");
 console.log("curl -X POST http://localhost:3000/payments \\");
 console.log('  -H "Content-Type: application/json" \\');
-console.log('  -H "idempotency-key: payment-456" \\');
+console.log('  -H "idempotency-key: demo-payment-000000000456" \\');
 console.log('  -d \'{"amount": 100, "currency": "USD"}\'');
 console.log("");
