@@ -1,6 +1,16 @@
 # AGENTS.md
 
+Read the [AI policy](AI-POLICY.md) and [contributor guide](CONTRIBUTING.md). The person who submits a change reviews the full diff and answers for it.
+
 Lint, types, dead code, package boundaries, complexity, commit messages and 100% coverage are checked by the git hooks, `pnpm verify` or CI. This file contains only what they do not check.
+
+## Working agreement
+
+- For work beyond a typo, state your approach before you edit
+- Keep the change focused. Leave unrelated refactors and reformatting alone
+- Report what you ran, the results, and what you did not run
+- Wait for the person to authorize each pull request, issue, or comment before you submit it
+- Do not add agent credits to commits or pull request descriptions
 
 ## Verify
 
@@ -14,7 +24,11 @@ Lint, types, dead code, package boundaries, complexity, commit messages and 100%
 
 ## Git workflow
 
-All changes go through a branch and a draft PR, regardless of size. Never push directly to `main`. Branch protection does not stop administrators: if a push reports "bypassed rule violations", stop and open a draft PR.
+All changes go through a branch and a draft PR, regardless of size. Open the PR only after the person reads the full diff and asks you to open it. Never push directly to `main`. Branch protection does not stop administrators: if a push reports "bypassed rule violations", stop and ask the person to authorize a draft PR.
+
+- Commit one logical change at a time. Include the test in the same commit as the behavior change
+- Use `git commit --fixup <sha>` only for unpublished work. Autosquash before you hand off or push. Keep merge commits off the branch
+- If the person authorizes a force-push, use `--force-with-lease`
 
 ## Code
 
