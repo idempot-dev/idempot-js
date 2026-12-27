@@ -16,6 +16,7 @@ import {
   createPostgresIndexes,
   createPostgresTableSql,
   prepareMysqlTable,
+  retryOnMysqlDeadlock,
   toClaimError,
   toRecord
 } from "@idempot/core/sql-store";
@@ -43,8 +44,6 @@ const TABLE_LOCK_TIMEOUT_MS = 100;
 const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
-const MYSQL_DEADLOCK = 1213;
-const MAX_SAVE_ATTEMPTS = 3;
 
 /**
  * Limit the wait of a PostgreSQL statement for a lock. Without a limit, a
@@ -593,16 +592,8 @@ export class BunSqlIdempotencyStore {
    * them in the reverse order. MySQL then undoes one of the two statements.
    * @param {string} sql
    * @param {any[]} values
-   * @param {number} [attempts]
    */
-  async #saveOnMysql(sql, values, attempts = MAX_SAVE_ATTEMPTS) {
-    try {
-      return await this.db.unsafe(sql, values);
-    } catch (error) {
-      if (error.errno !== MYSQL_DEADLOCK || attempts === 1) {
-        throw error;
-      }
-      return this.#saveOnMysql(sql, values, attempts - 1);
-    }
+  #saveOnMysql(sql, values) {
+    return retryOnMysqlDeadlock(() => this.db.unsafe(sql, values));
   }
 }
