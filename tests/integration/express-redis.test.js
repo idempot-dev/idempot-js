@@ -1,14 +1,13 @@
 import t from "tap";
 import express from "express";
 import { idempotency } from "../../packages/frameworks/express/index.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import {
   createRedisStore,
   cleanupRedis,
   waitForIdempotencyRecordComplete
 } from "./shared/redis.js";
 import { createLostRaceStore } from "./shared/lost-race-store.js";
-import { generateFingerprint } from "../../packages/core/src/fingerprint.js";
 
 function createExpressRedisApp(store, client) {
   const app = express();
@@ -73,15 +72,16 @@ t.test(
   async (t) => {
     const { client, prefix, port } = t.context;
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: "test-key-dupe-123456789012345",
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(
-      client,
-      "test-key-dupe-123456789012345"
-    );
+    await waitForIdempotencyRecordComplete(client, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: "test-key-dupe-123456789012345",
@@ -138,11 +138,14 @@ t.test(
   async (t) => {
     const { store, client, prefix } = t.context;
     const key = "redis-race-12345678901234567890";
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
     // Seed the winner's processing record so the loser's SET NX misses
     // on the real driver, exactly like the SQL race tests.
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createExpressRedisApp(wrapped, client);
@@ -170,9 +173,12 @@ t.test(
   async (t) => {
     const { store, client, prefix } = t.context;
     const key = "redis-race-12345678901234567890";
-    const winnerFp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, winnerFp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const app = createExpressRedisApp(wrapped, client);
@@ -200,10 +206,13 @@ t.test(
   async (t) => {
     const { store, client } = t.context;
     const key = "redis-race-complete-12345678901";
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
-    await store.complete(key, {
+    await store.startProcessing(recordKey, fingerprint, 60000);
+    await store.complete(recordKey, {
       status: 200,
       headers: { "content-type": "application/json" },
       body: '{"winner":true}'

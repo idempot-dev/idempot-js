@@ -9,7 +9,7 @@ import {
   generateTestId,
   generateIdempotencyKey
 } from "./shared/shared-helpers.js";
-import { makeRequest } from "./shared/request.js";
+import { identifyApiRequest, makeRequest } from "./shared/request.js";
 import {
   createPostgresStore,
   waitForIdempotencyRecordComplete
@@ -55,6 +55,10 @@ t.test("Express + Postgres - first request creates record", async (t) => {
   const { store, port, schema } = t.context;
   const key = generateIdempotencyKey();
 
+  const { recordKey } = await identifyApiRequest({
+    idempotencyKey: key,
+    body: { foo: "bar" }
+  });
   const response = await makeRequest(port, {
     idempotencyKey: key,
     body: { foo: "bar" }
@@ -67,15 +71,15 @@ t.test("Express + Postgres - first request creates record", async (t) => {
     "should return correct body"
   );
 
-  await waitForIdempotencyRecordComplete(store, schema, key);
+  await waitForIdempotencyRecordComplete(store, schema, recordKey);
 
   const records = await store.pool.query(
     `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
-    [key]
+    [recordKey]
   );
 
   t.equal(records.rows.length, 1, "should have one idempotency record");
-  t.equal(records.rows[0].key, key, "key should match");
+  t.equal(records.rows[0].key, recordKey, "key should match");
   t.equal(records.rows[0].status, "complete", "status should be complete");
 
   const orders = await store.pool.query(`SELECT * FROM ${schema}.orders`);
@@ -88,12 +92,16 @@ t.test(
     const { store, port, schema } = t.context;
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response1 = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
     });
 
-    await waitForIdempotencyRecordComplete(store, schema, key);
+    await waitForIdempotencyRecordComplete(store, schema, recordKey);
 
     const response2 = await makeRequest(port, {
       idempotencyKey: key,
@@ -110,7 +118,7 @@ t.test(
 
     const idempotencyRecords = await store.pool.query(
       `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
-      [key]
+      [recordKey]
     );
 
     t.equal(

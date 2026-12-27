@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { runAdapterTests } from "../../core/tests/framework-adapter-suite.js";
 import { runDisconnectTests } from "../../core/tests/disconnect-suite.js";
 import { idempotency } from "./index.js";
-import { generateFingerprint } from "@idempot/core";
+import { storedIdentity } from "../../core/tests/stored-identity.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 import {
   createRaceStubStore,
@@ -206,11 +206,12 @@ for (const [name, install, contentType, body, fingerprintedText] of [
       body
     });
     t.equal(status, 200);
-    t.strictSame(calls[0], [
-      "lookup",
-      RACE_KEY,
-      await generateFingerprint(fingerprintedText)
-    ]);
+    const { recordKey, fingerprint } = await storedIdentity({
+      url: "/test",
+      key: RACE_KEY,
+      body: fingerprintedText
+    });
+    t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
   });
 }
 
@@ -364,8 +365,39 @@ test("express - replays a response if the application replaces Promise", async (
 });
 
 // Run shared adapter test suite
+for (const [version, createApp] of [
+  ["4", express4],
+  ["5", express]
+]) {
+  test(`express ${version} - a router has one operation for each prefix`, async (t) => {
+    const store = new SqliteIdempotencyStore({ path: ":memory:" });
+    t.teardown(() => store.close());
+    const orders = createApp.Router();
+    orders.post("/orders", idempotency({ store }), (req, res) =>
+      res.send(req.originalUrl)
+    );
+    const app = createApp();
+    app.use(createApp.json());
+    app.use("/v1", orders);
+    app.use("/v2", orders);
+    const server = http.createServer(app).listen(0);
+    t.teardown(() => server.close());
+    await once(server, "listening");
+
+    for (const path of ["/v1/orders", "/v2/orders"]) {
+      const res = await fetch(
+        `http://localhost:${server.address().port}${path}`,
+        { method: "POST", headers: { "Idempotency-Key": RACE_KEY } }
+      );
+      t.equal(await res.text(), path);
+    }
+  });
+}
+
 runAdapterTests({
   name: "express",
+  givesUrl: true,
+  getHeader: (req, name) => req.get(name),
   createReplayApp: (middleware, { status, headers, body, chunks, error }) => {
     const app = express();
     app.set("env", "test");
