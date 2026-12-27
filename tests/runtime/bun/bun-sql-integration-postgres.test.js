@@ -3,9 +3,9 @@ import { sleep } from "bun";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { serve } from "@hono/node-server";
 import { ulid } from "ulid";
-import { generateFingerprint } from "../../../packages/core/src/fingerprint.js";
 import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
+import { identifyApiRequest } from "../../../tests/integration/shared/request.js";
 import { createLostRaceStore } from "../../../tests/integration/shared/lost-race-store.js";
 import {
   createApp,
@@ -99,6 +99,10 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
@@ -117,11 +121,11 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
     const records = await pool.query(
       `SELECT * FROM ${schema}.idempotency_records WHERE key = $1`,
-      [key]
+      [recordKey]
     );
 
     expect(records.rows.length).toBe(1);
-    expect(records.rows[0].key).toBe(key);
+    expect(records.rows[0].key).toBe(recordKey);
     expect(records.rows[0].status).toBe("complete");
 
     await pool.end();
@@ -147,11 +151,14 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
   test("lost insert race returns 409 when winner is still processing", async () => {
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
     // Seed the winner's processing record directly on the real bun-sql store
     // so the loser's insert hits the real driver's primary-key constraint.
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const raceApp = createApp(wrapped);
@@ -172,9 +179,12 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
   test("lost race with different payload returns 422", async () => {
     const key = generateIdempotencyKey();
-    const winnerFp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, winnerFp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     const wrapped = createLostRaceStore(store);
     const raceApp = createApp(wrapped);
@@ -195,10 +205,13 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
   test("lost race replays 200 when winner already completed", async () => {
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
-    await store.complete(key, {
+    await store.startProcessing(recordKey, fingerprint, 60000);
+    await store.complete(recordKey, {
       status: 200,
       headers: { "content-type": "application/json" },
       body: '{"winner":true}'
@@ -223,9 +236,12 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
 
   test("lost race re-lookup finds no record returns 409 (TTL expiry)", async () => {
     const key = generateIdempotencyKey();
-    const fp = await generateFingerprint(JSON.stringify({ foo: "bar" }));
+    const { recordKey, fingerprint } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
 
-    await store.startProcessing(key, fp, 60000);
+    await store.startProcessing(recordKey, fingerprint, 60000);
 
     // missRecheck: simulate the winner's record having expired (TTL) before
     // the loser's re-lookup runs. The loser still gets a 409.

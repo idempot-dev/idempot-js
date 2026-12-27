@@ -40,7 +40,7 @@ A test that seeds a record with the client key passes through the fallback. It t
 
 Make one commit for each adapter, with `feat`, the scope of the package and `!`. Put the upgrade note in the body. In each commit, set the property of task 5.2 in the test file of that adapter, and change the seeds in its integration tests. A commit with `!` must not contain a file in `packages/core`. Verify with `git show --stat`.
 
-- [ ] 6.1 Hono: give `c.req.url` and `c`. Verify with the shared tests, with one application at two prefixes through `app.route()`, and with a test through `@hono/node-server` with two `Host` headers. Pin the shared operation of `app.mount()` in a test.
+- [x] 6.1 Hono: give `c.req.url` and `c`. Verify with the shared tests, with one application at two prefixes through `app.route()`, and with a test through `@hono/node-server` with two `Host` headers. Pin the shared operation of `app.mount()` in a test.
 - [ ] 6.2 Express: give `req.originalUrl` and `req`. Verify with the shared tests, and with one router at two prefixes in Express 4 and 5.
 - [ ] 6.3 Fastify: give `request.originalUrl` and `request`, with a fallback for versions without this property. Verify with the shared tests, with one plugin at two prefixes, and with `rewriteUrl` that maps two paths to one. Run the last test also on Fastify 4.0.0.
 - [ ] 6.4 Bun: give `req.url` and `req`. Verify with the shared tests and the tests in `tests/runtime/bun`.

@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import mysql from "mysql2/promise";
 import { runStoreTests } from "../../../packages/core/tests/store-adapter-suite.js";
 import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.js";
+import { identifyApiRequest } from "../../../tests/integration/shared/request.js";
 import {
   createApp,
   expectRecoveryFromStall,
@@ -198,6 +199,10 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   test("first request creates record", async () => {
     const key = generateIdempotencyKey();
 
+    const { recordKey } = await identifyApiRequest({
+      idempotencyKey: key,
+      body: { foo: "bar" }
+    });
     const response = await makeRequest(port, {
       idempotencyKey: key,
       body: { foo: "bar" }
@@ -208,11 +213,11 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
 
     const [rows] = await mysqlConnection.query(
       "SELECT * FROM idempotency_records WHERE `key` = ?",
-      [key]
+      [recordKey]
     );
 
     expect(rows.length).toBe(1);
-    expect(rows[0].key).toBe(key);
+    expect(rows[0].key).toBe(recordKey);
     expect(rows[0].status).toBe("complete");
   });
 
