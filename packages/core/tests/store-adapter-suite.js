@@ -200,6 +200,34 @@ export function runStoreTests({ name, test, createStore }) {
     }
   );
 
+  storeTest(
+    "complete without a claim keeps the expiry time",
+    async (store, key, fingerprint) => {
+      await store.startProcessing(key, fingerprint, 60000);
+      const { byKey: claimed } = await store.lookup(key, fingerprint);
+      await sleep(5);
+      await store.complete(key, response);
+      const { byKey } = await store.lookup(key, fingerprint);
+      assert.equal(byKey.expiresAt, claimed.expiresAt);
+    }
+  );
+
+  storeTest(
+    "complete without a claim replaces the response of a later claim",
+    async (store, key, fingerprint) => {
+      await store.startProcessing(key, fingerprint, 1);
+      await sleep(EXPIRED_MS);
+      await store.startProcessing(key, `later-${fingerprint}`, 60000);
+      for (const body of ["while it runs", "after it completed"]) {
+        await store.complete(key, { ...response, body });
+        const { byKey } = await store.lookup(key, fingerprint);
+        assert.equal(byKey.fingerprint, `later-${fingerprint}`);
+        assert.equal(byKey.status, "complete");
+        assert.equal(byKey.response.body, body);
+      }
+    }
+  );
+
   test(`${name} - lookup rejects when it cannot read`, async () => {
     const store = await createStore();
     await store.close();
