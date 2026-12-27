@@ -68,13 +68,17 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     const { db } = store;
     const connection = await db.reserve();
 
-    // The purge locks the index entry of the record and waits for its row. The
-    // update has the row, and needs the index entry for the new expiry time.
+    // The purge of an earlier version locks the index entry of the record and
+    // waits for its row. The update has the row, and needs the index entry for
+    // the new expiry time.
     await connection.unsafe("START TRANSACTION");
     await connection.unsafe(
       "SELECT * FROM idempotency_records WHERE `key` = 'a' FOR UPDATE"
     );
-    const lookup = store.lookup("b", "fb");
+    const purge = mysqlConnection.query(
+      "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10",
+      [Date.now()]
+    );
     await sleep(200);
     const errors = [];
     const { unsafe } = db;
@@ -93,11 +97,95 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       db.unsafe = unsafe;
       await connection.unsafe("COMMIT");
       connection.release();
-      await lookup;
+      await purge;
     }
 
     expect(errors).toEqual([1213]);
     expect((await store.lookup("a", "fa")).byKey?.response).toEqual(response);
+  });
+
+  test.each([
+    ["in progress", 30000],
+    ["expired", 1]
+  ])(
+    "a lookup does not deadlock with the completion of a record that is %s",
+    async (_, lockTtlMs) => {
+      const response = { status: 201, headers: {}, body: "created" };
+      const claim = await store.startProcessing("a", "fa", 60000, {
+        lockTtlMs
+      });
+      await sleep(10);
+      const { db } = store;
+      const connection = await db.reserve();
+
+      await connection.unsafe("START TRANSACTION");
+      await connection.unsafe(
+        "SELECT * FROM idempotency_records WHERE `key` = 'a' FOR UPDATE"
+      );
+      const lookup = store.lookup("b", "fb");
+      await sleep(200);
+      const statements = [];
+      const { unsafe } = db;
+      db.unsafe = (sql, values) => {
+        statements.push(sql);
+        return connection.unsafe(sql, values);
+      };
+      try {
+        await store.complete("a", response, { claim, ttlMs: 60000 });
+      } finally {
+        db.unsafe = unsafe;
+        await connection.unsafe("COMMIT");
+        connection.release();
+      }
+
+      expect(statements).toHaveLength(1);
+      expect(await lookup).toEqual({ byKey: null, byFingerprint: null });
+      expect((await store.lookup("a", "fa")).byKey?.response).toEqual(response);
+    }
+  );
+
+  test("parallel lookups purge different records", async () => {
+    await store.lookup("a", "fa");
+    await mysqlConnection.query(
+      "INSERT INTO idempotency_records (`key`, fingerprint, status, expires_at) VALUES ?",
+      [Array.from({ length: 100 }, (_, i) => [`${i}`, `f${i}`, "complete", i])]
+    );
+    const { db } = store;
+    const { unsafe } = db;
+    const purged = [];
+    db.unsafe = async (sql, values) => {
+      if (sql.startsWith("DELETE")) {
+        purged.push(...values.slice(0, -1));
+        return [];
+      }
+      return unsafe(sql, values);
+    };
+    for (let i = 0; i < 5; i++) {
+      await store.lookup("a", "fa");
+    }
+    db.unsafe = unsafe;
+
+    expect(purged).toHaveLength(50);
+    expect(new Set(purged).size).toBeGreaterThan(10);
+  });
+
+  test("a lookup removes 10 expired records and no other", async () => {
+    await store.startProcessing("live", "f-live", 60000);
+    await mysqlConnection.query(
+      "INSERT INTO idempotency_records (`key`, fingerprint, status, expires_at) VALUES ?",
+      [Array.from({ length: 12 }, (_, i) => [`${i}`, `f${i}`, "complete", i])]
+    );
+    const keys = async () => {
+      const [rows] = await mysqlConnection.query(
+        "SELECT `key` FROM idempotency_records"
+      );
+      return rows.map(({ key }) => key);
+    };
+
+    await store.lookup("a", "fa");
+    expect(await keys()).toHaveLength(3);
+    await store.lookup("a", "fa");
+    expect(await keys()).toEqual(["live"]);
   });
 
   runStoreTests({
