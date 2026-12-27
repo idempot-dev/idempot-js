@@ -92,7 +92,6 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   runStoreTests({
     name: "bun-sql postgres",
     test,
-    claims: true,
     createStore: () =>
       new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`)
   });

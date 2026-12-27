@@ -33,8 +33,7 @@ runStoreTests({
   createStore: () => {
     const pool = createFakeMysqlPool();
     return new MysqlIdempotencyStore({ pool });
-  },
-  claims: true
+  }
 });
 
 test("MysqlIdempotencyStore - uses batched lookup when pool supports multiple statements", async (t) => {

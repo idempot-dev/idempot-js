@@ -60,7 +60,6 @@ function errorWithSecret(message) {
 runStoreTests({
   name: "bun-sql sqlite",
   test,
-  claims: true,
   createStore: () => new BunSqlIdempotencyStore("sqlite://:memory:")
 });
 

@@ -18,8 +18,7 @@ runStoreTests({
   createStore: () => {
     const pool = createFakePgPool();
     return new PostgresIdempotencyStore({ pool });
-  },
-  claims: true
+  }
 });
 
 test("PostgresIdempotencyStore - purge runs on every lookup", async (t) => {
