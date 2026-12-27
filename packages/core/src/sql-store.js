@@ -15,8 +15,12 @@ const INDEXED_COLUMNS = ["fingerprint", "expires_at"];
 
 const ER_NO_SUCH_TABLE = 1146;
 
+const ER_LOCK_DEADLOCK = 1213;
+
 /** ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK, the lock errors in `errno` */
-export const MYSQL_LOCK_ERRORS = [1205, 1213];
+export const MYSQL_LOCK_ERRORS = [1205, ER_LOCK_DEADLOCK];
+
+const MAX_DEADLOCK_ATTEMPTS = 3;
 
 /** lock_not_available, the PostgreSQL error after `lock_timeout` */
 export const POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
@@ -184,6 +188,27 @@ export async function prepareMysqlTable(query, { tableName, isClosed }) {
       `The idempotency store is slower, because the table ${tableName} has no index on: ${missing.join(", ")}`
     );
   }
+}
+
+/**
+ * Run a statement on MySQL, and run it again if MySQL undoes it because of a
+ * deadlock. After three deadlocks, or after another error, throw the error.
+ * @template T
+ * @param {() => Promise<T>} run - sends the statement. MySQL undoes the full
+ *   transaction, so do not send a statement that is only a part of one.
+ * @returns {Promise<T>} the result of the run that succeeds
+ */
+export async function retryOnMysqlDeadlock(run) {
+  for (let attempt = 1; attempt < MAX_DEADLOCK_ATTEMPTS; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (error?.errno !== ER_LOCK_DEADLOCK) {
+        throw error;
+      }
+    }
+  }
+  return run();
 }
 
 /**

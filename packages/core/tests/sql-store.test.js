@@ -8,6 +8,7 @@ import {
   createPostgresIndexes,
   createPostgresTableSql,
   prepareMysqlTable,
+  retryOnMysqlDeadlock,
   selectRecords,
   toClaimError,
   toRecord
@@ -388,4 +389,54 @@ test("toClaimError - gives another error back", async (t) => {
   ]) {
     t.equal(toClaimError(error, "key-1"), error);
   }
+});
+
+test("retryOnMysqlDeadlock - gives the result of the first run that succeeds", async (t) => {
+  for (const deadlocks of [0, 1, 2]) {
+    let runs = 0;
+    const result = await retryOnMysqlDeadlock(async () => {
+      if (runs++ < deadlocks) {
+        throw errorWithErrno(1213);
+      }
+      return "result";
+    });
+    t.equal(result, "result");
+    t.equal(runs, deadlocks + 1);
+  }
+});
+
+test("retryOnMysqlDeadlock - gives the last error after three deadlocks", async (t) => {
+  /** @type {Error[]} */
+  const errors = [];
+  const caught = await retryOnMysqlDeadlock(async () => {
+    errors.push(errorWithErrno(1213));
+    throw errors.at(-1);
+  }).catch((error) => error);
+  t.equal(errors.length, 3);
+  t.equal(caught, errors[2]);
+});
+
+test("retryOnMysqlDeadlock - runs only once after another error", async (t) => {
+  for (const error of [errorWithErrno(1205), new Error("closed"), undefined]) {
+    let runs = 0;
+    const caught = await retryOnMysqlDeadlock(async () => {
+      runs++;
+      throw error;
+    }).then(
+      () => "no error",
+      (reason) => reason
+    );
+    t.equal(caught, error);
+    t.equal(runs, 1);
+  }
+});
+
+test("retryOnMysqlDeadlock - stops after another error in a later run", async (t) => {
+  const errors = [errorWithErrno(1213), errorWithErrno(1205)];
+  let runs = 0;
+  const caught = await retryOnMysqlDeadlock(async () => {
+    throw errors[runs++];
+  }).catch((error) => error);
+  t.equal(caught, errors[1]);
+  t.equal(runs, 2);
 });
