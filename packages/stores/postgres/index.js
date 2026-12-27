@@ -147,6 +147,8 @@ export class PostgresIdempotencyStore {
   constructor(options = {}) {
     this.schema = options.schema ?? "public";
     this.quotedSchemaIdentifier = `"${this.schema.replace(/"/g, '""')}"`;
+    // Without "+ 0", PostgreSQL can read all expired records in each lookup
+    // until it updates the statistics of the table.
     this.lookupSQL = `WITH cleanup AS (
          DELETE FROM ${this.quotedSchemaIdentifier}.idempotency_records
          WHERE key IN (
@@ -155,6 +157,7 @@ export class PostgresIdempotencyStore {
            ORDER BY expires_at
            LIMIT 10
          )
+         AND expires_at + 0 <= $1
        )
        SELECT * FROM ${this.quotedSchemaIdentifier}.idempotency_records
        WHERE (key = $2 AND expires_at > $1)

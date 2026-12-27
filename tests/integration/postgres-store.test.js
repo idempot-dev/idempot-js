@@ -127,7 +127,7 @@ t.test("adds no status constraint to an existing table", async (t) => {
   await t.resolves(client.query(insertUnknownStatus(schema)));
 });
 
-t.test("a purge deletes a record that a claim renews", async (t) => {
+t.test("a purge keeps a record that a claim renews", async (t) => {
   const { schema, client, createStore } = await setupSchema(t);
   const store = createStore();
   await store.startProcessing("key", "old", -1);
@@ -154,5 +154,5 @@ t.test("a purge deletes a record that a claim renews", async (t) => {
   await lookup;
 
   t.ok(blocked, "the purge waited for the claim");
-  t.equal((await store.lookup("key", "new")).byKey, null);
+  t.equal((await store.lookup("key", "new")).byKey?.fingerprint, "new");
 });
