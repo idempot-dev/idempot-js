@@ -77,28 +77,11 @@ Ensure Redis persistence is configured (AOF strongly recommended). See [Redis pe
 
 ## TypeScript Support
 
-This library uses JavaScript with JSDoc comments for type information. Enable `allowJs` in your TypeScript configuration to use these types directly—no separate .d.ts files needed.
+This package ships a `.d.ts` declaration file generated from the JSDoc-annotated source. TypeScript picks it up automatically via the `types` field in `package.json`.
 
-To use this library in a TypeScript project:
-
-1. Add these settings to your `tsconfig.json`:
-
-   ```json
-   {
-     "allowJs": true,
-     "checkJs": true
-   }
-   ```
-
-2. Import the library as you normally would:
-
-   ```typescript
-   import { RedisIdempotencyStore } from "@idempot/redis-store";
-   ```
-
-3. JSDoc comments provide full type safety: parameter types, return types, and detailed documentation in your IDE.
-
-This approach simplifies maintenance while giving TypeScript users an excellent developer experience.
+```typescript
+import { RedisIdempotencyStore } from "@idempot/redis-store";
+```
 
 ## License
 
