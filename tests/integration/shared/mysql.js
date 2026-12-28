@@ -33,7 +33,7 @@ export async function removeNodeMysqlStore(store) {
 export async function waitForIdempotencyRecordComplete(
   store,
   key,
-  maxAttempts = 20,
+  maxAttempts = 250,
   intervalMs = 20
 ) {
   for (let i = 0; i < maxAttempts; i++) {

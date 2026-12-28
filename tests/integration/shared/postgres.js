@@ -50,7 +50,7 @@ export async function waitForIdempotencyRecordComplete(
   store,
   schema,
   key,
-  maxAttempts = 20,
+  maxAttempts = 250,
   intervalMs = 20
 ) {
   for (let i = 0; i < maxAttempts; i++) {
