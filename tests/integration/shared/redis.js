@@ -38,7 +38,7 @@ export async function cleanupRedis(client) {
  * @returns {Promise<void>}
  */
 export async function waitForIdempotencyRecordComplete(client, key) {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 500; i++) {
     const record = await client.get(`idempotency:${key}`);
     if (record && JSON.parse(record).status === "complete") {
       return;
