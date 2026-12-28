@@ -35,7 +35,9 @@ If the handler throws an `Error`, the middleware saves the error response of Hon
 
 ## Mounted applications
 
-With `app.route()`, each prefix has its own operations. With `app.mount()` of Hono 4, Hono removes the prefix from the URL before the inner application gets it. If you mount one application at `/v1` and at `/v2`, a request to `/v2/orders` can thus get the response of `/v1/orders`. To prevent this, use `app.route()`. If you must use `app.mount()`, create one inner application for each prefix, and return the prefix and the user in `scope`. Do not add the middleware to the outer application: the inner application then does not get the request body. On Node.js, the client gets a `500`. On Bun, the body is empty and there is no error. See [issue #521](https://github.com/idempot-dev/idempot-js/issues/521).
+With `app.route()`, each prefix has its own operations. With `app.mount()` of Hono 4, Hono removes the prefix from the URL before the inner application gets it. If you mount one application at `/v1` and at `/v2`, a request to `/v2/orders` can thus get the response of `/v1/orders`. To prevent this, use `app.route()`, or add the middleware to the outer application, which gets the full URL.
+
+If you add the middleware to the outer application, do not read the body with `c.req` in a middleware that runs before it. If you do, an application that you add with `app.mount()` does not get the body.
 
 ## API
 
