@@ -291,12 +291,11 @@ t.test(
 );
 
 t.test(
-  "Hono + SQLite - a mounted application fails for a request without a body",
+  "Hono + SQLite - a mounted application gets a request without a body",
   async (t) => {
     const inner = new Hono();
     inner.post("/api", async (c) => c.text(`got ${await c.req.text()}`));
     const app = new Hono();
-    app.onError((error, c) => c.text(error.name, 500));
     app.use(idempotency({ store: t.context.store }));
     app.mount("/v1", inner.fetch);
     const server = serve({ fetch: app.fetch, port: 0 });
@@ -311,7 +310,7 @@ t.test(
       }
     );
 
-    t.equal(response.status, 500);
-    t.equal(await response.text(), "TypeError");
+    t.equal(response.status, 200);
+    t.equal(await response.text(), "got ");
   }
 );

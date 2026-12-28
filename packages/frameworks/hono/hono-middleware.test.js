@@ -182,20 +182,28 @@ test("hono - the handler gets a body that an earlier middleware read", async (t)
   t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
 });
 
-test("hono - a mounted application does not get the body behind the middleware", async (t) => {
-  const { store } = createRecordingStore();
-  const inner = new Hono();
-  inner.post("/", async (c) => c.text(await c.req.text()));
+test("hono - each mounted application gets the body behind the middleware", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  t.teardown(() => store.close());
   const app = new Hono();
-  app.onError((error, c) => c.text(error.name, 500));
   app.use(idempotency({ store }));
-  app.mount("/test", inner.fetch);
+  for (const prefix of ["/v1", "/v2"]) {
+    const inner = new Hono();
+    inner.post("/orders", async (c) =>
+      c.text(`${prefix} got ${await c.req.text()}`)
+    );
+    app.mount(prefix, inner.fetch);
+  }
 
-  const res = await app.request(
-    requestWithBody({ key: RACE_KEY, body: '{"a":1}' })
-  );
-  t.equal(res.status, 500);
-  t.equal(await res.text(), "TypeError");
+  for (const prefix of ["/v1", "/v2"]) {
+    const res = await app.request(`${prefix}/orders`, {
+      method: "POST",
+      headers: { "Idempotency-Key": RACE_KEY },
+      body: '{"a":1}'
+    });
+    t.equal(res.status, 200);
+    t.equal(await res.text(), `${prefix} got {"a":1}`);
+  }
 });
 
 test("hono - an error from the body stream reaches the framework", async (t) => {

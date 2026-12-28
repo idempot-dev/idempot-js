@@ -24,7 +24,12 @@ export function idempotency(options) {
       url: c.req.url,
       source: c,
       getHeader: (name) => c.req.header(name),
-      readBody: () => c.req.arrayBuffer()
+      // app.mount() passes on c.req.raw, so its body must stay unread. If an
+      // earlier middleware used it, only c.req still has the bytes.
+      readBody: () =>
+        c.req.raw.bodyUsed
+          ? c.req.arrayBuffer()
+          : c.req.raw.clone().arrayBuffer()
     });
 
     switch (outcome.kind) {
