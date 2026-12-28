@@ -289,3 +289,29 @@ t.test(
     t.equal(response.headers["x-idempotent-replayed"], "true");
   }
 );
+
+t.test(
+  "Hono + SQLite - a mounted application fails for a request without a body",
+  async (t) => {
+    const inner = new Hono();
+    inner.post("/api", async (c) => c.text(`got ${await c.req.text()}`));
+    const app = new Hono();
+    app.onError((error, c) => c.text(error.name, 500));
+    app.use(idempotency({ store: t.context.store }));
+    app.mount("/v1", inner.fetch);
+    const server = serve({ fetch: app.fetch, port: 0 });
+    t.teardown(() => server.close());
+    await new Promise((resolve) => server.on("listening", resolve));
+
+    const response = await fetch(
+      `http://localhost:${server.address().port}/v1/api`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": "mount-key-1234567890123456789" }
+      }
+    );
+
+    t.equal(response.status, 500);
+    t.equal(await response.text(), "TypeError");
+  }
+);

@@ -71,7 +71,6 @@ test("hono - keeps original cookies without storing them", async (t) => {
   });
 });
 
-/** A request with a body that shows if the adapter read it. */
 function requestWithBody({ method = "POST", key, body = "{}" }) {
   return new Request("http://localhost/test", {
     method,
@@ -81,7 +80,7 @@ function requestWithBody({ method = "POST", key, body = "{}" }) {
   });
 }
 
-for (const [name, request, bodyUsed] of [
+for (const [name, request, isRead] of [
   ["reads the body for a valid key", { key: RACE_KEY }, true],
   ["does not read the body for an invalid key", { key: "short" }, false],
   ["does not read the body without an optional key", {}, false],
@@ -98,9 +97,18 @@ for (const [name, request, bodyUsed] of [
       c.body(null)
     );
 
-    const req = requestWithBody(request);
-    await app.request(req);
-    t.equal(req.bodyUsed, bodyUsed);
+    let wasRead = false;
+    const body = new ReadableStream(
+      {
+        pull: (controller) => {
+          wasRead = true;
+          controller.close();
+        }
+      },
+      { highWaterMark: 0 }
+    );
+    await app.request(requestWithBody({ ...request, body }));
+    t.equal(wasRead, isRead);
   });
 }
 
@@ -150,6 +158,44 @@ test("hono - the handler gets the bytes of a binary body", async (t) => {
   const body = Buffer.from("fffe0080", "hex");
   const res = await app.request(requestWithBody({ key: RACE_KEY, body }));
   t.equal(await res.text(), "fffe0080");
+});
+
+test("hono - the handler gets a body that an earlier middleware read", async (t) => {
+  const { store, calls } = createRecordingStore();
+  const app = new Hono();
+  app.use(async (c, next) => {
+    await c.req.text();
+    await next();
+  });
+  app.post("/test", idempotency({ store }), async (c) =>
+    c.text(await c.req.text())
+  );
+
+  const body = '{"a":1}';
+  const res = await app.request(requestWithBody({ key: RACE_KEY, body }));
+  t.equal(await res.text(), body);
+  const { recordKey, fingerprint } = await storedIdentity({
+    url: "/test",
+    key: RACE_KEY,
+    body
+  });
+  t.strictSame(calls[0], ["lookup", recordKey, fingerprint]);
+});
+
+test("hono - a mounted application does not get the body behind the middleware", async (t) => {
+  const { store } = createRecordingStore();
+  const inner = new Hono();
+  inner.post("/", async (c) => c.text(await c.req.text()));
+  const app = new Hono();
+  app.onError((error, c) => c.text(error.name, 500));
+  app.use(idempotency({ store }));
+  app.mount("/test", inner.fetch);
+
+  const res = await app.request(
+    requestWithBody({ key: RACE_KEY, body: '{"a":1}' })
+  );
+  t.equal(res.status, 500);
+  t.equal(await res.text(), "TypeError");
 });
 
 test("hono - an error from the body stream reaches the framework", async (t) => {
