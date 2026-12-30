@@ -84,6 +84,39 @@ pnpm run check:spec-classification
 
 The last command also prints the count per class, which is the number the README quotes.
 
+## Mutation Tests
+
+Coverage shows that a test runs a line. It does not show that a test fails when the line is wrong. `pnpm test:mutation` uses [StrykerJS](https://stryker-mutator.io/docs/stryker-js/introduction/) to make small changes (mutants) to the source of the packages, and runs the unit tests of the package against each one. A mutant survives if all tests pass.
+
+```bash
+# Mutate the lines that differ from the merge base with origin/main
+pnpm test:mutation
+
+# Mutate all lines of one or more files
+pnpm test:mutation packages/core/src/content-negotiation.js
+```
+
+The first form includes uncommitted changes and new files. Survivors do not change the exit code, and there is no score to reach. The report for programs is in `reports/mutation/`, and the next run for the same package replaces it. A few changed lines take approximately 5 to 60 seconds for each package, because all unit tests of the package run one time first. A large file of a store takes some minutes.
+
+### What to do with a survivor
+
+Find the group of each survivor:
+
+- **Missing test.** The mutant changes behavior that a caller can observe. Add an assertion of that behavior. Example: `parseAcceptHeader` reads `q` only from the parameter with that name. The mutant that reads each parameter as `q` survived.
+- **Redundant code.** A condition or a value has no effect. Propose the removal, and give the reason. Example: `status === 409 && isConcurrent` in `problem-json.js`. The mutant without the comparison survived, because each concurrent conflict has the status 409.
+- **No change in behavior.** No test can detect the mutant. Leave it, and give the reason. Example: `parseFloat(value.trim())` without `trim()`. `parseFloat` ignores the space before a number and the text after it.
+
+Do not change the source, and do not add a `Stryker disable` comment, only to remove a mutant. Do not write a test that repeats the implementation.
+
+### Limits
+
+- `packages/stores/bun-sql` is skipped, because only Bun can run its tests.
+- The unit tests of PostgreSQL, MySQL and Redis use fake clients. The integration tests do not run, and can detect a survivor in these stores.
+- Stryker makes a mutant only if the changed lines contain all of the code that it replaces. A change in the middle of a block, or of an SQL statement or a Lua script of more than one line, does not mutate the whole. Give the path of the file to include these mutants.
+- Deleted lines have no mutants. If you only delete lines, the command starts no tests.
+- A timeout counts as detected. Some tests use random input. Run the file again before you act on a result that you do not expect.
+- If something kills the process, a copy of the repository can stay in `.stryker-tmp/`. You can delete it when no run is active.
+
 ## Running Tests
 
 ```bash

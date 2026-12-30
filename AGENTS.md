@@ -20,6 +20,8 @@ Lint, types, dead code, package boundaries, complexity, commit messages and 100%
 - After a rebase or an autosquash, run `git rebase --exec "pnpm check && pnpm test:unit && pnpm check:types" origin/main`. Git does not run the pre-commit hook on the commits that it rewrites
 - Run the full `verify` on each commit only if the commits change a shared interface in steps, for example one adapter in each commit
 - To find uncovered lines, run `pnpm test:container:exec pnpm test:coverage`
+- Before you hand off a branch that changes the source of a package, run `pnpm test:mutation` one time. Report each survivor and its group from [Mutation Tests](docs/testing.md#mutation-tests). Survivors do not block the handoff. Do not change the source or add an ignore comment only to remove a mutant
+- If you change `scripts/mutation-*.js` or `scripts/link-mutation-sandbox.js`, run `pnpm test:mutation-script`. No hook, `pnpm verify` or CI job runs it
 - If you change `bench/`, run `pnpm bench:smoke`. No hook, `pnpm verify` or CI job runs it
 - Never use `--no-verify`
 
