@@ -23,15 +23,15 @@ export function parseAcceptHeader(acceptHeader) {
   }
 
   const types = acceptHeader.split(",").map((part) => {
-    const [type, ...params] = part.trim().split(";");
+    const [type, ...params] = part.split(";");
     const typeClean = type.trim().toLowerCase();
 
     // Parse q-value, default to 1.0
     let q = 1;
     for (const param of params) {
-      const [key, value] = param.trim().split("=");
+      const [key, value] = param.split("=");
       if (key.trim().toLowerCase() === "q" && value) {
-        const qValue = parseFloat(value.trim());
+        const qValue = parseFloat(value);
         if (!isNaN(qValue) && qValue >= 0 && qValue <= 1) {
           q = qValue;
         }
