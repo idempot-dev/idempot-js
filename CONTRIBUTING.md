@@ -56,6 +56,7 @@ Run these before committing:
 | `pnpm run test:spec`            | Spec tests (Cucumber)                           |
 | `pnpm run test:integration`     | Integration tests                               |
 | `pnpm run test:bun`             | Bun runtime tests                               |
+| `pnpm run test:mutation`        | Optional: mutation tests of the changed lines   |
 
 ### Coverage Requirements
 
