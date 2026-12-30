@@ -41,16 +41,18 @@ processes.
 
 `scripts/mutation-scope.js` finds the changed lines and groups them by package. It is a separate
 module, so that its tests do not start Stryker. `scripts/mutation-test.js` writes one Stryker
-configuration for each package to `reports/mutation/<package>.config.json`. It then runs Stryker
-with each configuration, one after the other. The report goes to `reports/mutation/<package>.json`.
-Stryker accepts
+configuration for each package to the directory of the run below `.stryker-tmp/`. It then runs
+Stryker with each configuration, one after the other. After a successful run, it copies the report
+to `reports/mutation/<package>.json`. Thus two runs at the same time cannot read the files of each
+other. Stryker accepts
 [line ranges](https://stryker-mutator.io/docs/stryker-js/configuration/#mutate-string) in `mutate`,
 but it has no option for the lines that git reports as changed.
 
 The lines come from `git diff --unified=0 --merge-base origin/main` and from the list of untracked
 files. With one commit, this form compares the merge base with the working tree, so it includes
-uncommitted changes. A second argument `HEAD` leaves them out. The script does not fetch, because a
-test command must not use the network.
+uncommitted changes. A second argument `HEAD` leaves them out. The script overrides the diff options
+of the user, because options such as `diff.interHunkContext` add unchanged lines to a range. The
+script does not fetch, because a test command must not use the network.
 
 Alternatives:
 
@@ -138,7 +140,8 @@ agents read these files. A skill works only in the tools that load it, and git d
 - [A mutant that covers more than the changed lines is not in the result] → Stryker mutates a node
   only if the range contains all of it. A change in the middle of a block does not mutate the block.
   The guide states this and gives the command for the full file.
-- [Deleted lines leave nothing to mutate] → The guide states this limit.
+- [Deleted lines leave nothing to mutate] → The command states that the package has no mutants in
+  scope, and the guide states this limit.
 - [`SIGKILL` leaves the sandbox] → No process can prevent this. Git ignores `.stryker-tmp/`, and the
   guide says that it is safe to delete.
 - [A signal that only pnpm receives does not reach the script] → pnpm does not forward it. The run

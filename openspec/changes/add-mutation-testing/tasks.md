@@ -43,25 +43,25 @@
 
 ## 4. Guide and rule
 
-- [ ] 4.1 Add a section to `docs/testing.md`: the command, the three groups with one example of each
+- [x] 4.1 Add a section to `docs/testing.md`: the command, the three groups with one example of each
       from this repository, and the limits from `design.md`. Verify that each command in the section
       runs as written, and that `pnpm docs:build` passes.
-- [ ] 4.2 Add the command to the table in `CONTRIBUTING.md`, as optional. Verify that the text does
+- [x] 4.2 Add the command to the table in `CONTRIBUTING.md`, as optional. Verify that the text does
       not call it a requirement for a pull request.
-- [ ] 4.3 Add the rule to `AGENTS.md`: one run before each handoff that changes package source, a
+- [x] 4.3 Add the rule to `AGENTS.md`: one run before each handoff that changes package source, a
       report of the survivors, no source change or ignore comment only to remove a mutant, and
       `pnpm test:mutation-script` after a change to the scripts. Verify that it links to the guide.
 
 ## 5. Integration checks
 
-- [ ] 5.1 On a temporary branch, change one condition in core, one in the Express adapter and one in
+- [x] 5.1 On a temporary branch, change one condition in core, one in the Express adapter and one in
       `bun-sql`. Run the command without arguments. Verify that the JSON reports have at least one
       mutant on each of the first two lines and none on other lines, and that `bun-sql` is skipped.
-      Record the time.
-- [ ] 5.2 Run `packages/core/src/content-negotiation.js` by path. Verify that the report contains
+      Record the time: 24 s.
+- [x] 5.2 Run `packages/core/src/content-negotiation.js` by path. Verify that the report contains
       the survivor in the `q` condition of `parseAcceptHeader`.
-- [ ] 5.3 Verify that no hook, no `verify` script and no workflow calls `test:mutation`.
-- [ ] 5.4 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
+- [x] 5.3 Verify that no hook, no `verify` script and no workflow calls `test:mutation`.
+- [x] 5.4 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
 
 ## Workflow follow-up
 
