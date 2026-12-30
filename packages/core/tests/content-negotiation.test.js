@@ -47,6 +47,11 @@ for (const [name, header, expected] of [
     [{ type: "text/markdown", q: 0.5 }]
   ],
   [
+    "an unknown parameter that has a number",
+    "text/markdown;level=0.5",
+    [{ type: "text/markdown", q: 1 }]
+  ],
+  [
     "an unknown parameter",
     "text/markdown;charset=utf-8;q=0.5",
     [{ type: "text/markdown", q: 0.5 }]
@@ -70,6 +75,7 @@ for (const [parameters, q] of [
   ["q=", 1],
   ["q", 1],
   ["q=0.5;q=0.1", 0.1],
+  ["q=0.5;q=1", 1],
   ["q=0.5;q=abc", 0.5]
 ]) {
   test(`parseAcceptHeader - the weight of ${parameters}`, (t) => {
