@@ -44,6 +44,6 @@ None. No library behavior changes.
 - `package.json` and `pnpm-lock.yaml`: two development dependencies, `@stryker-mutator/core` and
   `@stryker-mutator/tap-runner`. In the trial they added 109 packages to the install.
 - `scripts/`: the command, the sandbox link step and their tests
-- `.gitignore` and `fallow.toml`: entries for the output, the link script and the tap runner
+- `.gitignore` and `fallow.toml`: entries for the output and the link script
 - `docs/testing.md`, `CONTRIBUTING.md` and `AGENTS.md`
 - No runtime code and no published package changes

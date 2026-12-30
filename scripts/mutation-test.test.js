@@ -1,0 +1,495 @@
+#!/usr/bin/env node
+/**
+ * Self-check for the scripts of `pnpm test:mutation`. A small program replaces
+ * Stryker, so that the check takes only some seconds.
+ *
+ * Run via `pnpm test:mutation-script`.
+ */
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { findScope, PACKAGES } from "./mutation-scope.js";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CORE = "packages/core/src/a.js";
+const FIVE_LINES = "one\ntwo\nthree\nfour\nfive\n";
+
+const directories = [];
+after(() => {
+  for (const directory of directories) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function temporaryDirectory() {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "mutation-")));
+  directories.push(directory);
+  return directory;
+}
+
+/**
+ * Write files below a directory.
+ * @param {string} root
+ * @param {Record<string, string>} files contents by relative path
+ */
+function writeFiles(root, files) {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+}
+
+/**
+ * Make a repository whose first commit is `origin/main`.
+ * @param {Record<string, string>} files
+ */
+function createRepository(files) {
+  const root = temporaryDirectory();
+  const git = (...args) => execFileSync("git", args, { cwd: root });
+  const commit = () => {
+    git("add", ".");
+    git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "change");
+  };
+  git("init", "--quiet");
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.com");
+  writeFiles(root, files);
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  return { root, git, commit };
+}
+
+/** The mutate patterns of each package in scope */
+const patterns = ({ packages }) =>
+  Object.fromEntries(packages.map((entry) => [entry.directory, entry.mutate]));
+
+test("scope - has committed, uncommitted and untracked changes", () => {
+  const { root, commit } = createRepository({
+    [CORE]: FIVE_LINES,
+    "packages/frameworks/express/index.js": FIVE_LINES
+  });
+  writeFiles(root, { [CORE]: "one\nTWO\nthree\nfour\nfive\n" });
+  commit();
+  writeFiles(root, {
+    [CORE]: "one\nTWO\nthree\nFOUR\nFIVE\n",
+    "packages/frameworks/express/index.js": "ONE\ntwo\nthree\nfour\nfive\n",
+    "packages/core/src/new.js": "new\n"
+  });
+
+  assert.deepEqual(patterns(findScope(root)), {
+    "packages/core": [`${CORE}:2-2`, `${CORE}:4-5`, "packages/core/src/new.js"],
+    "packages/frameworks/express": ["packages/frameworks/express/index.js:1-1"]
+  });
+});
+
+test("scope - does not have commits that only origin/main has", () => {
+  const { root, git, commit } = createRepository({ [CORE]: FIVE_LINES });
+  git("switch", "--quiet", "-c", "feature");
+  writeFiles(root, { [CORE]: "one\ntwo\nthree\nfour\nFIVE\n" });
+  commit();
+  git("switch", "--quiet", "-c", "upstream", "origin/main");
+  writeFiles(root, { [CORE]: "ONE\ntwo\nthree\nfour\nfive\n" });
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("switch", "--quiet", "feature");
+
+  assert.deepEqual(patterns(findScope(root)), {
+    "packages/core": [`${CORE}:5-5`]
+  });
+});
+
+test("scope - has no lines for deleted lines and files", () => {
+  const { root, commit } = createRepository({
+    [CORE]: FIVE_LINES,
+    "packages/core/src/deleted.js": "gone\n"
+  });
+  writeFiles(root, { [CORE]: "one\nfour\nfive\n" });
+  rmSync(join(root, "packages/core/src/deleted.js"));
+  commit();
+
+  assert.deepEqual(patterns(findScope(root)), { "packages/core": [] });
+});
+
+test("scope - has only the changed lines of a renamed file", () => {
+  const { root, git, commit } = createRepository({ [CORE]: FIVE_LINES });
+  git("mv", CORE, "packages/core/src/b.js");
+  writeFiles(root, {
+    "packages/core/src/b.js": "one\ntwo\nTHREE\nfour\nfive\n"
+  });
+  commit();
+
+  assert.deepEqual(patterns(findScope(root)), {
+    "packages/core": ["packages/core/src/b.js:3-3"]
+  });
+});
+
+test("scope - permits the deletion of a package that is not in the table", () => {
+  const { root } = createRepository({
+    [CORE]: FIVE_LINES,
+    "packages/stores/removed/index.js": FIVE_LINES
+  });
+  rmSync(join(root, "packages/stores/removed"), { recursive: true });
+
+  assert.deepEqual(findScope(root).packages, []);
+});
+
+test("scope - does not depend on the diff options of the user", (t) => {
+  const file = "packages/core/src/é a.js";
+  const { root, git } = createRepository({ [file]: FIVE_LINES });
+  git("config", "color.diff", "always");
+  git("config", "core.quotePath", "true");
+  git("config", "diff.external", "true");
+  git("config", "diff.interHunkContext", "9");
+  git("config", "diff.noprefix", "true");
+  git("config", "diff.relative", "true");
+  git("config", "diff.renames", "false");
+  process.env.GIT_DIFF_OPTS = "--unified=3";
+  t.after(() => delete process.env.GIT_DIFF_OPTS);
+  writeFiles(root, { [file]: "++ b/x\ntwo\nthree\nFOUR\nfive\n" });
+
+  assert.deepEqual(patterns(findScope(root)), {
+    "packages/core": [`${file}:1-1`, `${file}:4-4`]
+  });
+});
+
+test("scope - does not have files that git ignores", () => {
+  const { root } = createRepository({
+    [CORE]: FIVE_LINES,
+    ".gitignore": "dist/\n"
+  });
+  writeFiles(root, { "packages/core/dist/a.js": "built\n" });
+
+  assert.deepEqual(findScope(root).packages, []);
+});
+
+test("scope - does not have tests, type checks and other files", () => {
+  const { root } = createRepository({ [CORE]: FIVE_LINES });
+  writeFiles(root, {
+    "docs/a.js": "docs\n",
+    "packages/core/README.md": "readme\n",
+    "packages/core/tests/a.test.js": "test\n",
+    "packages/core/tests/suite.js": "suite\n",
+    "packages/frameworks/hono/hono.test.js": "test\n",
+    "packages/frameworks/hono/type-check.js": "types\n"
+  });
+
+  assert.deepEqual(findScope(root).packages, []);
+});
+
+test("scope - fails without origin/main", () => {
+  const { root, git } = createRepository({ [CORE]: FIVE_LINES });
+  git("update-ref", "-d", "refs/remotes/origin/main");
+
+  assert.throws(() => findScope(root), /origin\/main/);
+});
+
+test("scope - fails for a package that is not in the table", () => {
+  const { root } = createRepository({ [CORE]: FIVE_LINES });
+  writeFiles(root, { "packages/stores/unknown/index.js": "new\n" });
+
+  assert.throws(() => findScope(root), /packages\/stores\/unknown\/index\.js/);
+});
+
+test("scope - has all lines of a path, and not the changed lines", () => {
+  const { root } = createRepository({
+    [CORE]: FIVE_LINES,
+    "packages/stores/sqlite/index.js": FIVE_LINES
+  });
+  writeFiles(root, { [CORE]: "changed\n" });
+
+  assert.deepEqual(
+    patterns(findScope(root, ["packages/stores/sqlite/index.js"])),
+    { "packages/stores/sqlite": ["packages/stores/sqlite/index.js"] }
+  );
+});
+
+for (const path of [
+  "packages/core/src/absent.js",
+  "packages/core/src",
+  "packages/core/tests/a.test.js",
+  "docs/a.js",
+  "../outside.js"
+]) {
+  test(`scope - fails for the path ${path}`, () => {
+    const { root } = createRepository({
+      [CORE]: FIVE_LINES,
+      "packages/core/tests/a.test.js": "test\n",
+      "docs/a.js": "docs\n"
+    });
+
+    assert.throws(
+      () => findScope(root, [path]),
+      (error) => error.message.includes(path)
+    );
+  });
+}
+
+test("table - has each package of the repository", () => {
+  const packages = ["packages/frameworks", "packages/stores"].flatMap((group) =>
+    readdirSync(join(ROOT, group)).map((name) => `${group}/${name}`)
+  );
+
+  assert.deepEqual(
+    Object.keys(PACKAGES).sort(),
+    ["packages/core", ...packages].sort()
+  );
+});
+
+for (const store of ["mysql", "postgres", "redis"]) {
+  test(`table - has a note about the integration tests of ${store}`, () => {
+    assert.match(PACKAGES[`packages/stores/${store}`].note, /integration/);
+  });
+}
+
+/** Run the command in this repository. */
+const runCommand = (...args) =>
+  spawnSync(
+    process.execPath,
+    [join(ROOT, "scripts/mutation-test.js"), ...args],
+    {
+      cwd: ROOT,
+      encoding: "utf8"
+    }
+  );
+
+test("command - skips the Bun SQL store with the reason and code 0", () => {
+  const { status, stdout } = runCommand("packages/stores/bun-sql/index.js");
+
+  assert.match(stdout, /packages\/stores\/bun-sql: skipped.*Bun/);
+  assert.equal(status, 0);
+});
+
+test("command - names a path that is not package source", () => {
+  const { status, stderr } = runCommand("README.md");
+
+  assert.match(stderr, /README\.md/);
+  assert.equal(status, 1);
+});
+
+/**
+ * Make a repository with the command and a replacement of Stryker, which
+ * records its environment and does what the `STUB_` variables say.
+ */
+function createCommandRepository() {
+  const stryker = "node_modules/@stryker-mutator";
+  const repository = createRepository({
+    ".gitignore": "node_modules/\nreports/\n.stryker-tmp/\nstub.json\n",
+    "package.json": '{ "type": "module" }',
+    [CORE]: FIVE_LINES,
+    "packages/stores/mysql/node-mysql.js": FIVE_LINES,
+    ...Object.fromEntries(
+      ["mutation-scope.js", "mutation-test.js"].map((name) => [
+        `scripts/${name}`,
+        readFileSync(join(ROOT, "scripts", name), "utf8")
+      ])
+    ),
+    [`${stryker}/tap-runner/package.json`]: '{ "exports": "./index.js" }',
+    [`${stryker}/tap-runner/index.js`]: "",
+    [`${stryker}/core/package.json`]:
+      '{ "type": "module", "exports": { "./package.json": "./package.json" } }',
+    [`${stryker}/core/bin/stryker.js`]: `
+      import { spawn } from "node:child_process";
+      import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+      const { mutate, tempDirName, jsonReporter } = JSON.parse(
+        readFileSync(process.argv[3], "utf8")
+      );
+      const { STUB_CODE, STUB_HANGS, STUB_STATUSES = "" } = process.env;
+      let testProcess;
+      if (STUB_HANGS) {
+        mkdirSync(tempDirName + "/sandbox", { recursive: true });
+        testProcess = spawn(process.execPath, [
+          "-e",
+          "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
+        ]);
+        process.on("SIGTERM", () => process.exit(143));
+        setInterval(() => {}, 1000);
+      }
+      const mutants = STUB_STATUSES.split(",")
+        .filter(Boolean)
+        .map((status) => ({ status }));
+      writeFileSync(
+        jsonReporter.fileName,
+        JSON.stringify({ files: { a: { mutants } } })
+      );
+      writeFileSync(
+        "stub.json",
+        JSON.stringify({ mutate, env: process.env, testProcess: testProcess?.pid })
+      );
+      if (!STUB_HANGS) process.exit(Number(STUB_CODE ?? 0));
+    `
+  });
+  const command = [join(repository.root, "scripts/mutation-test.js")];
+  return {
+    ...repository,
+    command,
+    run: (environment = {}, ...args) =>
+      spawnSync(process.execPath, [...command, ...args], {
+        encoding: "utf8",
+        env: { ...process.env, ...environment }
+      }),
+    recorded: () =>
+      JSON.parse(readFileSync(join(repository.root, "stub.json"), "utf8"))
+  };
+}
+
+test("command - counts the mutants that survive and exits with code 0", () => {
+  const { root, run } = createCommandRepository();
+  writeFiles(root, { [CORE]: "ONE\n" });
+
+  const { status, stdout } = run({
+    STUB_STATUSES: "Killed,Timeout,Survived,NoCoverage,RuntimeError"
+  });
+
+  assert.match(stdout, /core: 5 mutants, 2 not detected, 1 with an error\./);
+  assert.equal(status, 0);
+  assert.equal(existsSync(join(root, "reports/mutation/core.json")), true);
+  assert.deepEqual(readdirSync(join(root, ".stryker-tmp")), []);
+});
+
+test("command - exits with the code of a failed run, without a report", () => {
+  const { root, run } = createCommandRepository();
+  run({}, CORE);
+
+  const { status, stdout } = run(
+    { STUB_CODE: "3" },
+    CORE,
+    "packages/stores/mysql/node-mysql.js"
+  );
+
+  assert.match(stdout, /core: failed with code 3/);
+  assert.equal(status, 3);
+  assert.equal(existsSync(join(root, "reports/mutation/core.json")), false);
+});
+
+test("command - gives no tap options to Stryker", () => {
+  const { run, recorded } = createCommandRepository();
+
+  run({ TAP_GREP: "none" }, CORE);
+
+  assert.equal("TAP_GREP" in recorded().env, false);
+});
+
+test("command - shows the note of a store without mutants", () => {
+  const { run } = createCommandRepository();
+
+  const { stdout } = run({}, "packages/stores/mysql/node-mysql.js");
+
+  assert.match(stdout, /mysql: no mutants in scope/);
+  assert.match(stdout, /mysql: .*integration tests did not run/);
+});
+
+test("command - does not start Stryker for deleted lines", () => {
+  const { root, run } = createCommandRepository();
+  writeFiles(root, { [CORE]: "one\n" });
+
+  const { status, stdout } = run();
+
+  assert.match(stdout, /core: no mutants in scope/);
+  assert.equal(status, 0);
+  assert.equal(existsSync(join(root, "stub.json")), false);
+});
+
+test("command - states that no package source changed", () => {
+  const { status, stdout } = createCommandRepository().run();
+
+  assert.match(stdout, /No package source changed/);
+  assert.equal(status, 0);
+});
+
+test("command - removes the sandbox and the test processes after a signal", async () => {
+  const { root, command, recorded } = createCommandRepository();
+  const child = spawn(process.execPath, [...command, CORE], {
+    env: { ...process.env, STUB_HANGS: "yes" },
+    stdio: "ignore"
+  });
+  const exit = once(child, "exit");
+  while (!existsSync(join(root, "stub.json"))) {
+    await setTimeout(20);
+  }
+  await setTimeout(200);
+  child.kill("SIGTERM");
+
+  assert.deepEqual(await exit, [143, null]);
+  assert.deepEqual(readdirSync(join(root, ".stryker-tmp")), []);
+  await setTimeout(200);
+  assert.throws(() => process.kill(recorded().testProcess, 0), {
+    code: "ESRCH"
+  });
+});
+
+test("link step - fails without the path of the checkout", () => {
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [join(ROOT, "scripts/link-mutation-sandbox.js")],
+    {
+      cwd: temporaryDirectory(),
+      encoding: "utf8",
+      env: { ...process.env, MUTATION_CHECKOUT: "" }
+    }
+  );
+
+  assert.match(stderr, /MUTATION_CHECKOUT is not set/);
+  assert.equal(status, 1);
+});
+
+test("link step - links workspace packages to the sandbox", () => {
+  const checkout = temporaryDirectory();
+  const installed = temporaryDirectory();
+  const sandbox = join(checkout, ".stryker-tmp/1/sandbox");
+  const adapter = "packages/frameworks/hono";
+  writeFiles(installed, { "hono/index.js": "", "scoped/index.js": "" });
+  writeFiles(checkout, { "packages/core/index.js": "checkout" });
+  writeFiles(sandbox, {
+    "packages/core/index.js": "sandbox",
+    [`${adapter}/index.js`]: ""
+  });
+  const modules = join(checkout, adapter, "node_modules");
+  mkdirSync(join(modules, "@idempot"), { recursive: true });
+  mkdirSync(join(modules, "@scope"));
+  mkdirSync(join(modules, ".bin"));
+  symlinkSync(join(checkout, "packages/core"), join(modules, "@idempot/core"));
+  mkdirSync(join(checkout, "node_modules/@idempot"), { recursive: true });
+  symlinkSync(
+    join(checkout, "packages/core"),
+    join(checkout, "node_modules/@idempot/core")
+  );
+  symlinkSync(join(installed, "hono"), join(modules, "hono"));
+  symlinkSync(join(installed, "scoped"), join(modules, "@scope/scoped"));
+
+  execFileSync(
+    process.execPath,
+    [join(ROOT, "scripts/link-mutation-sandbox.js")],
+    { cwd: sandbox, env: { ...process.env, MUTATION_CHECKOUT: checkout } }
+  );
+
+  const linked = join(sandbox, adapter, "node_modules");
+  assert.equal(
+    readFileSync(join(linked, "@idempot/core/index.js"), "utf8"),
+    "sandbox"
+  );
+  assert.equal(
+    readFileSync(join(sandbox, "node_modules/@idempot/core/index.js"), "utf8"),
+    "sandbox"
+  );
+  assert.equal(realpathSync(join(linked, "hono")), join(installed, "hono"));
+  assert.equal(
+    realpathSync(join(linked, "@scope/scoped")),
+    join(installed, "scoped")
+  );
+});
