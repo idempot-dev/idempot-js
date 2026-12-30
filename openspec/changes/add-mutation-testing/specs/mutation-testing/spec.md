@@ -33,7 +33,7 @@ scope. Tests, test helpers and type checks MUST NOT be mutated.
 
 #### Scenario: Change without mutants
 
-- **GIVEN** a branch that changes only a comment in package source
+- **GIVEN** a branch that only changes a comment or only deletes lines in package source
 - **WHEN** the command runs without arguments
 - **THEN** it states that the package has no mutants in scope and exits with code 0
 
