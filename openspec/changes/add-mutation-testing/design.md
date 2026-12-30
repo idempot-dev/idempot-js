@@ -39,7 +39,8 @@ processes.
 
 ### A script selects the scope and starts Stryker one time for each package
 
-`scripts/mutation-test.js` finds the changed lines, groups them by package, and writes one Stryker
+`scripts/mutation-scope.js` finds the changed lines and groups them by package. It is a separate
+module, so that its tests do not start Stryker. `scripts/mutation-test.js` writes one Stryker
 configuration for each package to `reports/mutation/<package>.config.json`. It then runs Stryker
 with each configuration, one after the other. The report goes to `reports/mutation/<package>.json`.
 Stryker accepts
@@ -80,22 +81,23 @@ Alternatives:
 - `inPlace: true` mutates the files of the checkout. Rejected: a process that stops at the wrong
   moment can leave mutants in the work of the author.
 
-### The tap runner is loaded by path
+### The tap runner is loaded by its resolved location
 
 The bare name `@stryker-mutator/tap-runner` does not resolve, because Stryker imports it from its
-own location in the shared store. The configuration uses
-`./node_modules/@stryker-mutator/tap-runner/dist/src/index.js`. This is an internal path, so an
-upgrade can break it. The two packages must have the same version.
+own location in the shared store. The command resolves the name with `import.meta.resolve` and gives
+the result to Stryker. Thus the configuration does not contain an internal path of the package. The
+two packages must have the same version.
 
 ### A table defines what can be tested
 
-The script has one entry for each package: the source files, the test files, and an optional note.
-The `bun-sql` entry has a reason to skip it. The Postgres, MySQL and Redis entries have a note about
-the integration tests, because their unit tests use fake clients. The command prints the note each
-time the package is in scope, also when there are no mutants: a changed line in a Lua script or an
-SQL statement of more than one line gives none. A source file in a package without an entry is an
-error, so a new package cannot be left out without notice. This is important for the DynamoDB store,
-which is on a branch.
+The script has one entry for each package, with an optional reason to skip it and an optional note.
+Each JavaScript file of a package is source, if it is not a test, a test helper or a type check. The
+`bun-sql` entry has a reason to skip it. The Postgres, MySQL and Redis entries have a note about the
+integration tests, because their unit tests use fake clients. The command prints the note each time
+the package is in scope, also when there are no mutants: a changed line in a Lua script or an SQL
+statement of more than one line gives none. A source file in a package without an entry is an error,
+so a new package cannot be left out without notice. This is important for the DynamoDB store, which
+is on a branch.
 
 ### The exit code separates survivors from failures
 
@@ -114,14 +116,14 @@ The script removes all variables that start with `TAP_` from the environment of 
 ### The sandbox is small and temporary
 
 Stryker does not ignore `.worktrees/` by default. In the primary checkout, that directory contains
-other checkouts. `ignorePatterns` lists it together with `docs`, `bench`, `openspec` and the
-directories of local tools. `cleanTempDir: "always"` removes the sandbox after a failed run too.
+other checkouts. `ignorePatterns` excludes all entries of the root that start with a dot, together
+with `docs`, `bench`, `openspec` and `reports`. `cleanTempDir: "always"` removes the sandbox after a
+failed run too.
 
 Stryker does not remove the sandbox when a signal stops it. Thus each run has its own `tempDirName`
-below `.stryker-tmp/`. On `SIGINT` or `SIGTERM`, the script sends the signal to Stryker, waits until
-it exits, and removes the directory of that run. In the trial this left no file and no process. Two
-runs at the same time cannot remove the sandbox of each other. `ignorePatterns` also lists
-`.stryker-tmp`, because Stryker ignores only its own `tempDirName`.
+below `.stryker-tmp/`. On `SIGHUP`, `SIGINT` or `SIGTERM`, the script sends the signal to the
+process group of Stryker, waits until it exits, and removes the directory of that run. In the trial
+this left no file and no process. Two runs at the same time cannot remove the sandbox of each other.
 
 ### The guide is in the documentation, not in a skill
 
@@ -139,6 +141,8 @@ agents read these files. A skill works only in the tools that load it, and git d
 - [Deleted lines leave nothing to mutate] → The guide states this limit.
 - [`SIGKILL` leaves the sandbox] → No process can prevent this. Git ignores `.stryker-tmp/`, and the
   guide says that it is safe to delete.
+- [A signal that only pnpm receives does not reach the script] → pnpm does not forward it. The run
+  continues to its end and then removes the sandbox. Ctrl+C reaches all processes.
 - [A timeout counts as detected, and a slow machine can cause one] → The report shows timeouts
   separately.
 - [The result depends on an old `origin/main`] → The script prints the commit of the base.

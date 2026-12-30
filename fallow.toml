@@ -26,6 +26,8 @@ entry = [
   # Benchmark modules (loaded dynamically by bench/lib/runner.js via
   # MODULE_FILES, which fallow cannot trace)
   "bench/**/*.js",
+  # Started by Stryker, in the sandbox of pnpm test:mutation
+  "scripts/link-mutation-sandbox.js",
 ]
 
 # Dependencies to ignore - these are runtime-native modules (Bun) that will

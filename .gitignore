@@ -36,6 +36,8 @@ dist/
 
 # test
 .tap/
+.stryker-tmp/
+reports/
 
 # worktrees
 .worktrees/
