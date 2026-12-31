@@ -33,6 +33,19 @@ test("keyValidationErrorResponse - include idempotency_key when provided", (t) =
   t.end();
 });
 
+for (const [name, result] of [
+  [
+    "keyValidationErrorResponse",
+    keyValidationErrorResponse("Key too short", { status: 400 })
+  ],
+  ["conflictErrorResponse", conflictErrorResponse(409, "Fingerprint conflict")]
+]) {
+  test(`${name} - has no idempotency_key without a key`, (t) => {
+    t.notOk("idempotency_key" in result);
+    t.end();
+  });
+}
+
 test("conflictErrorResponse - mark concurrent requests as retryable", (t) => {
   const result = conflictErrorResponse(
     409,

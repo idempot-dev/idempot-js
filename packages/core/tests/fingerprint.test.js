@@ -17,6 +17,11 @@ for (const [name, body, fingerprint] of [
   ["a JSON body", '{"b":1,"a":[true,null]}', "9a21b7707b0a4592"],
   ["a text body", "plain text", "72897690574bebc8"],
   ["a binary body", Buffer.from("08c801", "hex"), "e88eafd469e7499a"],
+  [
+    "a binary body with a hash that starts with zero",
+    Buffer.from("800000", "hex"),
+    "0a4337a68085dd94"
+  ],
   ["an empty body", "", "ef46db3751d8e999"]
 ]) {
   test(`generateFingerprint - gives the stored value for ${name}`, async (t) => {
@@ -83,7 +88,8 @@ for (const [name, body1, body2, excludeFields] of [
     '{"items":[1,2,3]}',
     ["$.items[*]"]
   ],
-  ["an empty entry", '{"":1}', '{"":2}', [""]]
+  ["an empty entry", '{"":1}', '{"":2}', [""]],
+  ["a field that has a JSONPath as its name", '{"$.a":1}', '{"$.a":2}', ["$.a"]]
 ]) {
   test(`generateFingerprint - different for ${name}`, async (t) => {
     t.not(
@@ -138,6 +144,12 @@ for (const [name, body1, body2, excludeFields] of [
     );
   });
 }
+
+test("generateFingerprint - rejects invalid excludeFields", async (t) => {
+  await t.rejects(generateFingerprint("{}", "timestamp"), {
+    message: "excludeFields must be an array"
+  });
+});
 
 test("generateFingerprint - the order of the entries", async (t) => {
   const body = '{"items":[{"k":0},{"k":1,"v":2}]}';

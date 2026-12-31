@@ -195,7 +195,7 @@ function assertProblem(t, outcome, problem) {
 
 test("createRequestFlow - rejects invalid options in a fixed order", (t) => {
   const { store } = createRecordingStore();
-  const noStore = /^IdempotencyStore must be provided/;
+  const noStore = /^IdempotencyStore must be provided.* SqliteIdempotencyStore/;
 
   t.throws(() => createRequestFlow(), { message: noStore });
   t.throws(() => createRequestFlow({ excludeFields: "a", unknown: 1 }), {
@@ -872,6 +872,26 @@ for (const [name, readBody] of [
 
     const corrected = await begin(request());
     t.equal(corrected.kind, "run", "the key is still free");
+  });
+}
+
+for (const [runtime, message] of [
+  ["Node.js", "Maximum call stack size exceeded"],
+  ["Bun", "Maximum call stack size exceeded."]
+]) {
+  test(`begin - refuses a body that causes the stack overflow error of ${runtime}`, async (t) => {
+    const { begin } = createRequestFlow({
+      store: createRecordingStore().store
+    });
+    const readBody = () => {
+      throw new RangeError(message);
+    };
+
+    assertProblem(
+      t,
+      await begin(request({ readBody })),
+      PROBLEMS.nestedTooDeeply
+    );
   });
 }
 
