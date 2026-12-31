@@ -130,11 +130,7 @@ pnpm test:mutation:protected
 pnpm test:mutation:protected stores
 ```
 
-The command takes two to three and a half minutes for each folder, and approximately nine minutes for all folders. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file:
-
-- After a change to core, run all folders. The tests of the adapters and the stores use core and its shared suites.
-- After a change to the SQLite store, run `stores` and `frameworks`. The tests of the adapters use this store.
-- After a change to a different package, run its folder.
+The command takes two to three and a half minutes for each folder, and approximately nine minutes for all folders. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, and you do not have to run it before you push. If the CI job of a folder fails, run the command for that folder.
 
 If the result has a failure:
 
