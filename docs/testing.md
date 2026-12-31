@@ -96,7 +96,7 @@ pnpm test:mutation
 pnpm test:mutation packages/core/src/content-negotiation.js
 ```
 
-The first form includes uncommitted changes and new files. Survivors do not change the exit code, and there is no score to reach. The report for programs is in `reports/mutation/`, and the next run for the same package replaces it. A few changed lines take approximately 5 to 60 seconds for each package, because all unit tests of the package run one time first. A large file of a store takes some minutes.
+The first form includes uncommitted changes and new files. In both forms, survivors do not change the exit code, and there is no score to reach. Only [protected files](#protected-files) have a limit. The report for programs is in `reports/mutation/`, and the next run for the same package replaces it. A few changed lines take approximately 5 to 60 seconds for each package, because all unit tests of the package run one time first. A large file of a store takes some minutes.
 
 ### What to do with a survivor
 
@@ -107,6 +107,27 @@ Find the group of each survivor:
 - **No change in behavior.** No test can detect the mutant. Leave it, and give the reason. Example: `Buffer.from(storedBody, "")` for `Buffer.from(storedBody, "utf8")` in `stored-response.js`. Node.js reads an empty encoding as UTF-8.
 
 Do not change the source, and do not add a `Stryker disable` comment, only to remove a mutant. Do not write a test that repeats the implementation.
+
+### Protected files
+
+`scripts/mutation-survivor-limits.json` lists the files that decide which requests are the same operation and which response the client gets. The number of each file is its survivor limit.
+
+```bash
+# Mutate all lines of the protected files and compare the survivors with the limits
+pnpm test:mutation:protected
+```
+
+The command takes approximately two to three minutes. It fails if a file has more or fewer survivors than its limit. CI runs it for each pull request that changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file.
+
+- **More survivors.** Find the group of each survivor that you added. Add the missing test or remove the redundant code. If no test can detect the mutant, raise the limit in the same pull request and give the reason in its description.
+- **Fewer survivors.** Lower the limit to the number that the command gives. If you do not, a later change can add a survivor and pass.
+- **A mutant without a clear result.** The command shows the status and the reason. Run it again. If the result is the same, find the cause. Do not change the limit.
+
+Run the command again before you change a limit. A slow machine can turn a survivor into a timeout, and the command shows each timeout by the clock.
+
+A `Stryker disable` comment in a protected file is a failure. A mutant that no test can detect is part of the limit.
+
+Add a file to the list if a defect in it can give a client the wrong response, and if its unit tests need no server and no Bun. Run the command three times first, and add the file only if each run gives the same number. Give the new time of the CI job in the pull request. If you move code from a protected file to a new file, add the new file too.
 
 ### Limits
 

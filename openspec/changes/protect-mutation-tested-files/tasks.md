@@ -24,19 +24,19 @@ this branch on `main` before task 1.1.
 
 ## 2. Guide and rules
 
-- [ ] 2.1 Add protected files to `docs/testing.md`: the command, when to add a file, when to raise
+- [x] 2.1 Add protected files to `docs/testing.md`: the command, when to add a file, when to raise
       or lower a limit, a second run before a change to a limit, and the new file when code moves
       out of a protected file. Change the sentences that say that survivors never fail a run. Verify
       that `pnpm docs:build` passes.
-- [ ] 2.2 Add the command to `CONTRIBUTING.md` and `AGENTS.md`. Change the statement in `AGENTS.md`
+- [x] 2.2 Add the command to `CONTRIBUTING.md` and `AGENTS.md`. Change the statement in `AGENTS.md`
       that no CI job runs `pnpm test:mutation-script`. Verify that `git grep mutation` finds no
       statement that contradicts the spec.
-- [ ] 2.3 Change the Purpose in `openspec/specs/mutation-testing/spec.md`, which says "not as a
+- [x] 2.3 Change the Purpose in `openspec/specs/mutation-testing/spec.md`, which says "not as a
       gate". Verify with `openspec validate --specs --strict`.
 
 ## 3. CI
 
-- [ ] 3.1 Add the `mutation` output and the `mutation` job to `.github/workflows/ci.yml`, with a
+- [x] 3.1 Add the `mutation` output and the `mutation` job to `.github/workflows/ci.yml`, with a
       time limit and with `changes` as the only job in its `needs`. Add the job to `needs` and to
       the optional jobs of `ci`. Run the classification script locally for a pull request with code,
       a pull request with documentation only, and a call from `release.yml`. Verify that the output is true only for the first. Run
