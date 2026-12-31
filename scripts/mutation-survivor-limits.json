@@ -9,6 +9,6 @@
   "packages/frameworks/express/index.js": 2,
   "packages/frameworks/fastify/index.js": 1,
   "packages/frameworks/hono/index.js": 0,
-  "packages/stores/redis/index.js": 8,
-  "packages/stores/sqlite/index.js": 1
+  "packages/stores/redis/index.js": 2,
+  "packages/stores/sqlite/index.js": 0
 }
