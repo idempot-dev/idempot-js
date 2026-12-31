@@ -40,7 +40,7 @@ export function conflictErrorResponse(
 
   /** @type {ProblemDetails} */
   const response = {
-    type: `${SPEC_URL}#section-${status === 409 && isConcurrent ? "2.6" : "2.2"}`,
+    type: `${SPEC_URL}#section-${isConcurrent ? "2.6" : "2.2"}`,
     title: isConcurrent
       ? "A request is outstanding for this Idempotency-Key"
       : status === 409

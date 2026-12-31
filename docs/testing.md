@@ -105,7 +105,7 @@ The first form includes uncommitted changes and new files. In both forms, surviv
 Find the group of each survivor:
 
 - **Missing test.** The mutant changes behavior that a caller can observe. Add an assertion of that behavior. Example: `parseAcceptHeader` reads `q` only from the parameter with that name. The mutant that reads each parameter as `q` survived.
-- **Redundant code.** A condition or a value has no effect. Propose the removal, and give the reason. Example: `status === 409 && isConcurrent` in `problem-json.js`. The mutant without the comparison survived, because each concurrent conflict has the status 409.
+- **Redundant code.** A condition or a value has no effect. Propose the removal, and give the reason. Example: `problem-json.js` had the condition `status === 409 && isConcurrent`. The mutant without the comparison survived, because each concurrent conflict has the status 409.
 - **No change in behavior.** No test can detect the mutant. Leave it, and give the reason. Example: `Buffer.from(storedBody, "")` for `Buffer.from(storedBody, "utf8")` in `stored-response.js`. Node.js reads an empty encoding as UTF-8.
 
 Do not change the source, and do not add a `Stryker disable` comment, only to remove a mutant. Do not write a test that repeats the implementation.

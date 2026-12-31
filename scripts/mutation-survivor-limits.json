@@ -1,7 +1,7 @@
 {
   "packages/core/src/content-negotiation.js": 0,
   "packages/core/src/fingerprint.js": 2,
-  "packages/core/src/problem-json.js": 1,
+  "packages/core/src/problem-json.js": 0,
   "packages/core/src/request-flow.js": 1,
   "packages/core/src/request-identity.js": 0,
   "packages/core/src/stored-response.js": 1,
