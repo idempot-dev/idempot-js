@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import t from "tap";
 import mysql from "mysql2/promise";
-import { MysqlIdempotencyStore } from "../../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../../packages/stores/mysql/index.js";
 import { generateTableName, initMysqlSchema } from "./shared/mysql-helpers.js";
 import { createNodeMysqlStore, nodeMysqlOptions } from "./shared/mysql.js";
 

@@ -5,7 +5,7 @@ import t from "tap";
 import mysql2 from "mysql2";
 // The default ESM build of sinon does not fake node:timers, which mysql2 uses.
 import sinon from "sinon/lib/sinon.js";
-import { MysqlIdempotencyStore } from "../../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../../packages/stores/mysql/index.js";
 import { generateTableName } from "./shared/mysql-helpers.js";
 import { nodeMysqlOptions } from "./shared/mysql.js";
 

@@ -300,7 +300,7 @@ function createCommandRepository() {
     ".gitignore": "node_modules/\nreports/\n.stryker-tmp/\nstub.json\n",
     "package.json": '{ "type": "module" }',
     [CORE]: FIVE_LINES,
-    "packages/stores/mysql/node-mysql.js": FIVE_LINES,
+    "packages/stores/mysql/index.js": FIVE_LINES,
     ...Object.fromEntries(
       readdirSync(join(ROOT, "scripts"))
         .filter((name) => /^mutation-.*(?<!\.test)\.js$/.test(name))
@@ -387,7 +387,7 @@ test("command - exits with the code of a failed run, without a report", () => {
   const { status, stdout } = run(
     { STUB_CODE: "3" },
     CORE,
-    "packages/stores/mysql/node-mysql.js"
+    "packages/stores/mysql/index.js"
   );
 
   assert.match(stdout, /core: failed with code 3/);
@@ -406,7 +406,7 @@ test("command - gives no tap options to Stryker", () => {
 test("command - shows the note of a store without mutants", () => {
   const { run } = createCommandRepository();
 
-  const { stdout } = run({}, "packages/stores/mysql/node-mysql.js");
+  const { stdout } = run({}, "packages/stores/mysql/index.js");
 
   assert.match(stdout, /mysql: no mutants in scope/);
   assert.match(stdout, /mysql: .*integration tests did not run/);

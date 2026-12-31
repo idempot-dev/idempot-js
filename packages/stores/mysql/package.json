@@ -3,16 +3,16 @@
   "version": "1.0.0",
   "description": "MySQL storage backend for idempotency",
   "type": "module",
-  "main": "./node-mysql.js",
-  "types": "./types/node-mysql.d.ts",
+  "main": "./index.js",
+  "types": "./types/index.d.ts",
   "exports": {
     ".": {
-      "types": "./types/node-mysql.d.ts",
-      "import": "./node-mysql.js"
+      "types": "./types/index.d.ts",
+      "import": "./index.js"
     }
   },
   "files": [
-    "node-mysql.js",
+    "index.js",
     "types",
     "README.md",
     "LICENSE"

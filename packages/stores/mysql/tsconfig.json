@@ -4,5 +4,5 @@
     "rootDir": ".",
     "declarationDir": "types"
   },
-  "include": ["node-mysql.js"]
+  "include": ["index.js"]
 }

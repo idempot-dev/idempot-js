@@ -1,4 +1,4 @@
-import { MysqlIdempotencyStore } from "../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../packages/stores/mysql/index.js";
 import {
   createExpressApp,
   startServer,

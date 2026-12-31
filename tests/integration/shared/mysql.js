@@ -1,4 +1,4 @@
-import { MysqlIdempotencyStore } from "../../../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../../../packages/stores/mysql/index.js";
 import { readPort } from "./env.js";
 
 const MYSQL_PORT = readPort("MYSQL_PORT", 3307);

@@ -1,4 +1,4 @@
-import { MysqlIdempotencyStore } from "../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../packages/stores/mysql/index.js";
 import { createFastifyApp, send } from "./lib/fastify-harness.js";
 import { createE2EBenchmarkModule } from "./lib/e2e-module.js";
 

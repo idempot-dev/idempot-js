@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { idempotency } from "../packages/frameworks/hono/index.js";
-import { MysqlIdempotencyStore } from "../packages/stores/mysql/node-mysql.js";
+import { MysqlIdempotencyStore } from "../packages/stores/mysql/index.js";
 import { BASE_BODY, BASE_HEADERS } from "./lib/fixtures.js";
 import { createE2EBenchmarkModule } from "./lib/e2e-module.js";
 
