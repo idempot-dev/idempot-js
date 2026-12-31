@@ -46,12 +46,12 @@ this branch on `main` before task 1.1.
 
 ## 4. Integration checks
 
-- [ ] 4.1 Delete the test case `q=0.5;q=1` temporarily. Verify that `pnpm test:mutation:protected`
+- [x] 4.1 Delete the test case `q=0.5;q=1` temporarily. Verify that `pnpm test:mutation:protected`
       names the mutant and fails, and that
       `pnpm test:mutation packages/core/src/content-negotiation.js` exits with code 0.
-- [ ] 4.2 Raise one limit by one temporarily. Verify that the command fails and gives the correct
+- [x] 4.2 Raise one limit by one temporarily. Verify that the command fails and gives the correct
       limit.
-- [ ] 4.3 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
+- [x] 4.3 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
 
 ## Workflow follow-up
 
