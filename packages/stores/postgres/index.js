@@ -130,7 +130,7 @@ export class PostgresIdempotencyStore {
    * statement text prepared on the dedicated lookup clients.
    * @type {string}
    */
-  lookupSQL;
+  #lookupSql;
 
   /**
    * The schema setup in progress or done; null after a failed setup.
@@ -163,7 +163,7 @@ export class PostgresIdempotencyStore {
     this.#table = `${this.quotedSchemaIdentifier}.idempotency_records`;
     // Without "+ 0", PostgreSQL can read all expired records in each lookup
     // until it updates the statistics of the table.
-    this.lookupSQL = `WITH cleanup AS (
+    this.#lookupSql = `WITH cleanup AS (
          DELETE FROM ${this.#table}
          WHERE key IN (
            SELECT key FROM ${this.#table}
@@ -425,7 +425,7 @@ export class PostgresIdempotencyStore {
     // pool serves the identical SQL.
     const result = await this.#dedicated({
       name: "idempotency_lookup",
-      text: this.lookupSQL,
+      text: this.#lookupSql,
       values: [now, key, fingerprint],
       repeatable: true
     });
