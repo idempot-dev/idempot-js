@@ -19,10 +19,10 @@
 
 ## 2. Protected files
 
-- [ ] 2.1 Add the six files of `design.md` to `scripts/mutation-survivor-limits.json`. Verify that
+- [x] 2.1 Add the six files of `design.md` to `scripts/mutation-survivor-limits.json`. Verify that
       `pnpm test:mutation:protected frameworks` and `pnpm test:mutation:protected stores` exit with
       code 0 in three runs each, with 4 CPU threads.
-- [ ] 2.2 Update the text about protected files in `docs/testing.md`: the files that are protected,
+- [x] 2.2 Update the text about protected files in `docs/testing.md`: the files that are protected,
       the time of each folder and of the full run, the reasons that PostgreSQL, MySQL and Bun SQL are
       not protected, and the meaning of a survivor in a store with a fake client. Verify that
       `pnpm docs:build` passes.

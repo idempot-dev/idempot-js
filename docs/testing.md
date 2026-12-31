@@ -110,7 +110,15 @@ Do not change the source, and do not add a `Stryker disable` comment, only to re
 
 ### Protected files
 
-`scripts/mutation-survivor-limits.json` lists the files that decide which requests are the same operation and which response the client gets. The number of each file is its survivor limit.
+`scripts/mutation-survivor-limits.json` lists the files that decide which requests are the same operation and which response the client gets. The number of each file is its survivor limit. The list has:
+
+- `core`: six files of the request flow
+- `frameworks`: the Express, Fastify, Hono and Bun adapters
+- `stores`: the SQLite and Redis stores
+
+The PostgreSQL and MySQL stores are not in the list, because their runs take approximately 12 and 4 minutes. The Bun SQL store is not in the list, because only Bun can run its tests.
+
+The unit tests of the Redis store use a fake client. The integration tests can detect some of its survivors, but the limit includes them.
 
 ```bash
 # Mutate all lines of the protected files and compare the survivors with the limits
@@ -120,7 +128,7 @@ pnpm test:mutation:protected
 pnpm test:mutation:protected stores
 ```
 
-The command takes approximately two to three minutes. It fails if a file has more or fewer survivors than its limit. CI runs it for each pull request that changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file:
+The command takes two to three and a half minutes for each folder, and approximately nine minutes for all folders. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file:
 
 - After a change to core, run all folders. The tests of the adapters and the stores use core and its shared suites.
 - After a change to the SQLite store, run `stores` and `frameworks`. The tests of the adapters use this store.
