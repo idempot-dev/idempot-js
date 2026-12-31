@@ -142,7 +142,14 @@ const addRouteWithStringHook = (app, preHandler) => {
 };
 
 test("fastify - replays the bytes that were sent with an onSend hook that needs a string", async (t) => {
-  const { first, stored } = await replayRoute(t, addRouteWithStringHook);
+  const payloads = [];
+  const { first, stored } = await replayRoute(t, (app, preHandler) => {
+    app.addHook("onSend", async (_request, _reply, payload) => {
+      payloads.push(payload);
+    });
+    addRouteWithStringHook(app, preHandler);
+  });
+  t.strictSame(payloads, ['{"state":"draft"}', '{"state":"final"}']);
   t.equal(first.body.toString(), '{"state":"final"}');
   t.equal(stored.body, '{"state":"final"}');
 });
@@ -223,7 +230,14 @@ for (const [name, addHook] of Object.entries({
   "returns a stream that fails on a replay": (app) =>
     app.addHook("onSend", async (_request, reply, payload) =>
       reply.hasHeader("x-idempotent-replayed") ? failingStream() : payload
-    )
+    ),
+  "sets headers of the body on a replay": (app) =>
+    app.addHook("onSend", async (_request, reply) => {
+      if (reply.hasHeader("x-idempotent-replayed")) {
+        reply.header("transfer-encoding", "chunked");
+        reply.raw.setHeader("content-encoding", "br");
+      }
+    })
 })) {
   for (const status of [200, 500]) {
     test(`fastify - replays status ${status} with an onSend hook that ${name}`, async (t) => {
@@ -243,7 +257,12 @@ for (const [name, addHook] of Object.entries({
       await completed;
       const replay = await post(RACE_KEY, { "accept-encoding": "gzip" });
       t.equal(replay.headers["x-idempotent-replayed"], "true");
-      for (const header of ["content-type", "content-encoding"]) {
+      for (const header of [
+        "content-type",
+        "content-encoding",
+        "content-length",
+        "transfer-encoding"
+      ]) {
         t.equal(replay.headers[header], first.headers[header]);
       }
       t.equal(replay.status, status);
@@ -252,28 +271,37 @@ for (const [name, addHook] of Object.entries({
   }
 }
 
-test("fastify - an onSend hook that changes the status replaces a replay", async (t) => {
-  const { store, completed } = trackCompletion(
-    new SqliteIdempotencyStore({ path: ":memory:" })
-  );
-  const app = Fastify();
-  app.addHook("onSend", async (_request, reply, payload) => {
-    if (!reply.hasHeader("x-idempotent-replayed")) {
-      return payload;
-    }
-    reply.code(403).removeHeader("content-length");
-    return Readable.from(["not ", "allowed"]);
-  });
-  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
-  const { post, close } = injector(app);
-  t.teardown(close);
+for (const [name, createPayload] of [
+  ["a stream", () => Readable.from(["not ", "allowed"])],
+  ["a string", () => "not allowed"]
+]) {
+  test(`fastify - an onSend hook that changes the status and returns ${name} replaces a replay`, async (t) => {
+    const { store, completed } = trackCompletion(
+      new SqliteIdempotencyStore({ path: ":memory:" })
+    );
+    const app = Fastify();
+    app.addHook("onSend", async (_request, reply, payload) => {
+      if (!reply.hasHeader("x-idempotent-replayed")) {
+        return payload;
+      }
+      reply
+        .code(403)
+        .header("x-reason", "blocked")
+        .removeHeader("content-length");
+      return createPayload();
+    });
+    app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+    const { post, close } = injector(app);
+    t.teardown(close);
 
-  await post(RACE_KEY);
-  await completed;
-  const replay = await post(RACE_KEY);
-  t.equal(replay.status, 403);
-  t.equal(replay.body.toString(), "not allowed");
-});
+    await post(RACE_KEY);
+    await completed;
+    const replay = await post(RACE_KEY);
+    t.equal(replay.status, 403);
+    t.equal(replay.headers["x-reason"], "blocked");
+    t.equal(replay.body.toString(), "not allowed");
+  });
+}
 
 // Run shared adapter test suite
 test("fastify - scope gets the request with the properties of the application", async (t) => {
@@ -716,6 +744,14 @@ for (const [replacer, routeOptions] of [
         body.user = parts;
       }
     }
+  ],
+  [
+    "a hook that removes the stream of a file",
+    {
+      preValidation: async ({ body }) => {
+        delete body.file.file;
+      }
+    }
   ]
 ]) {
   for (const [scenario, change, status] of [
@@ -737,14 +773,33 @@ for (const [replacer, routeOptions] of [
   }
 }
 
-for (const attachFieldsToBody of ["keyValues", true]) {
-  test(`fastify - a multipart JSON field of null with attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
-    const { store } = createRecordingStore();
-    const app = Fastify();
-    t.teardown(() => app.close());
-    await app.register(multipart, { attachFieldsToBody });
-    app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+test("fastify - multipart forms with different dates from a hook are different", async (t) => {
+  const { post, completed } = await createMultipartApp(t, true, {
+    preValidation: async (request) => {
+      request.body = { date: new Date(request.body.name.value) };
+    }
+  });
 
+  t.equal((await post({ ...FORM, name: "2026-01-01" })).statusCode, 200);
+  await completed;
+  t.equal((await post({ ...FORM, name: "2026-01-02" })).statusCode, 422);
+});
+
+/**
+ * Make an app that accepts a multipart form with one JSON field.
+ * @returns {Promise<{post: (value: unknown) => Promise<number>, completed: Promise<void>}>}
+ *   `post` sends the value of the field and gives the status.
+ */
+async function createJsonFieldApp(t, attachFieldsToBody) {
+  const { store, completed } = trackCompletion(
+    new SqliteIdempotencyStore({ path: ":memory:" })
+  );
+  const app = Fastify();
+  t.teardown(() => app.close());
+  await app.register(multipart, { attachFieldsToBody });
+  app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+
+  const post = async (value) => {
     const response = await app.inject({
       method: "POST",
       url: "/test",
@@ -757,52 +812,52 @@ for (const attachFieldsToBody of ["keyValues", true]) {
         'Content-Disposition: form-data; name="data"',
         "Content-Type: application/json",
         "",
-        "null",
+        JSON.stringify(value),
         "--x--",
         ""
       ].join("\r\n")
     });
-
-    t.equal(response.statusCode, 200);
-  });
+    return response.statusCode;
+  };
+  return { post, completed };
 }
 
+// The properties that identify a field of @fastify/multipart.
+const FIELD_PROPERTIES = {
+  fieldname: "data",
+  fieldnameTruncated: true,
+  valueTruncated: true
+};
+
 for (const attachFieldsToBody of ["keyValues", true]) {
-  test(`fastify - multipart JSON with the property names of a part and attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
-    const { store, completed } = trackCompletion(
-      new SqliteIdempotencyStore({ path: ":memory:" })
-    );
-    const app = Fastify();
-    t.teardown(() => app.close());
-    await app.register(multipart, { attachFieldsToBody });
-    app.post("/test", { preHandler: idempotency({ store }) }, async () => "ok");
+  test(`fastify - a multipart JSON field of null with attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
+    const { post } = await createJsonFieldApp(t, attachFieldsToBody);
 
-    const post = async (fieldValue) => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/test",
-        headers: {
-          "content-type": "multipart/form-data; boundary=x",
-          "idempotency-key": RACE_KEY
-        },
-        payload: [
-          "--x",
-          'Content-Disposition: form-data; name="data"',
-          "Content-Type: application/json",
-          "",
-          JSON.stringify({ fieldnameTruncated: true, ...fieldValue }),
-          "--x--",
-          ""
-        ].join("\r\n")
-      });
-      return response.statusCode;
-    };
-
-    t.equal(await post({ fields: "a", file: "a" }), 200);
-    await completed;
-    t.equal(await post({ fields: "a", file: "b" }), 422);
-    t.equal(await post({ fields: "b", file: "a" }), 422);
+    t.equal(await post(null), 200);
   });
+
+  test(`fastify - a multipart JSON array is not the same as an object with attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
+    const { post, completed } = await createJsonFieldApp(t, attachFieldsToBody);
+
+    t.equal(await post(["a"]), 200);
+    await completed;
+    t.equal(await post({ 0: "a" }), 422);
+  });
+
+  for (const missing of Object.keys(FIELD_PROPERTIES)) {
+    test(`fastify - multipart JSON with the property names of a part except ${missing} and attachFieldsToBody ${attachFieldsToBody}`, async (t) => {
+      const { post, completed } = await createJsonFieldApp(
+        t,
+        attachFieldsToBody
+      );
+      const { [missing]: _, ...properties } = FIELD_PROPERTIES;
+
+      t.equal(await post({ ...properties, fields: "a", file: "a" }), 200);
+      await completed;
+      t.equal(await post({ ...properties, fields: "a", file: "b" }), 422);
+      t.equal(await post({ ...properties, fields: "b", file: "a" }), 422);
+    });
+  }
 }
 
 test("fastify - a truncated multipart file is not the same as a complete file", async (t) => {
@@ -906,8 +961,10 @@ for (const { hook, statuses, warningCount } of [
     await completed;
     t.same([first, await post({ b: 2 })], statuses);
 
-    t.equal(warnings().length, warningCount);
-    for (const { args } of warnings()) {
+    // Each call of `warnings` removes the calls that it returns.
+    const logged = warnings();
+    t.equal(logged.length, warningCount);
+    for (const { args } of logged) {
       t.match(args[0], "/frameworks/fastify#hook-order");
       t.same(args[1], { contentType: "application/json" });
     }

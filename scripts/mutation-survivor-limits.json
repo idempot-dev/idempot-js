@@ -7,7 +7,7 @@
   "packages/core/src/stored-response.js": 1,
   "packages/frameworks/bun/index.js": 0,
   "packages/frameworks/express/index.js": 3,
-  "packages/frameworks/fastify/index.js": 18,
+  "packages/frameworks/fastify/index.js": 1,
   "packages/frameworks/hono/index.js": 0,
   "packages/stores/redis/index.js": 8,
   "packages/stores/sqlite/index.js": 1
