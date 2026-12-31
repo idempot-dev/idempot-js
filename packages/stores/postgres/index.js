@@ -38,7 +38,7 @@ const quoteLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
  * @property {import("pg").PoolConfig} [connection] - Connection pool options (passed to pg.Pool).
  *   Top-level options take precedence.
  * @property {string} [schema="public"] - Database schema for the idempotency table
- * @property {number} [preparedPoolSize=2] - Dedicated prepared-statement clients for lookups
+ * @property {number} [preparedPoolSize=2] - Dedicated clients for the prepared statements
  *   (store-owned pools only; 0 falls back to pool.query). User-provided pools always use
  *   pool.query.
  * @property {import("pg").Pool} [pool] - Optional pre-configured pool (for testing)
@@ -116,10 +116,10 @@ export class PostgresIdempotencyStore {
   #table;
 
   /**
-   * Dedicated prepared-statement clients for the lookup (null when the
-   * store does not own its pool). An owned pool always holds a
-   * PreparedStatementPool; preparedPoolSize 0 makes it empty, so every lookup
-   * falls back to the regular pool.
+   * Dedicated clients for the prepared statements of lookup, startProcessing
+   * and complete (null when the store does not own its pool). An owned pool
+   * always holds a PreparedStatementPool; preparedPoolSize 0 makes it empty, so
+   * every statement falls back to the regular pool.
    * @type {PreparedStatementPool | null}
    */
   preparedPool;
@@ -127,7 +127,7 @@ export class PostgresIdempotencyStore {
   /**
    * The lookup statement: a data-modifying CTE that purges up to 10
    * expired rows before the guarded OR-SELECT. Built once: also the
-   * statement text prepared on the dedicated lookup clients.
+   * statement text prepared on the dedicated clients.
    * @type {string}
    */
   #lookupSql;
