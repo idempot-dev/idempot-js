@@ -9,3 +9,5 @@ docs/.vitepress
 bench/results.md
 .pi/
 .auto/
+.agents/
+.aposd/
