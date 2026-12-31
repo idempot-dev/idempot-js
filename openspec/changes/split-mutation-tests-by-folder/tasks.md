@@ -38,15 +38,16 @@
 
 ## 4. Integration checks
 
-- [ ] 4.1 Remove one assertion from the tests of the Express adapter temporarily, so that a mutant
+- [x] 4.1 Remove one assertion from the tests of the Express adapter temporarily, so that a mutant
       survives. Verify that the command fails for `frameworks`, names the mutant, and exits with code
       0 for `stores`.
-- [ ] 4.2 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
+- [x] 4.2 Run `pnpm test:container:exec pnpm verify` one time on the last commit.
 
 ## Workflow follow-up
 
 - On the draft pull request, make sure that three mutation jobs run at the same time, and record
   the time of each job in the description.
-- After the merge, make sure that the `Release` job on `main` ran and was not skipped.
+- After the merge, make sure that the next scheduled or manual run of the release workflow does not skip
+  the `Release` job. A push to `main` skips it by design.
 - Propose a separate change for the survivors of the Fastify adapter.
 - Archive the change in this worktree after the pull request requirements are satisfied.
