@@ -571,8 +571,10 @@ for (const { order, middlewareFirst, contentType, statuses, warningCount } of [
     await completed;
     t.same([first, await post('{"b":2}')], statuses);
 
-    t.equal(warnings().length, warningCount);
-    for (const { args } of warnings()) {
+    // Each call of `warnings` removes the calls that it returns.
+    const logged = warnings();
+    t.equal(logged.length, warningCount);
+    for (const { args } of logged) {
       t.match(args[0], "/frameworks/express#middleware-order");
       t.same(args[1], { contentType });
     }
