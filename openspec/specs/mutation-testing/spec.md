@@ -147,10 +147,10 @@ run, and after an interruption with `SIGINT` or `SIGTERM`.
 
 ### Requirement: Mutation tests are not a gate
 
-The git hooks and `pnpm verify` MUST NOT run mutation tests. CI MUST run the command for protected
-files when a pull request changes more than documentation, and MUST fail if that command fails. The
-result MUST NOT stop a release from `main`. CI MUST NOT run mutation tests of other files or require
-a mutation score for them.
+The git hooks and `pnpm verify` MUST NOT run mutation tests. CI MUST test all protected files
+when a pull request changes more than documentation, with one job for each folder in `packages/`, and
+MUST fail if one of these jobs fails. The result MUST NOT stop a release from `main`. CI MUST NOT run
+mutation tests of other files or require a mutation score for them.
 
 #### Scenario: Survivors on a branch
 
@@ -175,6 +175,13 @@ a mutation score for them.
 - **GIVEN** a limit on `main` that does not match the number of survivors
 - **WHEN** the release workflow runs
 - **THEN** no mutation test runs, and the limit does not stop the release
+
+#### Scenario: Failure in one folder
+
+- **GIVEN** a pull request that adds a survivor to a protected adapter
+- **WHEN** CI runs
+- **THEN** the job for `frameworks` fails, the jobs for `core` and `stores` run to their end, and the
+  required check fails
 
 ### Requirement: Instructions define how to handle survivors
 
@@ -273,8 +280,8 @@ each file, and the location of each timeout that depends on the clock.
 ### Requirement: Each protected file is tested
 
 The command for protected files MUST exit with a code other than 0 if it cannot test a file of the
-list, or if a comment makes Stryker ignore a mutant of the file. It MUST name the file and the
-reason.
+list in the selected folder, or if a comment makes Stryker ignore a mutant of the file. Without a
+folder, this applies to each file of the list. It MUST name the file and the reason.
 
 #### Scenario: File is absent
 
@@ -306,6 +313,18 @@ reason.
 - **WHEN** the command for protected files runs
 - **THEN** it names the file, tests no mutant, and exits with a code other than 0
 
+#### Scenario: File outside the folders of packages
+
+- **GIVEN** a list with a file that is not in a folder in `packages/`
+- **WHEN** the command for protected files runs for one folder
+- **THEN** it names the file, tests no mutant, and exits with a code other than 0
+
+#### Scenario: Folder without a CI job
+
+- **GIVEN** a package in a new folder in `packages/`, and no mutation job of CI that tests this folder
+- **WHEN** the tests of the mutation scripts run
+- **THEN** they fail and name the folder
+
 ### Requirement: The list of protected files can be empty
 
 With an empty list, the command for protected files MUST state that no file is protected, MUST exit
@@ -316,3 +335,53 @@ with code 0, and MUST NOT mutate other files.
 - **GIVEN** an empty list, and a branch that changes package source
 - **WHEN** the command for protected files runs
 - **THEN** it states that no file is protected, tests no mutant, and exits with code 0
+
+### Requirement: Protected files can be tested by folder
+
+The command for protected files MUST accept the name of one folder in `packages/`, and MUST then
+mutate only the protected files in that folder. Without a name, it MUST mutate all protected files.
+With the name of a folder that has no package, or with more than one name, it MUST exit with a code
+other than 0.
+
+#### Scenario: One folder
+
+- **GIVEN** protected files in core and in a store
+- **WHEN** the command for protected files runs for `stores`
+- **THEN** it mutates only the file of the store, and a different number of survivors in the file of
+  core does not change the exit code
+
+#### Scenario: All folders
+
+- **GIVEN** protected files in core and in a store
+- **WHEN** the command for protected files runs without a name
+- **THEN** it mutates both files
+
+#### Scenario: Folder without a protected file
+
+- **GIVEN** a list with files of core only
+- **WHEN** the command for protected files runs for `stores`
+- **THEN** it states that no file in the folder is protected, tests no mutant, and exits with code 0
+
+#### Scenario: Name that is not a folder
+
+- **WHEN** the command for protected files runs for `store`
+- **THEN** it names the argument and the folders, tests no mutant, and exits with a code other than
+  0, also if the list is empty
+
+#### Scenario: List that is not valid in a different folder
+
+- **GIVEN** a list in which a file of core is absent or has a limit that is not valid
+- **WHEN** the command for protected files runs for `stores`
+- **THEN** it names the file of core, tests no mutant, and exits with a code other than 0
+
+#### Scenario: Skipped package in a different folder
+
+- **GIVEN** a list with a file of core and a file of the Bun SQL store, which only Bun can test
+- **WHEN** the command for protected files runs for `core`, and then for `stores`
+- **THEN** only the run for `stores` names the file of the Bun SQL store and fails because of it
+
+#### Scenario: Protected store with a fake client
+
+- **GIVEN** a protected file of the Redis store
+- **WHEN** the command for protected files prints the result of that store
+- **THEN** it states that the integration tests did not run and can detect more faults
