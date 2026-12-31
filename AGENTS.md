@@ -20,8 +20,8 @@ Lint, types, dead code, package boundaries, complexity, commit messages and 100%
 - After a rebase or an autosquash, run `git rebase --exec "pnpm check && pnpm test:unit && pnpm check:types" origin/main`. Git does not run the pre-commit hook on the commits that it rewrites
 - Run the full `verify` on each commit only if the commits change a shared interface in steps, for example one adapter in each commit
 - To find uncovered lines, run `pnpm test:container:exec pnpm test:coverage`
-- Before you hand off a branch that changes the source of a package, run `pnpm test:mutation` one time. Report each survivor and its group from [Mutation Tests](docs/testing.md#mutation-tests). Survivors do not block the handoff, except in [protected files](docs/testing.md#protected-files). Do not change the source or add an ignore comment only to remove a mutant
-- If you change a package that has a file in `scripts/mutation-survivor-limits.json`, run `pnpm test:mutation:protected <folder>` before you push, with `core`, `frameworks` or `stores`. After a change to core, omit the folder. After a change to the SQLite store, run `stores` and `frameworks`. CI requires it, but no hook or `pnpm verify` runs it. If you raise a limit, give the reason in the handoff
+- Do not run the mutation tests before each push or handoff. CI runs `pnpm test:mutation:protected` on each pull request that changes more than documentation. If the CI job of a folder fails, run `pnpm test:mutation:protected <folder>`, with `core`, `frameworks` or `stores`, and follow [Protected files](docs/testing.md#protected-files). Also run it before you change a survivor limit. If you raise a limit, give the reason in the handoff
+- `pnpm test:mutation` is optional. It shows the survivors in the changed lines, also in files without a limit. Do not change the source or add an ignore comment only to remove a mutant
 - If you change `scripts/mutation-*.js` or `scripts/link-mutation-sandbox.js`, run `pnpm test:mutation-script`. CI runs it, but no hook or `pnpm verify` does
 - If you change `bench/`, run `pnpm bench:smoke`. No hook, `pnpm verify` or CI job runs it
 - Never use `--no-verify`
