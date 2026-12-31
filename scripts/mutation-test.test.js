@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { findScope, PACKAGES } from "./mutation-scope.js";
+import { findScope, FOLDERS, PACKAGES } from "./mutation-scope.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = "packages/core/src/a.js";
@@ -884,5 +884,21 @@ test("link step - links workspace packages to the sandbox", () => {
   assert.equal(
     realpathSync(join(linked, "@scope/scoped")),
     join(installed, "scoped")
+  );
+});
+
+test("CI - tests each folder of packages in a mutation job", () => {
+  const workflow = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const [job] = /^ {2}mutation:\n(?:(?: {3,}.*)?\n)+/m.exec(workflow) ?? [];
+  assert.ok(job, "ci.yml has no mutation job");
+
+  // The matrix has no other key, because `exclude` can remove a folder.
+  const [, folders] =
+    /^ {6}matrix:\n {8}folder: \[(.*)\]\n {4}\S/m.exec(job) ?? [];
+  assert.ok(folders, "the matrix is not only a list of folders in one line");
+  assert.deepEqual(folders.split(", ").sort(), [...FOLDERS].sort());
+  assert.match(
+    job,
+    /^ {8}run: pnpm run test:mutation:protected \$\{\{ matrix\.folder \}\}$/m
   );
 });
