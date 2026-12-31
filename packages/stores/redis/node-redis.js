@@ -119,7 +119,7 @@ export class RedisIdempotencyStore {
       throw new Error("Redis returned no lookup results");
     }
 
-    const [[keyError, byKeyJson], [fingerprintError, fpKeyJson]] =
+    const [[keyError, byKeyJson], [fingerprintError, indexedKey]] =
       /** @type {[[Error | null, string | null], [Error | null, string | null]]} */ (
         results
       );
@@ -135,8 +135,8 @@ export class RedisIdempotencyStore {
 
     // If fingerprint found, fetch that record
     let byFingerprint = null;
-    if (fpKeyJson) {
-      const recordJson = await this.client.get(this.#recordKey(fpKeyJson));
+    if (indexedKey) {
+      const recordJson = await this.client.get(this.#recordKey(indexedKey));
       const record = recordJson ? JSON.parse(recordJson) : null;
       if (record?.fingerprint === fingerprint) {
         byFingerprint = record;
