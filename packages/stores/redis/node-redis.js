@@ -72,7 +72,9 @@ export class RedisIdempotencyStore {
   prefix;
 
   /**
+   * Create a store that uses the given client. `close` also closes the client.
    * @param {RedisIdempotencyStoreOptions} options
+   * @throws {Error} If `client` is missing
    */
   constructor(options) {
     if (!options?.client) {
