@@ -423,7 +423,7 @@ export class PostgresIdempotencyStore {
     // statement prepared server-side (named statements are per session);
     // until a dedicated client is ready, or when one failed, the regular
     // pool serves the identical SQL.
-    const result = await this.#dedicated({
+    const result = await this.#runStatement({
       name: "idempotency_lookup",
       text: this.#lookupSql,
       values: [now, key, fingerprint],
@@ -445,7 +445,7 @@ export class PostgresIdempotencyStore {
    * @param {{name: string, text: string, values: any[], repeatable?: boolean}} statement
    * @returns {Promise<{rows: any[], rowCount?: number}>}
    */
-  async #dedicated(statement) {
+  async #runStatement(statement) {
     const prepared = this.preparedPool
       ? await this.preparedPool.query(statement)
       : null;
@@ -474,7 +474,7 @@ export class PostgresIdempotencyStore {
     // expiry succeeds even when the purge batch has not reached the row
     // yet. The expiry predicate matches the lookup guard exactly, so every
     // row lookup hides is reclaimable.
-    const reclaimed = await this.#dedicated({
+    const reclaimed = await this.#runStatement({
       name: "idempotency_reclaim",
       text: `UPDATE ${this.#table}
        SET fingerprint = $2, status = 'processing', expires_at = $3,
@@ -487,7 +487,7 @@ export class PostgresIdempotencyStore {
     }
 
     try {
-      await this.#dedicated({
+      await this.#runStatement({
         name: "idempotency_insert",
         text: `INSERT INTO ${this.#table} (key, fingerprint, status, expires_at)
        VALUES ($1, $2, 'processing', $3)`,
@@ -510,7 +510,7 @@ export class PostgresIdempotencyStore {
   async complete(key, response, claimed) {
     await this.#ensureSchema();
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
-    const result = await this.#dedicated({
+    const result = await this.#runStatement({
       name: "idempotency_update",
       text: `UPDATE ${this.#table}
        SET status = 'complete',
