@@ -299,22 +299,30 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
   storeTest(
     "a claim holds the key only for lockTtlMs",
     async (store, key, fingerprint) => {
-      await claimKey(store, key, fingerprint, 1000);
-      await assert.rejects(claimKey(store, key, fingerprint, 1000), {
+      const shortKey = `short-${key}`;
+      await claimKey(store, key, fingerprint, TTL_MS);
+      await claimKey(store, shortKey, fingerprint, 1);
+      await sleep(expiryDelayMs);
+      await assert.rejects(claimKey(store, key, fingerprint, TTL_MS), {
         name: "IdempotencyKeyExistsError"
       });
-      await sleep(1000 + expiryDelayMs);
-      await assertOneClaimWins(store, key, fingerprint);
+      await assertOneClaimWins(store, shortKey, fingerprint);
     }
   );
 
   storeTest(
     "a completed record stays for ttlMs after the completion",
     async (store, key, fingerprint) => {
-      const claim = await claimKey(store, key, fingerprint, 1000);
       const start = Date.now();
-      await store.complete(key, response, { claim, ttlMs: TTL_MS });
-      await sleep(1000 + expiryDelayMs);
+      // The completion must run before the lock ends.
+      const clock = sinon.useFakeTimers({ now: start, toFake: ["Date"] });
+      try {
+        const claim = await claimKey(store, key, fingerprint, 1);
+        await store.complete(key, response, { claim, ttlMs: TTL_MS });
+      } finally {
+        clock.restore();
+      }
+      await sleep(expiryDelayMs);
 
       const { byKey } = await store.lookup(key, fingerprint);
       assert.equal(byKey.status, "complete");
