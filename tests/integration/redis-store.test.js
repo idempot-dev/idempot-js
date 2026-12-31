@@ -4,7 +4,7 @@ import {
   IdempotencyClaimLostError,
   IdempotencyKeyExistsError
 } from "@idempot/core";
-import { RedisIdempotencyStore } from "../../packages/stores/redis/node-redis.js";
+import { RedisIdempotencyStore } from "../../packages/stores/redis/index.js";
 import { cleanupRedis, createRedisStore } from "./shared/redis.js";
 import { createRedisReplyProxy } from "./shared/redis-reply-proxy.js";
 

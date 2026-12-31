@@ -4,5 +4,5 @@
     "rootDir": ".",
     "declarationDir": "types"
   },
-  "include": ["node-redis.js"]
+  "include": ["index.js"]
 }
