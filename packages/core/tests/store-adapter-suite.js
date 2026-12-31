@@ -270,7 +270,10 @@ export function runStoreTests({
 }
 
 const TTL_MS = 60000;
-const claimLost = { name: "IdempotencyClaimLostError" };
+const claimLost = {
+  name: "IdempotencyClaimLostError",
+  message: /^Claim lost for key: ./
+};
 
 /**
  * Test the calls that give `lockTtlMs` and a claim.

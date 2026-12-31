@@ -144,7 +144,7 @@ test("RedisIdempotencyStore - claim script receives two keys, a raw pointer, and
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client, prefix: "custom:" });
 
-  await store.startProcessing("test-key", "test-fp", 1501);
+  await store.startProcessing("test-key", "test-fp", 1001);
 
   const args = client.eval.firstCall?.args;
   t.same(args?.slice(1, 4), [
@@ -153,6 +153,20 @@ test("RedisIdempotencyStore - claim script receives two keys, a raw pointer, and
     "fingerprint:custom:test-fp"
   ]);
   t.same(args?.slice(5), ["test-key", 2]);
+});
+
+test("RedisIdempotencyStore - completion script receives the time to live of the response in seconds", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const claim = await store.startProcessing("test-key", "test-fp", 60000);
+
+  await store.complete(
+    "test-key",
+    { status: 200, headers: {}, body: "test" },
+    { claim, ttlMs: 1001 }
+  );
+
+  t.equal(client.eval.lastCall.args.at(-1), 2);
 });
 
 test("RedisIdempotencyStore - claim script rejects an unexpected reply as an infrastructure error", async (t) => {
@@ -164,7 +178,7 @@ test("RedisIdempotencyStore - claim script rejects an unexpected reply as an inf
     .startProcessing("test-key", "test-fp", 60000)
     .catch((error) => error);
 
-  t.type(error, Error);
+  t.match(error, { message: "Unexpected Redis claim reply" });
   t.notOk(error instanceof IdempotencyKeyExistsError);
 });
 
@@ -218,7 +232,7 @@ test("RedisIdempotencyStore - completion script rejects an unexpected reply as a
     )
     .catch((error) => error);
 
-  t.type(error, Error);
+  t.match(error, { message: "Unexpected Redis completion reply" });
   t.notOk(error instanceof IdempotencyClaimLostError);
 });
 
@@ -237,26 +251,31 @@ test("RedisIdempotencyStore - a saved response creates a missing fingerprint ent
   t.equal(await client.get("fingerprint:test-fp"), "test-key");
 });
 
-test("RedisIdempotencyStore - complete throws when TTL is expired", async (t) => {
+// Redis gives 0 for a record in its last half second, and refuses to write a
+// record with that time to live.
+for (const ttl of [-2, 0]) {
+  test(`RedisIdempotencyStore - complete throws when the TTL is ${ttl}`, async (t) => {
+    const client = createFakeRedisClient();
+    const store = new RedisIdempotencyStore({ client });
+    await store.startProcessing("test-key", "test-fp", 60000);
+    client.ttl = sinon.fake.resolves(ttl);
+
+    await t.rejects(
+      store.complete("test-key", { status: 200, headers: {}, body: "test" }),
+      /expired/
+    );
+  });
+}
+
+test("RedisIdempotencyStore - lookup ignores a fingerprint entry of an earlier record", async (t) => {
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("key-1", "fp-1", 60000);
+  await client.del("idempotency:key-1");
+  await store.startProcessing("key-1", "fp-2", 60000);
 
-  await store.startProcessing("test-key", "test-fp", 60000);
-
-  sinon.replace(client, "ttl", sinon.fake.resolves(-2));
-  t.teardown(() => sinon.restore());
-
-  try {
-    await store.complete("test-key", {
-      status: 200,
-      headers: {},
-      body: "test"
-    });
-    t.fail("should have thrown");
-  } catch (err) {
-    t.match(err.message, /expired/i, "should throw error for expired record");
-  }
-  t.end();
+  t.equal(await client.get("fingerprint:fp-1"), "key-1");
+  t.equal((await store.lookup("key-2", "fp-1")).byFingerprint, null);
 });
 
 test("RedisIdempotencyStore - lookup handles deleted fingerprint record", async (t) => {
