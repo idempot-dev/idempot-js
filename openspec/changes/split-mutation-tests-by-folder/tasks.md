@@ -29,7 +29,7 @@
 
 ## 3. CI
 
-- [ ] 3.1 Add a failing test that compares the matrix of the job `mutation` with the folders of
+- [x] 3.1 Add a failing test that compares the matrix of the job `mutation` with the folders of
       the packages. Then add the matrix with `fail-fast: false`, the name of the folder in the job
       name, and the folder in the command. Verify that the test passes, that it fails for a matrix
       without `stores`, and that `zizmor` reports nothing. Run the `jq` expression of `ci` locally
