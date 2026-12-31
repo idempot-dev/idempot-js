@@ -40,5 +40,7 @@ runStoreTests({
   name: "redis",
   test: t.test.bind(t),
   keepsExpired: false,
+  // Redis rounds a time to live up to one second.
+  expiryDelayMs: 1100,
   createStore: async () => (await createRedisStore()).store
 });

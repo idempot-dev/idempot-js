@@ -43,6 +43,8 @@ runStoreTests({
   name: "redis-unit",
   test,
   keepsExpired: false,
+  // Redis rounds a time to live up to one second.
+  expiryDelayMs: 1100,
   createStore: () => {
     const client = createFakeRedisClient();
     return new RedisIdempotencyStore({ client });
