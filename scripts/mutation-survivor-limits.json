@@ -4,5 +4,11 @@
   "packages/core/src/problem-json.js": 3,
   "packages/core/src/request-flow.js": 3,
   "packages/core/src/request-identity.js": 0,
-  "packages/core/src/stored-response.js": 1
+  "packages/core/src/stored-response.js": 1,
+  "packages/frameworks/bun/index.js": 0,
+  "packages/frameworks/express/index.js": 3,
+  "packages/frameworks/fastify/index.js": 18,
+  "packages/frameworks/hono/index.js": 0,
+  "packages/stores/redis/node-redis.js": 8,
+  "packages/stores/sqlite/index.js": 1
 }
