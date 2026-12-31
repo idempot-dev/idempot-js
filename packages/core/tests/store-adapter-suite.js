@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import sinon from "sinon";
 import { generateFingerprint } from "../src/index.js";
 import { createRequestFlow } from "../src/request-flow.js";
 
@@ -415,9 +416,11 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
     async (store, key, fingerprint) => {
       const claim = await claimKey(store, key, fingerprint, 1);
       await sleep(expiryDelayMs);
-      const { now } = Date;
       // A handler can finish more than a second after its lock ended.
-      Date.now = () => now() + 1100;
+      const clock = sinon.useFakeTimers({
+        now: Date.now() + 1100,
+        toFake: ["Date"]
+      });
       try {
         const completion = store.complete(key, response, {
           claim,
@@ -427,7 +430,7 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
           ? completion
           : assert.rejects(completion, claimLost));
       } finally {
-        Date.now = now;
+        clock.restore();
       }
 
       const { byKey } = await store.lookup(key, fingerprint);
