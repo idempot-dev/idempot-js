@@ -30,6 +30,14 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = "packages/core/src/a.js";
 const FIVE_LINES = "one\ntwo\nthree\nfour\nfive\n";
 
+// A git hook and `git rebase --exec` can set GIT_DIR. Git then ignores the
+// working directory, and the tests change the repository of the developer.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith("GIT_")) {
+    delete process.env[name];
+  }
+}
+
 const directories = [];
 after(() => {
   for (const directory of directories) {
@@ -166,6 +174,37 @@ test("scope - does not depend on the diff options of the user", (t) => {
   assert.deepEqual(patterns(findScope(root)), {
     "packages/core": [`${file}:1-1`, `${file}:4-4`]
   });
+});
+
+test("setup - does not change the repository that runs the tests", () => {
+  const { root, git } = createRepository({ [CORE]: FIVE_LINES });
+  git("config", "user.name", "owner");
+  const state = () => [
+    readFileSync(join(root, ".git/config"), "utf8"),
+    git("for-each-ref").toString()
+  ];
+  const before = state();
+
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    [
+      "--test-name-pattern",
+      "scope - has committed",
+      fileURLToPath(import.meta.url)
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_DIR: join(root, ".git"),
+        GIT_INDEX_FILE: join(root, ".git/index"),
+        NODE_TEST_CONTEXT: undefined
+      }
+    }
+  );
+
+  assert.deepEqual(state(), before);
+  assert.equal(status, 0, stdout);
 });
 
 test("scope - does not have files that git ignores", () => {
