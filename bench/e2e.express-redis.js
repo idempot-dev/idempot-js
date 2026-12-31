@@ -1,5 +1,5 @@
 import { Redis } from "ioredis";
-import { RedisIdempotencyStore } from "../packages/stores/redis/node-redis.js";
+import { RedisIdempotencyStore } from "../packages/stores/redis/index.js";
 import {
   createExpressApp,
   startServer,

@@ -76,13 +76,8 @@ test("store packages structure exists", async (t) => {
       existsSync(join(storeDir, "package.json")),
       `packages/stores/${store}/package.json exists`
     );
-    // redis uses node-redis.js, mysql uses node-mysql.js, others use index.js
-    const mainFile =
-      store === "redis"
-        ? "node-redis.js"
-        : store === "mysql"
-          ? "node-mysql.js"
-          : "index.js";
+    // mysql uses node-mysql.js, others use index.js
+    const mainFile = store === "mysql" ? "node-mysql.js" : "index.js";
     t.ok(
       existsSync(join(storeDir, mainFile)),
       `packages/stores/${store}/${mainFile} exists`

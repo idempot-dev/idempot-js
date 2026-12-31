@@ -1,5 +1,5 @@
 import { Redis } from "ioredis";
-import { RedisIdempotencyStore } from "../packages/stores/redis/node-redis.js";
+import { RedisIdempotencyStore } from "../packages/stores/redis/index.js";
 import { createHandler, send } from "./lib/bun-harness.js";
 import { createE2EBenchmarkModule } from "./lib/e2e-module.js";
 

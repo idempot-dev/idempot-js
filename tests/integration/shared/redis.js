@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import { ulid } from "ulid";
-import { RedisIdempotencyStore } from "../../../packages/stores/redis/node-redis.js";
+import { RedisIdempotencyStore } from "../../../packages/stores/redis/index.js";
 import { readPort } from "./env.js";
 
 export const REDIS_PORT = readPort("REDIS_PORT", 6379);
