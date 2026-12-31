@@ -361,9 +361,7 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
     "completions in the same millisecond keep the first response",
     async (store, key, fingerprint) => {
       const { late, current } = await claimTwice(store, key, fingerprint);
-      const { now } = Date;
-      const time = now();
-      Date.now = () => time;
+      const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
       try {
         await store.complete(key, response, { claim: current, ttlMs: TTL_MS });
         // Some stores cannot tell this call from a repeat, so it can succeed.
@@ -371,7 +369,7 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
           .complete(key, lateResponse, { claim: late, ttlMs: TTL_MS })
           .catch((error) => assert.equal(error.name, claimLost.name));
       } finally {
-        Date.now = now;
+        clock.restore();
       }
 
       const { byKey } = await store.lookup(key, fingerprint);
@@ -382,16 +380,14 @@ function runClaimTests(storeTest, keepsExpired, expiryDelayMs) {
   storeTest(
     "the same completion succeeds again in the same millisecond",
     async (store, key, fingerprint) => {
-      const { now } = Date;
-      const time = now();
-      Date.now = () => time;
+      const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
       try {
         // The record then has the same expiry time before and after the call.
         const claim = await claimKey(store, key, fingerprint, TTL_MS);
         await store.complete(key, response, { claim, ttlMs: TTL_MS });
         await store.complete(key, response, { claim, ttlMs: TTL_MS });
       } finally {
-        Date.now = now;
+        clock.restore();
       }
 
       const { byKey } = await store.lookup(key, fingerprint);
