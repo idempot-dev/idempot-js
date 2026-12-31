@@ -4,8 +4,10 @@
  *
  *   pnpm test:mutation                  the lines that differ from origin/main
  *   pnpm test:mutation <file> [...]     all lines of these files
+ *   pnpm test:mutation:protected        all lines of the protected files
  *
- * Mutants that survive do not change the exit code. See docs/testing.md.
+ * Only for protected files, the mutants that survive can change the exit code.
+ * See docs/testing.md.
  */
 import { spawn } from "node:child_process";
 import {
@@ -18,9 +20,12 @@ import {
 import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkLimit, readLimits } from "./mutation-limits.js";
 import { findScope } from "./mutation-scope.js";
 
 /** @typedef {import("./mutation-scope.js").PackageScope} PackageScope */
+/** @typedef {import("./mutation-limits.js").Mutant} Mutant */
+/** @typedef {Record<string, {mutants: Mutant[]}>} ReportFiles */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const reports = "reports/mutation";
@@ -28,6 +33,11 @@ const strykerPackage = import.meta
   .resolve("@stryker-mutator/core/package.json");
 /** The files of this run: the configurations, the new reports and the sandbox */
 const workspace = `.stryker-tmp/${process.pid}`;
+/**
+ * A timeout can hide a survivor, so protected files get more time than the
+ * default of Stryker, which is 5 seconds.
+ */
+const PROTECTED_TIMEOUT_MS = 20_000;
 
 /** @type {import("node:child_process").ChildProcess | undefined} */
 let stryker;
@@ -63,11 +73,13 @@ function signalStryker(signal) {
 /**
  * @param {PackageScope} scope
  * @param {string} report The path of the JSON report.
+ * @param {number} [timeoutMS] Without it, the default of Stryker applies.
  * @returns {object}
  */
-function strykerConfiguration({ directory, mutate }, report) {
+function strykerConfiguration({ directory, mutate }, report, timeoutMS) {
   return {
     mutate,
+    timeoutMS,
     testRunner: "tap",
     // Stryker looks for a bare name next to itself, in the store of pnpm.
     plugins: [import.meta.resolve("@stryker-mutator/tap-runner")],
@@ -123,12 +135,10 @@ async function runStryker(configuration) {
 }
 
 /**
- * @param {string} report The path of a JSON report.
+ * @param {ReportFiles} files
  * @returns {string}
  */
-function summarize(report) {
-  /** @type {{files: Record<string, {mutants: {status: string}[]}>}} */
-  const { files } = JSON.parse(readFileSync(join(root, report), "utf8"));
+function summarize(files) {
   const statuses = Object.values(files).flatMap(({ mutants }) =>
     mutants.map(({ status }) => status)
   );
@@ -146,9 +156,11 @@ function summarize(report) {
 
 /**
  * @param {PackageScope} scope
- * @returns {Promise<{code: number, summary: string}>}
+ * @param {number} [timeoutMS]
+ * @returns {Promise<{code: number, summary: string, files?: ReportFiles}>}
+ *   `files` is absent if Stryker did not run or failed.
  */
-async function testPackage(scope) {
+async function testPackage(scope, timeoutMS) {
   if (scope.mutate.length === 0) {
     return { code: 0, summary: "no mutants in scope." };
   }
@@ -161,21 +173,80 @@ async function testPackage(scope) {
   rmSync(join(root, report), { force: true });
   writeFileSync(
     join(root, configuration),
-    JSON.stringify(strykerConfiguration(scope, newReport), null, 2)
+    JSON.stringify(strykerConfiguration(scope, newReport, timeoutMS), null, 2)
   );
   const code = await runStryker(configuration);
   if (code !== 0) {
     return { code, summary: `failed with code ${code}.` };
   }
   copyFileSync(join(root, newReport), join(root, report));
-  return { code, summary: `${summarize(newReport)} Report: ${report}` };
+  /** @type {{files: ReportFiles}} */
+  const { files } = JSON.parse(readFileSync(join(root, newReport), "utf8"));
+  return { code, summary: `${summarize(files)} Report: ${report}`, files };
 }
 
 /**
+ * Test all lines of the protected files, and compare each file with its limit.
+ * @returns {Promise<number>} The exit code.
+ */
+async function testProtectedFiles() {
+  const limits = readLimits(root);
+  // Without paths, the scope is the changed lines.
+  if (Object.keys(limits).length === 0) {
+    console.log("No file is protected.");
+    return 0;
+  }
+  let exitCode = 0;
+  const lines = [];
+  for (const scope of findScope(root, Object.keys(limits)).packages) {
+    const result = await testProtectedPackage(scope, limits);
+    if (interruption) {
+      return 128 + constants.signals[interruption];
+    }
+    exitCode = Math.max(exitCode, result.code);
+    lines.push(...result.lines);
+  }
+  console.log(lines.join("\n"));
+  return exitCode;
+}
+
+/**
+ * @param {PackageScope} scope The protected files of one package.
+ * @param {Record<string, number>} limits
+ * @returns {Promise<{code: number, lines: string[]}>} `lines` has the result
+ *   of each file.
+ */
+async function testProtectedPackage(scope, limits) {
+  const failAll = (/** @type {string} */ reason) =>
+    scope.mutate.map((file) => `${file}: failed, ${reason}`);
+  if (scope.skip) {
+    return { code: 1, lines: failAll(scope.skip) };
+  }
+  const { code, summary, files } = await testPackage(
+    scope,
+    PROTECTED_TIMEOUT_MS
+  );
+  if (!files) {
+    return { code, lines: failAll(`because Stryker ${summary}`) };
+  }
+  const checks = scope.mutate.map((file) =>
+    checkLimit(file, limits[file], files[file]?.mutants ?? [])
+  );
+  return {
+    code: checks.every(({ passed }) => passed) ? 0 : 1,
+    lines: [
+      `${scope.directory}: ${summary}`,
+      ...checks.flatMap(({ lines }) => lines)
+    ]
+  };
+}
+
+/**
+ * Test the changed lines or the given files, for information.
  * @param {string[]} paths
  * @returns {Promise<number>} The exit code.
  */
-async function main(paths) {
+async function testFiles(paths) {
   const { base, packages } = findScope(root, paths);
   if (base) {
     console.log(`Changes since ${base.slice(0, 7)}, the merge base with main`);
@@ -202,6 +273,20 @@ async function main(paths) {
   }
   console.log(lines.join("\n"));
   return exitCode;
+}
+
+/**
+ * @param {string[]} args
+ * @returns {Promise<number>} The exit code.
+ */
+async function main(args) {
+  if (!args.includes("--protected")) {
+    return testFiles(args);
+  }
+  if (args.length > 1) {
+    throw new Error("--protected does not accept paths.");
+  }
+  return testProtectedFiles();
 }
 
 try {

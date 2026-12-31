@@ -294,10 +294,12 @@ function createCommandRepository() {
     [CORE]: FIVE_LINES,
     "packages/stores/mysql/node-mysql.js": FIVE_LINES,
     ...Object.fromEntries(
-      ["mutation-scope.js", "mutation-test.js"].map((name) => [
-        `scripts/${name}`,
-        readFileSync(join(ROOT, "scripts", name), "utf8")
-      ])
+      readdirSync(join(ROOT, "scripts"))
+        .filter((name) => /^mutation-.*(?<!\.test)\.js$/.test(name))
+        .map((name) => [
+          `scripts/${name}`,
+          readFileSync(join(ROOT, "scripts", name), "utf8")
+        ])
     ),
     [`${stryker}/tap-runner/package.json`]: '{ "exports": "./index.js" }',
     [`${stryker}/tap-runner/index.js`]: "",
@@ -306,10 +308,11 @@ function createCommandRepository() {
     [`${stryker}/core/bin/stryker.js`]: `
       import { spawn } from "node:child_process";
       import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-      const { mutate, tempDirName, jsonReporter } = JSON.parse(
+      const { mutate, tempDirName, jsonReporter, timeoutMS } = JSON.parse(
         readFileSync(process.argv[3], "utf8")
       );
-      const { STUB_CODE, STUB_HANGS, STUB_STATUSES = "" } = process.env;
+      const { STUB_CODE, STUB_FILES, STUB_HANGS, STUB_STATUSES = "" } =
+        process.env;
       let testProcess;
       if (STUB_HANGS) {
         mkdirSync(tempDirName + "/sandbox", { recursive: true });
@@ -325,11 +328,18 @@ function createCommandRepository() {
         .map((status) => ({ status }));
       writeFileSync(
         jsonReporter.fileName,
-        JSON.stringify({ files: { a: { mutants } } })
+        JSON.stringify({
+          files: STUB_FILES ? JSON.parse(STUB_FILES) : { a: { mutants } }
+        })
       );
       writeFileSync(
         "stub.json",
-        JSON.stringify({ mutate, env: process.env, testProcess: testProcess?.pid })
+        JSON.stringify({
+          mutate,
+          timeoutMS,
+          env: process.env,
+          testProcess: testProcess?.pid
+        })
       );
       if (!STUB_HANGS) process.exit(Number(STUB_CODE ?? 0));
     `
@@ -431,6 +441,280 @@ test("command - removes the sandbox and the test processes after a signal", asyn
   assert.throws(() => process.kill(recorded().testProcess, 0), {
     code: "ESRCH"
   });
+});
+
+const LIMITS = "scripts/mutation-survivor-limits.json";
+const OTHER_CORE = "packages/core/src/b.js";
+
+/** A mutant as it is in the report of Stryker */
+const mutant = (status, line, statusReason) => ({
+  status,
+  statusReason,
+  mutatorName: "BooleanLiteral",
+  replacement: `replacement${line}`,
+  location: { start: { line, column: 3 }, end: { line, column: 9 } }
+});
+const survivors = (count) =>
+  Array.from({ length: count }, (_, index) => mutant("Survived", index + 11));
+const tapError = (code) =>
+  `Error running file "a.test.js". Tap process exited with code ${code}. To reproduce it yourself, use the following command:`;
+
+/**
+ * Run the command for protected files.
+ * @param {object} options
+ * @param {unknown} options.limits The content of the list.
+ * @param {Record<string, object[]>} [options.mutants] The mutants of each file
+ *   in the report.
+ * @param {string[]} [options.args]
+ * @param {(repository: ReturnType<typeof createCommandRepository>) => void} [options.prepare]
+ */
+function runProtected({ limits, mutants = {}, args = [], prepare }) {
+  const repository = createCommandRepository();
+  writeFiles(repository.root, {
+    [LIMITS]: typeof limits === "string" ? limits : JSON.stringify(limits),
+    [OTHER_CORE]: FIVE_LINES
+  });
+  prepare?.(repository);
+  const files = Object.fromEntries(
+    Object.entries(mutants).map(([file, list]) => [file, { mutants: list }])
+  );
+  const { status, stdout, stderr } = repository.run(
+    { STUB_FILES: JSON.stringify(files) },
+    "--protected",
+    ...args
+  );
+  return {
+    status,
+    output: stdout + stderr,
+    started: existsSync(join(repository.root, "stub.json")),
+    recorded: repository.recorded
+  };
+}
+
+test("protected - passes with as many survivors as the limit", () => {
+  const { status, output, recorded } = runProtected({
+    limits: { [CORE]: 2 },
+    mutants: { [CORE]: [mutant("Killed", 1), ...survivors(2)] }
+  });
+
+  assert.match(output, /src\/a\.js: 2 survivors, limit 2/);
+  assert.equal(status, 0);
+  assert.deepEqual(recorded().mutate, [CORE]);
+  assert.equal(recorded().timeoutMS, 20_000);
+});
+
+test("protected - fails for one more survivor and names each one", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 1 },
+    mutants: { [CORE]: [mutant("Killed", 1), ...survivors(2)] }
+  });
+
+  assert.match(output, /src\/a\.js: failed, 2 survivors, limit 1/);
+  assert.match(output, /src\/a\.js:11:3 .*replacement11/);
+  assert.match(output, /src\/a\.js:12:3 .*replacement12/);
+  assert.doesNotMatch(output, /replacement1$/m);
+  assert.equal(status, 1);
+});
+
+test("protected - fails for one survivor fewer and gives the new limit", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 3 },
+    mutants: { [CORE]: survivors(2) }
+  });
+
+  assert.match(output, /src\/a\.js: failed, 2 survivors, limit 3/);
+  assert.match(output, /Change the limit .* to 2/);
+  assert.equal(status, 1);
+});
+
+test("protected - counts a mutant without coverage as a survivor", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 0 },
+    mutants: { [CORE]: [mutant("NoCoverage", 7)] }
+  });
+
+  assert.match(output, /src\/a\.js:7:3 .*replacement7/);
+  assert.equal(status, 1);
+});
+
+test("protected - accepts timeouts and shows those by the clock", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 0 },
+    mutants: {
+      [CORE]: [
+        mutant("Timeout", 7),
+        mutant("Timeout", 8, "Hit limit reached (1556144/1556100)")
+      ]
+    }
+  });
+
+  assert.match(output, /src\/a\.js: 0 survivors, limit 0, 2 timeouts/);
+  assert.match(output, /src\/a\.js:7:3 .*clock/);
+  assert.doesNotMatch(output, /src\/a\.js:8:3/);
+  assert.equal(status, 0);
+});
+
+for (const code of [1, 13]) {
+  test(`protected - accepts a test file that exits with code ${code}`, () => {
+    const { status, output } = runProtected({
+      limits: { [CORE]: 0 },
+      mutants: { [CORE]: [mutant("RuntimeError", 7, tapError(code))] }
+    });
+
+    assert.match(output, /src\/a\.js: 0 survivors, limit 0, .*1 error/);
+    assert.equal(status, 0);
+  });
+}
+
+for (const [name, status, reason] of [
+  ["a test process that a signal stops", "RuntimeError", tapError(null)],
+  ["a test process with a different code", "RuntimeError", tapError(2)],
+  [
+    "a test runner that crashes",
+    "RuntimeError",
+    `Test runner crashed. Stderr: ${tapError(1)}`
+  ],
+  ["an error without a reason", "RuntimeError", undefined],
+  ["a compile error", "CompileError", "invalid"],
+  ["a mutant that did not run", "Pending", undefined],
+  ["an unknown status", "New", undefined],
+  ["an ignored mutant", "Ignored", "Ignored because of a comment"]
+]) {
+  test(`protected - fails for ${name}`, () => {
+    const result = runProtected({
+      limits: { [CORE]: 1 },
+      mutants: { [CORE]: [mutant(status, 7, reason)] }
+    });
+
+    assert.match(result.output, new RegExp(`src/a\\.js:7:3 .*${status}`));
+    if (reason) {
+      assert.ok(result.output.includes(reason));
+    }
+    // The number of survivors is not known.
+    assert.doesNotMatch(result.output, /Change the limit/);
+    assert.equal(result.status, 1);
+  });
+}
+
+test("protected - reports each file of a package separately", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 1, [OTHER_CORE]: 1 },
+    mutants: { [CORE]: survivors(2), [OTHER_CORE]: [] }
+  });
+
+  assert.match(output, /src\/a\.js: failed, 2 survivors, limit 1/);
+  assert.match(output, /src\/b\.js: failed, .*no mutant/);
+  assert.equal(status, 1);
+});
+
+test("protected - does not add up the survivors of two files", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 1, [OTHER_CORE]: 1 },
+    mutants: {
+      [CORE]: survivors(2),
+      [OTHER_CORE]: [mutant("Killed", 1)]
+    }
+  });
+
+  assert.match(output, /src\/a\.js: failed, 2 survivors, limit 1/);
+  assert.match(output, /src\/b\.js: failed, 0 survivors, limit 1/);
+  assert.equal(status, 1);
+});
+
+test("protected - does not hide a failed file behind one that passes", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 0, [OTHER_CORE]: 1 },
+    mutants: { [CORE]: survivors(1), [OTHER_CORE]: survivors(1) }
+  });
+
+  assert.match(output, /src\/a\.js: failed/);
+  assert.match(output, /src\/b\.js: 1 survivor, limit 1/);
+  assert.equal(status, 1);
+});
+
+test("protected - fails for a file without mutants", () => {
+  const { status, output } = runProtected({ limits: { [CORE]: 0 } });
+
+  assert.match(output, /src\/a\.js: failed, .*no mutant/);
+  assert.equal(status, 1);
+});
+
+test("protected - fails for an absent file", () => {
+  const { status, output, started } = runProtected({
+    limits: { "packages/core/src/absent.js": 0 }
+  });
+
+  assert.match(output, /src\/absent\.js/);
+  assert.equal(status, 1);
+  assert.equal(started, false);
+});
+
+test("protected - fails for a file in a package that is skipped", () => {
+  const file = "packages/stores/bun-sql/index.js";
+  const { status, output } = runProtected({
+    limits: { [file]: 0 },
+    prepare: ({ root }) => writeFiles(root, { [file]: FIVE_LINES })
+  });
+
+  assert.match(output, /bun-sql\/index\.js: failed, .*Bun/);
+  assert.equal(status, 1);
+});
+
+for (const limit of [-1, 1.5, "1", null]) {
+  test(`protected - fails for the limit ${JSON.stringify(limit)}`, () => {
+    const { status, output, started } = runProtected({
+      limits: { [CORE]: limit }
+    });
+
+    assert.match(output, /src\/a\.js.*whole number/);
+    assert.equal(status, 1);
+    assert.equal(started, false);
+  });
+}
+
+for (const content of ["{", "[]", "null"]) {
+  test(`protected - fails for a list with the content ${content}`, () => {
+    const { status, output, started } = runProtected({ limits: content });
+
+    assert.match(output, /mutation-survivor-limits\.json/);
+    assert.equal(status, 1);
+    assert.equal(started, false);
+  });
+}
+
+test("protected - accepts an empty list without origin/main", () => {
+  const { status, output, started } = runProtected({
+    limits: {},
+    prepare: ({ root, git }) => {
+      git("update-ref", "-d", "refs/remotes/origin/main");
+      writeFiles(root, { [CORE]: "changed\n" });
+    }
+  });
+
+  assert.match(output, /No file is protected/);
+  assert.equal(status, 0);
+  assert.equal(started, false);
+});
+
+test("protected - fails together with a path", () => {
+  const { status, output, started } = runProtected({
+    limits: { [CORE]: 0 },
+    args: [CORE]
+  });
+
+  assert.match(output, /--protected does not accept paths/);
+  assert.equal(status, 1);
+  assert.equal(started, false);
+});
+
+test("protected - names the files if Stryker fails", () => {
+  const repository = createCommandRepository();
+  writeFiles(repository.root, { [LIMITS]: JSON.stringify({ [CORE]: 0 }) });
+
+  const { status, stdout } = repository.run({ STUB_CODE: "3" }, "--protected");
+
+  assert.match(stdout, /src\/a\.js: failed, .*Stryker failed with code 3/);
+  assert.equal(status, 3);
 });
 
 test("link step - fails without the path of the checkout", () => {
