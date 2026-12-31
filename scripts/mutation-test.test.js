@@ -492,7 +492,7 @@ test("command - removes the sandbox and the test processes after a signal", asyn
 
 const LIMITS = "scripts/mutation-survivor-limits.json";
 const OTHER_CORE = "packages/core/src/b.js";
-const REDIS = "packages/stores/redis/node-redis.js";
+const REDIS = "packages/stores/redis/index.js";
 const addRedis = ({ root }) => writeFiles(root, { [REDIS]: FIVE_LINES });
 
 /** A mutant as it is in the report of Stryker */
@@ -753,7 +753,7 @@ test("protected - tests only the files of the folder", () => {
     prepare: addRedis
   });
 
-  assert.match(output, /node-redis\.js: 1 survivor, limit 1/);
+  assert.match(output, /redis\/index\.js: 1 survivor, limit 1/);
   assert.doesNotMatch(output, /src\/a\.js/);
   assert.deepEqual(recorded().mutate, [REDIS]);
   assert.equal(status, 0);
@@ -767,7 +767,7 @@ test("protected - tests the files of all folders without a name", () => {
   });
 
   assert.match(output, /src\/a\.js: 1 survivor, limit 1/);
-  assert.match(output, /node-redis\.js: 1 survivor, limit 1/);
+  assert.match(output, /redis\/index\.js: 1 survivor, limit 1/);
   assert.equal(status, 0);
 });
 
