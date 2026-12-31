@@ -155,6 +155,9 @@ export class PostgresIdempotencyStore {
   #closed = false;
 
   /**
+   * Create a store and start the schema setup. Operations wait for the setup.
+   * With `pool`, the store uses that pool, and `close` also ends it. Without
+   * `pool`, the store creates its own pool.
    * @param {PostgresIdempotencyStoreOptions} [options]
    */
   constructor(options = {}) {
@@ -388,7 +391,8 @@ export class PostgresIdempotencyStore {
   }
 
   /**
-   * Close the database connection
+   * Close all connections of the store. This also ends a pool that the
+   * application supplied.
    * @returns {Promise<void>}
    */
   async close() {
