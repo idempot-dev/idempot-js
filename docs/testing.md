@@ -112,9 +112,9 @@ Do not change the source, and do not add a `Stryker disable` comment, only to re
 
 ### Protected files
 
-`scripts/mutation-survivor-limits.json` lists the files that decide which requests are the same operation and which response the client gets. The number of each file is its survivor limit. The list has:
+`scripts/mutation-survivor-limits.json` lists the files in which a defect can give a client the wrong response, and all other code of core. The number of each file is its survivor limit. The list has:
 
-- `core`: six files of the request flow
+- `core`: all files in `packages/core/src/` that have mutants. `index.js` and `store/interface.js` have none
 - `frameworks`: the Express, Fastify, Hono and Bun adapters
 - `stores`: the SQLite and Redis stores
 
@@ -130,7 +130,7 @@ pnpm test:mutation:protected
 pnpm test:mutation:protected stores
 ```
 
-The command takes two to three and a half minutes for each folder, and approximately nine minutes for all folders. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, and you do not have to run it before you push. If the CI job of a folder fails, run the command for that folder.
+On a computer with 12 processor threads, the command takes approximately four and a half minutes for `core`, and one minute for each of the other folders. The jobs in CI take longer. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, and you do not have to run it before you push. If the CI job of a folder fails, run the command for that folder.
 
 If the result has a failure:
 
@@ -142,7 +142,7 @@ Run the command again before you change a limit. A slow machine can turn a survi
 
 A `Stryker disable` comment in a protected file is a failure. A mutant that no test can detect is part of the limit.
 
-Add a file to the list if a defect in it can give a client the wrong response, and if its unit tests need no server and no Bun. Run the command three times first, and add the file only if each run gives the same number. Give the new time of the CI job in the pull request. If you move code from a protected file to a new file, add the new file too.
+Add each new file of core that has mutants. Add a file of a different package if a defect in it can give a client the wrong response, and if its unit tests need no server and no Bun. Run the command three times first, and add the file only if each run gives the same number. Give the new time of the CI job in the pull request. If you move code from a protected file to a new file, add the new file too.
 
 ### Limits
 
