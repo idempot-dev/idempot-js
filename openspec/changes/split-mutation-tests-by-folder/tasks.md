@@ -2,7 +2,7 @@
 
 ## 1. Command
 
-- [ ] 1.1 Add failing tests to `scripts/mutation-test.test.js` for a folder: only the files of the
+- [x] 1.1 Add failing tests to `scripts/mutation-test.test.js` for a folder: only the files of the
       folder, a different number of survivors in a different folder, a limit that is not valid and an
       absent file in a different folder, a skipped package in the selected folder and in a different
       one, all files without a name, a folder without a protected file, an unknown name with and
@@ -10,10 +10,10 @@
       note for a protected Redis file. Change the test that rejects a path together with
       `--protected`, because one argument is now valid. Verify that the tests fail for the correct
       reason.
-- [ ] 1.2 Accept the name of a folder after `--protected`. Check the full list before the selection,
+- [x] 1.2 Accept the name of a folder after `--protected`. Check the full list before the selection,
       and print the note of a package. Verify that the tests of 1.1 pass, and that
       `pnpm check:audit` reports no complex function.
-- [ ] 1.3 Add the folder to the command in `docs/testing.md`, `AGENTS.md` and `CONTRIBUTING.md`: run
+- [x] 1.3 Add the folder to the command in `docs/testing.md`, `AGENTS.md` and `CONTRIBUTING.md`: run
       the folder that changed, run `frameworks` too after a change to the SQLite store, and run all
       folders after a change to core. Verify that each command runs as written.
 

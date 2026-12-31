@@ -5,6 +5,8 @@
  *   pnpm test:mutation                  the lines that differ from origin/main
  *   pnpm test:mutation <file> [...]     all lines of these files
  *   pnpm test:mutation:protected        all lines of the protected files
+ *   pnpm test:mutation:protected <folder>
+ *                                       only those in this folder of packages/
  *
  * Only for protected files, the mutants that survive can change the exit code.
  * See docs/testing.md.
@@ -21,7 +23,7 @@ import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLimit, readLimits } from "./mutation-limits.js";
-import { findScope } from "./mutation-scope.js";
+import { findScope, FOLDERS } from "./mutation-scope.js";
 
 /** @typedef {import("./mutation-scope.js").PackageScope} PackageScope */
 /** @typedef {import("./mutation-limits.js").Mutant} Mutant */
@@ -186,19 +188,39 @@ async function testPackage(scope, timeoutMS) {
 }
 
 /**
+ * Find the protected files. An entry that is not valid is an error for each
+ * folder, because it can belong to no folder and then no CI job reports it.
+ * @param {string[]} files All protected files.
+ * @param {string} [folder] Without it, the scope has all folders.
+ * @returns {PackageScope[]}
+ */
+function findProtectedScope(files, folder) {
+  // Without paths, `findScope` finds the changed lines.
+  const packages = files.length > 0 ? findScope(root, files).packages : [];
+  return folder
+    ? packages.filter(({ directory }) =>
+        `${directory}/`.startsWith(`packages/${folder}/`)
+      )
+    : packages;
+}
+
+/**
  * Test all lines of the protected files, and compare each file with its limit.
+ * @param {string} [folder] The folder in `packages/`. Without it, all folders.
  * @returns {Promise<number>} The exit code.
  */
-async function testProtectedFiles() {
+async function testProtectedFiles(folder) {
   const limits = readLimits(root);
-  // Without paths, the scope is the changed lines.
-  if (Object.keys(limits).length === 0) {
-    console.log("No file is protected.");
+  const packages = findProtectedScope(Object.keys(limits), folder);
+  if (packages.length === 0) {
+    console.log(
+      `No file ${folder ? `in packages/${folder} ` : ""}is protected.`
+    );
     return 0;
   }
   let exitCode = 0;
   const lines = [];
-  for (const scope of findScope(root, Object.keys(limits)).packages) {
+  for (const scope of packages) {
     const result = await testProtectedPackage(scope, limits);
     if (interruption) {
       return 128 + constants.signals[interruption];
@@ -236,6 +258,7 @@ async function testProtectedPackage(scope, limits) {
     code: checks.every(({ passed }) => passed) ? 0 : 1,
     lines: [
       `${scope.directory}: ${summary}`,
+      ...(scope.note ? [`${scope.directory}: ${scope.note}`] : []),
       ...checks.flatMap(({ lines }) => lines)
     ]
   };
@@ -283,10 +306,16 @@ async function main(args) {
   if (!args.includes("--protected")) {
     return testFiles(args);
   }
-  if (args.length > 1) {
-    throw new Error("--protected does not accept paths.");
+  const [folder, ...others] = args.filter((arg) => arg !== "--protected");
+  if (others.length > 0) {
+    throw new Error("--protected accepts only one folder.");
   }
-  return testProtectedFiles();
+  if (folder !== undefined && !FOLDERS.includes(folder)) {
+    throw new Error(
+      `packages/${folder} has no package. Use one of: ${FOLDERS.join(", ")}.`
+    );
+  }
+  return testProtectedFiles(folder);
 }
 
 try {

@@ -115,9 +115,18 @@ Do not change the source, and do not add a `Stryker disable` comment, only to re
 ```bash
 # Mutate all lines of the protected files and compare the survivors with the limits
 pnpm test:mutation:protected
+
+# Only the protected files in packages/stores. The other folders are core and frameworks
+pnpm test:mutation:protected stores
 ```
 
-The command takes approximately two to three minutes. It fails if a file has more or fewer survivors than its limit. CI runs it for each pull request that changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file.
+The command takes approximately two to three minutes. It fails if a file has more or fewer survivors than its limit. CI runs it for each pull request that changes more than documentation. The hooks and `pnpm verify` do not run it, so run it before you push a change to a package that has a protected file:
+
+- After a change to core, run all folders. The tests of the adapters and the stores use core and its shared suites.
+- After a change to the SQLite store, run `stores` and `frameworks`. The tests of the adapters use this store.
+- After a change to a different package, run its folder.
+
+If the result has a failure:
 
 - **More survivors.** Find the group of each survivor that you added. Add the missing test or remove the redundant code. If no test can detect the mutant, raise the limit in the same pull request and give the reason in its description.
 - **Fewer survivors.** Lower the limit to the number that the command gives. If you do not, a later change can add a survivor and pass.
