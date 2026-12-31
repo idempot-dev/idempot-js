@@ -104,6 +104,18 @@ export class PostgresIdempotencyStore {
   schema;
 
   /**
+   * The name of the schema in SQL, with quotes.
+   * @type {string}
+   */
+  quotedSchemaIdentifier;
+
+  /**
+   * The name of the table in SQL, with its schema.
+   * @type {string}
+   */
+  #table;
+
+  /**
    * Dedicated prepared-statement clients for the lookup (null when the
    * store does not own its pool). An owned pool always holds a
    * PreparedStatementPool; preparedPoolSize 0 makes it empty, so every lookup
@@ -148,19 +160,20 @@ export class PostgresIdempotencyStore {
   constructor(options = {}) {
     this.schema = options.schema ?? "public";
     this.quotedSchemaIdentifier = `"${this.schema.replace(/"/g, '""')}"`;
+    this.#table = `${this.quotedSchemaIdentifier}.idempotency_records`;
     // Without "+ 0", PostgreSQL can read all expired records in each lookup
     // until it updates the statistics of the table.
     this.lookupSQL = `WITH cleanup AS (
-         DELETE FROM ${this.quotedSchemaIdentifier}.idempotency_records
+         DELETE FROM ${this.#table}
          WHERE key IN (
-           SELECT key FROM ${this.quotedSchemaIdentifier}.idempotency_records
+           SELECT key FROM ${this.#table}
            WHERE expires_at <= $1
            ORDER BY expires_at
            LIMIT 10
          )
          AND expires_at + 0 <= $1
        )
-       SELECT * FROM ${this.quotedSchemaIdentifier}.idempotency_records
+       SELECT * FROM ${this.#table}
        WHERE (key = $2 AND expires_at > $1)
           OR (fingerprint = $3 AND expires_at > $1)`;
     if (options.pool) {
@@ -260,7 +273,7 @@ export class PostgresIdempotencyStore {
     // A read of the table waits for its lock, but this query does not.
     const { rows } = await this.#setupQuery(
       "SELECT 1 WHERE NOT has_any_column_privilege($1, 'SELECT')",
-      [`${this.quotedSchemaIdentifier}.idempotency_records`]
+      [this.#table]
     );
     if (rows.length > 0) {
       throw Object.assign(
@@ -276,7 +289,7 @@ export class PostgresIdempotencyStore {
     // Operations do not wait for the indexes. If one is still missing, the next
     // instance tries again.
     void createPostgresIndexes(existing, {
-      table: `${this.quotedSchemaIdentifier}.idempotency_records`,
+      table: this.#table,
       create: (statement, lockTimeoutMs) =>
         this.#create(statement, lockTimeoutMs),
       findIndexes: () => this.#existingObjects(),
@@ -310,7 +323,7 @@ export class PostgresIdempotencyStore {
        UNION ALL
        SELECT relname::text FROM pg_index JOIN pg_class ON oid = indexrelid
        WHERE indrelid = to_regclass($1)`,
-      [`${this.quotedSchemaIdentifier}.idempotency_records`]
+      [this.#table]
     );
     return rows.map((row) => row.name);
   }
@@ -362,7 +375,7 @@ export class PostgresIdempotencyStore {
         `IF to_regnamespace(${quoteLiteral(schema)}) IS NULL THEN
           CREATE SCHEMA ${schema};
         END IF;
-        ${createPostgresTableSql(`${schema}.idempotency_records`)}`,
+        ${createPostgresTableSql(this.#table)}`,
         TABLE_LOCK_TIMEOUT_MS
       );
     } catch (error) {
@@ -463,7 +476,7 @@ export class PostgresIdempotencyStore {
     // row lookup hides is reclaimable.
     const reclaimed = await this.#dedicated({
       name: "idempotency_reclaim",
-      text: `UPDATE ${this.quotedSchemaIdentifier}.idempotency_records
+      text: `UPDATE ${this.#table}
        SET fingerprint = $2, status = 'processing', expires_at = $3,
            response_status = NULL, response_headers = NULL, response_body = NULL
        WHERE key = $1 AND expires_at <= $4`,
@@ -476,7 +489,7 @@ export class PostgresIdempotencyStore {
     try {
       await this.#dedicated({
         name: "idempotency_insert",
-        text: `INSERT INTO ${this.quotedSchemaIdentifier}.idempotency_records (key, fingerprint, status, expires_at)
+        text: `INSERT INTO ${this.#table} (key, fingerprint, status, expires_at)
        VALUES ($1, $2, 'processing', $3)`,
         values: [key, fingerprint, claim.expiresAt]
       });
@@ -499,7 +512,7 @@ export class PostgresIdempotencyStore {
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     const result = await this.#dedicated({
       name: "idempotency_update",
-      text: `UPDATE ${this.quotedSchemaIdentifier}.idempotency_records
+      text: `UPDATE ${this.#table}
        SET status = 'complete',
            response_status = $1,
            response_headers = $2,
@@ -526,7 +539,7 @@ export class PostgresIdempotencyStore {
     // The first run can save the response and then lose its connection. The
     // second run does not find the claim, but the result of the first run.
     const { rows } = await this.pool.query(
-      `SELECT 1 FROM ${this.quotedSchemaIdentifier}.idempotency_records
+      `SELECT 1 FROM ${this.#table}
        WHERE key = $1 AND status = 'complete' AND expires_at = $2`,
       [key, expiresAt]
     );
