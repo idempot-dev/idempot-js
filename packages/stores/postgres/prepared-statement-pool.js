@@ -49,6 +49,8 @@ export class PreparedStatementPool {
   #cursor = 0;
 
   /**
+   * Create the clients and start to connect them. `query` returns null until
+   * one of them is ready.
    * @param {PreparedStatementPoolOptions<C>} options
    */
   constructor({ clientFactory, size }) {
