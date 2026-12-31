@@ -5,7 +5,7 @@ this branch on `main` before task 1.1.
 
 ## 1. Check of protected files
 
-- [ ] 1.1 Add failing tests to `scripts/mutation-test.test.js` with the replacement of Stryker. For
+- [x] 1.1 Add failing tests to `scripts/mutation-test.test.js` with the replacement of Stryker. For
       the limit: the same number, one more, one fewer, a mutant without coverage, a timeout by the
       clock, a timeout by the hit limit, a test process that exits with code 1, a test process that
       a signal stops, a test runner that crashes, an unknown status, and two files of one package
@@ -15,10 +15,10 @@ this branch on `main` before task 1.1.
       file, the limit, the new limit for fewer survivors, the line and the replacement of each
       survivor, the number of timeouts and errors, and the line of a timeout by the clock and of an
       ignored mutant. Verify that the tests fail for the correct reason.
-- [ ] 1.2 Add the `--protected` option with a `timeoutMS` of 20,000, and get the result of each file
+- [x] 1.2 Add the `--protected` option with a `timeoutMS` of 20,000, and get the result of each file
       from the report. Verify that the tests of 1.1 pass and that a run without the option still
       exits with code 0 for a survivor.
-- [ ] 1.3 Add `scripts/mutation-survivor-limits.json` with the six files of `design.md`, and
+- [x] 1.3 Add `scripts/mutation-survivor-limits.json` with the six files of `design.md`, and
       `test:mutation:protected` to `package.json`. Measure the limits again on the current `main`.
       Verify that the command exits with code 0 in three runs.
 

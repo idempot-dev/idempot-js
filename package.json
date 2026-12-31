@@ -93,6 +93,7 @@
     "test:spec": "cucumber-js tests/spec/**/*.feature --force-exit",
     "test:spec:draft": "pnpm test:spec --tags=@draft",
     "test:mutation": "node scripts/mutation-test.js",
+    "test:mutation:protected": "node scripts/mutation-test.js --protected",
     "test:mutation-script": "node --test scripts/mutation-test.test.js",
     "test:unit": "tap --disable-coverage --reporter=min \"packages/core/tests/**/*.test.js\" \"packages/frameworks/*/*.test.js\"",
     "verify:fast": "pnpm lint && pnpm format:check && pnpm check:test-split && pnpm check:spec-classification && pnpm check:dead-code && pnpm check:audit",
