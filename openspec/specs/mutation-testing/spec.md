@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Shows contributors and coding agents which changed lines of package source no test protects, as
-information for the author and the reviewer and not as a gate.
+Shows contributors and coding agents which lines of package source no test protects. The result is
+information for the author and the reviewer, except for protected files, whose survivor limits are a
+gate in CI.
 
 ## Requirements
 

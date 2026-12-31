@@ -45,18 +45,19 @@ This project maintains high code quality through automated checks that run on ev
 
 Run these before committing:
 
-| Command                         | Purpose                                         |
-| ------------------------------- | ----------------------------------------------- |
-| `pnpm run check`                | Lint + format check                             |
-| `pnpm run lint`                 | ESLint only                                     |
-| `pnpm run format:check`         | Prettier check only                             |
-| `pnpm run test`                 | Unit tests, no services required                |
-| `pnpm run test:verify-coverage` | **Verify 100% coverage** (required before push) |
-| `pnpm run test:coverage`        | Detailed coverage report                        |
-| `pnpm run test:spec`            | Spec tests (Cucumber)                           |
-| `pnpm run test:integration`     | Integration tests                               |
-| `pnpm run test:bun`             | Bun runtime tests                               |
-| `pnpm run test:mutation`        | Optional: mutation tests of the changed lines   |
+| Command                            | Purpose                                         |
+| ---------------------------------- | ----------------------------------------------- |
+| `pnpm run check`                   | Lint + format check                             |
+| `pnpm run lint`                    | ESLint only                                     |
+| `pnpm run format:check`            | Prettier check only                             |
+| `pnpm run test`                    | Unit tests, no services required                |
+| `pnpm run test:verify-coverage`    | **Verify 100% coverage** (required before push) |
+| `pnpm run test:coverage`           | Detailed coverage report                        |
+| `pnpm run test:spec`               | Spec tests (Cucumber)                           |
+| `pnpm run test:integration`        | Integration tests                               |
+| `pnpm run test:bun`                | Bun runtime tests                               |
+| `pnpm run test:mutation`           | Optional: mutation tests of the changed lines   |
+| `pnpm run test:mutation:protected` | Survivor limits of protected files, run by CI   |
 
 ### Coverage Requirements
 
@@ -88,6 +89,7 @@ Every PR runs the same checks as local:
 - Bun runtime tests
 - Spec compliance tests (Cucumber)
 - Workflow validation
+- Survivor limits of the protected files (`pnpm run test:mutation:protected`), if the PR changes more than documentation
 
 ---
 

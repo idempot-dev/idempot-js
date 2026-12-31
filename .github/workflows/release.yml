@@ -21,6 +21,8 @@ jobs:
   release:
     name: Release
     needs: ci
+    # Without a condition, GitHub also skips this job if a job in ci is skipped.
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

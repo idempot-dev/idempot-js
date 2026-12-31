@@ -20,6 +20,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       spec: ${{ steps.classify.outputs.spec }}
+      mutation: ${{ steps.classify.outputs.mutation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,17 +34,22 @@ jobs:
         run: |
           code=true
           spec=true
+          # Not on main, where a wrong survivor limit must not stop a release.
+          mutation=false
           if [[ "$EVENT_NAME" == pull_request ]]; then
             # Without --no-renames, a code file renamed to .md looks like docs.
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             echo "$files"
+            mutation=true
             if ! grep -qvE '^docs/|\.md$' <<< "$files"; then
               code=false
+              mutation=false
               grep -qx 'SPEC\.md' <<< "$files" || spec=false
             fi
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "spec=$spec" | tee -a "$GITHUB_OUTPUT"
+          echo "mutation=$mutation" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint
@@ -291,6 +297,32 @@ jobs:
       - name: Run cucumber spec tests
         run: pnpm run test:spec
 
+  mutation:
+    name: Mutation Tests
+    # Does not wait for the fast checks, because it is one of the slowest jobs.
+    needs: changes
+    if: needs.changes.outputs.mutation == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test the mutation scripts
+        run: pnpm run test:mutation-script
+      - name: Check the survivor limits of the protected files
+        run: pnpm run test:mutation:protected
+
   validate-workflows:
     runs-on: ubuntu-latest
     permissions:
@@ -320,6 +352,7 @@ jobs:
       - commitlint
       - bun
       - spec-compliance
+      - mutation
       - validate-workflows
     runs-on: ubuntu-latest
     steps:
@@ -331,7 +364,8 @@ jobs:
           jq -e '
             .changes.outputs as $run |
             (if $run.code == "false" then ["types", "fallow", "test", "bun"] else [] end
-              + if $run.spec == "false" then ["spec-compliance"] else [] end) as $optional |
+              + if $run.spec == "false" then ["spec-compliance"] else [] end
+              + if $run.mutation == "false" then ["mutation"] else [] end) as $optional |
             all(to_entries[];
               .value.result == "success" or
               (.value.result == "skipped" and (.key | IN($optional[]))))
