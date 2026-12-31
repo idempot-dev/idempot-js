@@ -85,6 +85,14 @@ export class RedisIdempotencyStore {
   }
 
   /**
+   * @param {string} key
+   * @returns {string}
+   */
+  #recordKey(key) {
+    return `${this.prefix}${key}`;
+  }
+
+  /**
    * @param {string} fingerprint
    * @returns {string}
    */
@@ -103,7 +111,7 @@ export class RedisIdempotencyStore {
   async lookup(key, fingerprint) {
     // Pipeline for parallel execution
     const pipeline = this.client.pipeline();
-    pipeline.get(`${this.prefix}${key}`);
+    pipeline.get(this.#recordKey(key));
     pipeline.get(this.#indexKey(fingerprint));
     const results = await pipeline.exec();
 
@@ -128,7 +136,7 @@ export class RedisIdempotencyStore {
     // If fingerprint found, fetch that record
     let byFingerprint = null;
     if (fpKeyJson) {
-      const recordJson = await this.client.get(`${this.prefix}${fpKeyJson}`);
+      const recordJson = await this.client.get(this.#recordKey(fpKeyJson));
       const record = recordJson ? JSON.parse(recordJson) : null;
       if (record?.fingerprint === fingerprint) {
         byFingerprint = record;
@@ -158,7 +166,7 @@ export class RedisIdempotencyStore {
     const result = await this.client.eval(
       CLAIM_AND_INDEX,
       2,
-      `${this.prefix}${key}`,
+      this.#recordKey(key),
       this.#indexKey(fingerprint),
       JSON.stringify(record),
       key,
@@ -191,7 +199,8 @@ export class RedisIdempotencyStore {
     }
 
     // Fetch existing record
-    const existingJson = await this.client.get(`${this.prefix}${key}`);
+    const recordKey = this.#recordKey(key);
+    const existingJson = await this.client.get(recordKey);
     if (!existingJson) {
       throw new Error(`No record found for key: ${key}`);
     }
@@ -201,13 +210,9 @@ export class RedisIdempotencyStore {
     record.response = response;
 
     // Get remaining TTL and re-set with updated record
-    const ttl = await this.client.ttl(`${this.prefix}${key}`);
+    const ttl = await this.client.ttl(recordKey);
     if (ttl > 0) {
-      await this.client.setex(
-        `${this.prefix}${key}`,
-        ttl,
-        JSON.stringify(record)
-      );
+      await this.client.setex(recordKey, ttl, JSON.stringify(record));
     } else {
       throw new Error(`Record expired or missing for key: ${key}`);
     }
@@ -233,7 +238,7 @@ export class RedisIdempotencyStore {
     const result = await this.client.eval(
       COMPLETE_AND_INDEX,
       2,
-      `${this.prefix}${key}`,
+      this.#recordKey(key),
       this.#indexKey(fingerprint),
       claim.expiresAt,
       expiresAt,
