@@ -12,6 +12,8 @@ The suite checks the rules in `packages/core/src/store/interface.js`. If you add
 
 The unit tests of PostgreSQL, MySQL and Redis run the suite against fake clients. `tests/integration/store-suite.test.js` runs it against the real databases.
 
+The suite waits 20 ms for a record to expire. If a store expires a record later than that, set `expiryDelayMs`. Redis needs 1,100 ms, because it rounds a time to live up to one second.
+
 Individual store test files should:
 
 1. Call `runStoreTests()` with their adapter configuration
