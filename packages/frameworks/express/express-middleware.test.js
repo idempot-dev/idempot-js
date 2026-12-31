@@ -170,6 +170,26 @@ test("express - a problem response uses the json spaces setting", async (t) => {
   t.equal(text, JSON.stringify(JSON.parse(text), null, 2));
 });
 
+test("express - a problem response calls a wrapped res.send one time", async (t) => {
+  const { store } = createRecordingStore();
+  const app = express();
+  let calls = 0;
+  app.use((_req, res, next) => {
+    const { send } = res;
+    res.send = (body) => {
+      calls++;
+      return send.call(res, body);
+    };
+    next();
+  });
+  app.post("/test", idempotency({ store }), (_req, res) => res.end());
+  const { post, close } = await serve(app);
+  t.teardown(close);
+
+  t.equal((await post("short")).status, 400);
+  t.equal(calls, 1);
+});
+
 for (const [name, install, contentType, body, fingerprintedText] of [
   [
     "a string body",
@@ -253,7 +273,12 @@ for (const [version, createApp] of [
       const { status } = await post(RACE_KEY);
       t.equal(status, 500);
       t.ok(received instanceof Error);
-      t.equal(thrown instanceof Error ? received : received?.cause, thrown);
+      if (thrown instanceof Error) {
+        t.equal(received, thrown);
+      } else {
+        t.equal(received.message, "The idempotency middleware failed");
+        t.equal(received.cause, thrown);
+      }
     });
   }
 }
