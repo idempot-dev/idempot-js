@@ -241,13 +241,21 @@ for (const path of [
 }
 
 test("table - has each package of the repository", () => {
-  const packages = ["packages/frameworks", "packages/stores"].flatMap((group) =>
-    readdirSync(join(ROOT, group)).map((name) => `${group}/${name}`)
+  const manifests = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "packages/**/package.json"
+    ],
+    { cwd: ROOT, encoding: "utf8" }
   );
 
   assert.deepEqual(
     Object.keys(PACKAGES).sort(),
-    ["packages/core", ...packages].sort()
+    manifests.trim().split("\n").map(dirname).sort()
   );
 });
 
@@ -445,6 +453,8 @@ test("command - removes the sandbox and the test processes after a signal", asyn
 
 const LIMITS = "scripts/mutation-survivor-limits.json";
 const OTHER_CORE = "packages/core/src/b.js";
+const REDIS = "packages/stores/redis/node-redis.js";
+const addRedis = ({ root }) => writeFiles(root, { [REDIS]: FIVE_LINES });
 
 /** A mutant as it is in the report of Stryker */
 const mutant = (status, line, statusReason) => ({
@@ -696,15 +706,114 @@ test("protected - accepts an empty list without origin/main", () => {
   assert.equal(started, false);
 });
 
-test("protected - fails together with a path", () => {
-  const { status, output, started } = runProtected({
-    limits: { [CORE]: 0 },
-    args: [CORE]
+test("protected - tests only the files of the folder", () => {
+  const { status, output, recorded } = runProtected({
+    limits: { [CORE]: 0, [REDIS]: 1 },
+    mutants: { [CORE]: survivors(1), [REDIS]: survivors(1) },
+    args: ["stores"],
+    prepare: addRedis
   });
 
-  assert.match(output, /--protected does not accept paths/);
+  assert.match(output, /node-redis\.js: 1 survivor, limit 1/);
+  assert.doesNotMatch(output, /src\/a\.js/);
+  assert.deepEqual(recorded().mutate, [REDIS]);
+  assert.equal(status, 0);
+});
+
+test("protected - tests the files of all folders without a name", () => {
+  const { status, output } = runProtected({
+    limits: { [CORE]: 1, [REDIS]: 1 },
+    mutants: { [CORE]: survivors(1), [REDIS]: survivors(1) },
+    prepare: addRedis
+  });
+
+  assert.match(output, /src\/a\.js: 1 survivor, limit 1/);
+  assert.match(output, /node-redis\.js: 1 survivor, limit 1/);
+  assert.equal(status, 0);
+});
+
+test("protected - accepts a folder without a protected file", () => {
+  const { status, output, started } = runProtected({
+    limits: { [CORE]: 0 },
+    args: ["stores"]
+  });
+
+  assert.match(output, /No file in packages\/stores is protected/);
+  assert.equal(status, 0);
+  assert.equal(started, false);
+});
+
+for (const limits of [{ [CORE]: 0 }, {}]) {
+  test(`protected - fails for an unknown folder with the list ${JSON.stringify(limits)}`, () => {
+    const { status, output, started } = runProtected({
+      limits,
+      args: ["store"]
+    });
+
+    assert.match(
+      output,
+      /packages\/store has no package.*core, frameworks, stores/
+    );
+    assert.equal(status, 1);
+    assert.equal(started, false);
+  });
+}
+
+test("protected - fails for more than one folder", () => {
+  const { status, output, started } = runProtected({
+    limits: { [CORE]: 0 },
+    args: ["core", "stores"]
+  });
+
+  assert.match(output, /--protected accepts only one folder/);
   assert.equal(status, 1);
   assert.equal(started, false);
+});
+
+for (const [name, file, limit] of [
+  ["a limit that is not valid", CORE, -1],
+  ["an absent file", "packages/core/src/absent.js", 0],
+  ["a file outside packages", "scripts/mutation-test.js", 0]
+]) {
+  test(`protected - fails for ${name} in a different folder`, () => {
+    const { status, output, started } = runProtected({
+      limits: { [file]: limit, [REDIS]: 0 },
+      args: ["stores"],
+      prepare: addRedis
+    });
+
+    assert.ok(output.includes(file));
+    assert.equal(status, 1);
+    assert.equal(started, false);
+  });
+}
+
+test("protected - reports a skipped package only for its folder", () => {
+  const file = "packages/stores/bun-sql/index.js";
+  const run = (folder) =>
+    runProtected({
+      limits: { [CORE]: 0, [file]: 0 },
+      mutants: { [CORE]: [mutant("Killed", 1)] },
+      args: [folder],
+      prepare: ({ root }) => writeFiles(root, { [file]: FIVE_LINES })
+    });
+
+  const core = run("core");
+  assert.doesNotMatch(core.output, /bun-sql/);
+  assert.equal(core.status, 0);
+  const stores = run("stores");
+  assert.match(stores.output, /bun-sql\/index\.js: failed, .*Bun/);
+  assert.equal(stores.status, 1);
+});
+
+test("protected - shows the note of a store with a fake client", () => {
+  const { output } = runProtected({
+    limits: { [REDIS]: 0 },
+    mutants: { [REDIS]: [mutant("Killed", 1)] },
+    prepare: addRedis
+  });
+
+  assert.match(output, /stores\/redis: .*integration tests did not run/);
 });
 
 test("protected - names the files if Stryker fails", () => {

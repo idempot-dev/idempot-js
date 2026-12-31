@@ -89,7 +89,7 @@ Every PR runs the same checks as local:
 - Bun runtime tests
 - Spec compliance tests (Cucumber)
 - Workflow validation
-- Survivor limits of the protected files (`pnpm run test:mutation:protected`), if the PR changes more than documentation
+- Survivor limits of the protected files (`pnpm run test:mutation:protected`, or with `core`, `frameworks` or `stores` for one folder), if the PR changes more than documentation
 
 ---
 

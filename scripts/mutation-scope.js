@@ -25,6 +25,11 @@ export const PACKAGES = {
   "packages/stores/sqlite": {}
 };
 
+/** The folders in `packages/` that contain the packages. CI has a job for each. */
+export const FOLDERS = [
+  ...new Set(Object.keys(PACKAGES).map((directory) => directory.split("/")[1]))
+];
+
 /**
  * @typedef {object} PackageScope
  * @property {string} directory The directory of the package, from the root.
