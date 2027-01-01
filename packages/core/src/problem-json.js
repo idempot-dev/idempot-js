@@ -3,8 +3,6 @@
  * @module problem-json
  */
 
-import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "./validation.js";
-
 /**
  * @typedef {Object} ProblemDetails
  * @property {string} type - URI of the problem type
@@ -18,6 +16,75 @@ import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "./validation.js";
 
 const SPEC_URL =
   "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header-07";
+
+/**
+ * Message returned when an idempotency key is already being processed by a
+ * concurrent request. `conflictErrorResponse` recognizes a concurrent request
+ * by this value.
+ */
+export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =
+  "A request with this idempotency key is already being processed";
+
+/**
+ * Why a request must not run:
+ * - `payload-mismatch`: the key was used with a different payload.
+ * - `in-progress`: a request with the key is in progress.
+ * - `key-mismatch`: the payload was used with a different key.
+ * @typedef {"payload-mismatch" | "in-progress" | "key-mismatch"} ConflictReason
+ */
+
+/** @type {Record<ConflictReason, {section: string, title: string, detail: string, status: number, retryable: boolean}>} */
+export const CONFLICTS = {
+  "payload-mismatch": {
+    section: "2.2",
+    title: "Idempotency-Key is already used",
+    detail: "Idempotency key reused with different request payload",
+    status: 422,
+    retryable: false
+  },
+  "in-progress": {
+    section: "2.6",
+    title: "A request is outstanding for this Idempotency-Key",
+    detail: IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
+    status: 409,
+    retryable: true
+  },
+  "key-mismatch": {
+    section: "2.2",
+    title: "Fingerprint conflict",
+    detail:
+      "This request was already processed with a different idempotency key",
+    status: 409,
+    retryable: false
+  }
+};
+
+/**
+ * @param {ConflictReason} reason
+ * @param {Object} options
+ * @param {string} options.instance - Unique error instance URI
+ * @param {string} [options.idempotencyKey] - The idempotency key from request
+ * @returns {ProblemDetails} RFC 9457 problem response
+ */
+export function conflictProblem(reason, { instance, idempotencyKey }) {
+  const { section, title, detail, status, retryable } = CONFLICTS[reason];
+
+  /** @type {ProblemDetails} */
+  const response = {
+    type: `${SPEC_URL}#section-${section}`,
+    title,
+    detail,
+    status,
+    instance,
+    retryable
+  };
+
+  if (idempotencyKey !== undefined) {
+    response.idempotency_key = idempotencyKey;
+  }
+
+  return response;
+}
 
 /**
  * Build the problem response for a conflict. Only the error
@@ -35,28 +102,11 @@ export function conflictErrorResponse(
   error,
   options = /** @type {any} */ ({})
 ) {
-  const { instance, idempotencyKey } = options;
-  const isConcurrent = error === IDEMPOTENCY_KEY_PROCESSING_MESSAGE;
+  const otherReason = status === 409 ? "key-mismatch" : "payload-mismatch";
+  const reason =
+    error === IDEMPOTENCY_KEY_PROCESSING_MESSAGE ? "in-progress" : otherReason;
 
-  /** @type {ProblemDetails} */
-  const response = {
-    type: `${SPEC_URL}#section-${isConcurrent ? "2.6" : "2.2"}`,
-    title: isConcurrent
-      ? "A request is outstanding for this Idempotency-Key"
-      : status === 409
-        ? "Fingerprint conflict"
-        : "Idempotency-Key is already used",
-    detail: error,
-    status,
-    instance,
-    retryable: isConcurrent
-  };
-
-  if (idempotencyKey !== undefined) {
-    response.idempotency_key = idempotencyKey;
-  }
-
-  return response;
+  return { ...conflictProblem(reason, options), detail: error, status };
 }
 
 /**

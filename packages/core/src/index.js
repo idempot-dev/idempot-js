@@ -21,8 +21,7 @@ export {
   checkLookupConflicts,
   reconcileLookup,
   shouldProcessRequest,
-  getCachedResponse,
-  IDEMPOTENCY_KEY_PROCESSING_MESSAGE
+  getCachedResponse
 } from "./validation.js";
 export {
   prepareStoredResponse,
@@ -39,6 +38,7 @@ export { DEFAULT_OPTIONS as defaultOptions } from "./default-options.js";
 export { applyDefaults } from "./apply-defaults.js";
 export { toLoggable } from "./to-loggable.js";
 export {
+  IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
   conflictErrorResponse,
   keyValidationErrorResponse,
   missingKeyResponse,
