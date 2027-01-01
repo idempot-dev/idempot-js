@@ -1,5 +1,5 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { inspect } from "node:util";
+import sinon from "sinon";
 import { test } from "tap";
 import {
   IdempotencyClaimLostError,
@@ -12,6 +12,30 @@ function wrappedCatch(promise) {
   return promise.catch((error) => {
     throw error;
   });
+}
+
+/** Fakes the timers until the test ends. */
+function fakeClock(t) {
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  t.teardown(() => clock.restore());
+  return clock;
+}
+
+/**
+ * Fires one timer at a time and stops when the call settles, so that the test
+ * sees the state at that moment.
+ */
+async function settle(clock, call) {
+  let settled = false;
+  const stop = () => {
+    settled = true;
+  };
+  call.then(stop, stop);
+  await clock.tickAsync(0);
+  while (!settled && clock.countTimers() > 0) {
+    await clock.nextAsync();
+  }
+  return call;
 }
 
 test("withResilience - wraps store operations", async (t) => {
@@ -42,6 +66,7 @@ test("withResilience - wraps store operations", async (t) => {
 });
 
 test("withResilience - retries on failure", async (t) => {
+  const clock = fakeClock(t);
   let attempts = 0;
   const flakyStore = {
     lookup: async () => {
@@ -56,12 +81,13 @@ test("withResilience - retries on failure", async (t) => {
   };
 
   const { store } = withResilience(flakyStore, { maxRetries: 3 });
-  await store.lookup("key", "fp");
+  await settle(clock, store.lookup("key", "fp"));
 
   t.equal(attempts, 3, "should retry until success");
 });
 
 test("withResilience - throws after max retries", async (t) => {
+  const clock = fakeClock(t);
   let attempts = 0;
   const alwaysFailingStore = {
     lookup: async () => {
@@ -75,7 +101,7 @@ test("withResilience - throws after max retries", async (t) => {
   const { store } = withResilience(alwaysFailingStore, { maxRetries: 3 });
 
   try {
-    await store.lookup("key", "fp");
+    await settle(clock, store.lookup("key", "fp"));
     t.fail("should have thrown");
   } catch (error) {
     t.equal(attempts, 3, "should have retried 3 times");
@@ -142,6 +168,7 @@ test("withResilience - maxRetries: 0 with a healthy store", async (t) => {
 });
 
 test("withResilience - waits retryDelayMs only between attempts", async (t) => {
+  const clock = fakeClock(t);
   let calls = 0;
   const failingStore = {
     lookup: async () => {
@@ -155,18 +182,24 @@ test("withResilience - waits retryDelayMs only between attempts", async (t) => {
   const delays = { retryDelayMs: 200, timeoutMs: 50 };
 
   const single = withResilience(failingStore, { ...delays, maxRetries: 1 });
-  await t.rejects(
-    single.store.lookup("key", "fp"),
-    { message: "Store failure" },
-    "should not wait after the last attempt"
+  await settle(
+    clock,
+    t.rejects(
+      single.store.lookup("key", "fp"),
+      { message: "Store failure" },
+      "should not wait after the last attempt"
+    )
   );
 
   calls = 0;
   const double = withResilience(failingStore, { ...delays, maxRetries: 2 });
-  await t.rejects(
-    double.store.lookup("key", "fp"),
-    { message: /Timed out/ },
-    "should wait before the second attempt"
+  await settle(
+    clock,
+    t.rejects(
+      double.store.lookup("key", "fp"),
+      { message: /Timed out/ },
+      "should wait before the second attempt"
+    )
   );
   t.equal(calls, 1, "second attempt should not start before the delay ends");
 });
@@ -184,11 +217,12 @@ for (const { name, failAfterMs, retryDelayMs } of [
   }
 ]) {
   test(`withResilience - no store calls after a timeout ${name}`, async (t) => {
+    const clock = fakeClock(t);
     let calls = 0;
     const failingStore = {
       lookup: async () => {
         calls++;
-        await sleep(failAfterMs);
+        await new Promise((resolve) => setTimeout(resolve, failAfterMs));
         throw new Error("Store failure");
       },
       startProcessing: async () => {},
@@ -200,10 +234,13 @@ for (const { name, failAfterMs, retryDelayMs } of [
       maxRetries: 3,
       retryDelayMs
     });
-    await t.rejects(store.lookup("key", "fp"), { message: /Timed out/ });
+    await settle(
+      clock,
+      t.rejects(store.lookup("key", "fp"), { message: /Timed out/ })
+    );
     t.equal(calls, 1, "store calls before the timeout");
 
-    await sleep(500);
+    await clock.tickAsync(500);
     t.equal(calls, 1, "store calls in total");
   });
 }
@@ -370,6 +407,7 @@ test("withResilience - writes still trip the circuit breaker", async (t) => {
 });
 
 test("withResilience - respects timeout", async (t) => {
+  const clock = fakeClock(t);
   const slowStore = {
     lookup: async () => {
       await new Promise((r) => setTimeout(r, 200));
@@ -382,7 +420,7 @@ test("withResilience - respects timeout", async (t) => {
   const { store } = withResilience(slowStore, { timeoutMs: 100 });
 
   try {
-    await store.lookup("key", "fp");
+    await settle(clock, store.lookup("key", "fp"));
     t.fail("should have timed out");
   } catch (error) {
     t.ok(error.message.includes("Timed out"), "should throw timeout error");
@@ -693,10 +731,11 @@ test("withResilience - close calls underlying store close", async (t) => {
 
 /**
  * Looks up a key one time and records what the options changed.
+ * @param {object} clock - From fakeClock
  * @param {Object} options
  * @param {{ delayMs?: number, error?: Error }} [behavior] - How the store answers
  */
-async function observeLookup(options, { delayMs = 0, error } = {}) {
+async function observeLookup(clock, options, { delayMs = 0, error } = {}) {
   let calls = 0;
   const { store, circuit } = withResilience(
     {
@@ -713,9 +752,12 @@ async function observeLookup(options, { delayMs = 0, error } = {}) {
     },
     options
   );
-  const message = await store.lookup("key", "fp").then(
-    () => "found",
-    (lookupError) => lookupError?.message
+  const message = await settle(
+    clock,
+    store.lookup("key", "fp").then(
+      () => "found",
+      (lookupError) => lookupError?.message
+    )
   );
   return { message, calls, opened: circuit.opened };
 }
@@ -750,9 +792,14 @@ for (const { name, options, behavior, expected } of [
   }
 ]) {
   test(`withResilience - ${name}: undefined gives the default`, async (t) => {
-    t.strictSame(await observeLookup(options, behavior), expected, "omitted");
+    const clock = fakeClock(t);
     t.strictSame(
-      await observeLookup({ ...options, [name]: undefined }, behavior),
+      await observeLookup(clock, options, behavior),
+      expected,
+      "omitted"
+    );
+    t.strictSame(
+      await observeLookup(clock, { ...options, [name]: undefined }, behavior),
       expected,
       "undefined"
     );
@@ -909,14 +956,15 @@ test("withResilience - logs a retried failure once, and not if a retry succeeds"
 });
 
 test("withResilience - logs a timeout once", async (t) => {
+  const clock = fakeClock(t);
   const { lookup, logged } = loggingFixture(
     t,
     { lookup: [hang, hang] },
     { timeoutMs: 20 }
   );
 
-  await lookup();
-  await lookup();
+  await settle(clock, lookup());
+  await settle(clock, lookup());
 
   const entries = logged();
   t.equal(entries.length, 1);
@@ -926,6 +974,7 @@ test("withResilience - logs a timeout once", async (t) => {
 });
 
 test("withResilience - the log of a timeout contains the error of the last attempt", async (t) => {
+  const clock = fakeClock(t);
   const refused = new Error("connect ECONNREFUSED");
   const denied = new Error("password authentication failed");
   const { lookup, logged } = loggingFixture(
@@ -935,7 +984,7 @@ test("withResilience - the log of a timeout contains the error of the last attem
   );
 
   for (let i = 0; i < 3; i++) {
-    await lookup();
+    await settle(clock, lookup());
   }
 
   t.strictSame(
