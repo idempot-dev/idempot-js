@@ -122,18 +122,16 @@ export class RedisIdempotencyStore {
       throw error;
     }
 
-    // Parse record by key
     const byKey = byKeyJson ? JSON.parse(byKeyJson) : null;
 
-    // If fingerprint found, fetch that record
-    let byFingerprint = null;
-    if (indexedKey !== null) {
-      const recordJson = await this.client.get(this.#recordKey(indexedKey));
-      const record = recordJson ? JSON.parse(recordJson) : null;
-      if (record?.fingerprint === fingerprint) {
-        byFingerprint = record;
-      }
+    // If the read by key found nothing, a claim can start before this read.
+    let indexed = indexedKey === key ? byKey : null;
+    if (indexedKey !== null && !indexed) {
+      const indexedJson = await this.client.get(this.#recordKey(indexedKey));
+      indexed = indexedJson ? JSON.parse(indexedJson) : null;
     }
+    // An index entry can point to a later record with a different fingerprint.
+    const byFingerprint = indexed?.fingerprint === fingerprint ? indexed : null;
 
     return { byKey, byFingerprint };
   }
