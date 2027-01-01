@@ -148,9 +148,10 @@ run, and after an interruption with `SIGINT` or `SIGTERM`.
 ### Requirement: Mutation tests are not a gate
 
 The git hooks and `pnpm verify` MUST NOT run mutation tests. CI MUST test all protected files
-when a pull request changes more than documentation, with one job for each folder in `packages/`, and
-MUST fail if one of these jobs fails. The result MUST NOT stop a release from `main`. CI MUST NOT run
-mutation tests of other files or require a mutation score for them.
+when a pull request changes more than documentation, with one job for each folder in `packages/`, or
+for each part of a folder that has parts, and MUST fail if one of these jobs fails. The result MUST
+NOT stop a release from `main`. CI MUST NOT run mutation tests of other files or require a mutation
+score for them.
 
 #### Scenario: Survivors on a branch
 
@@ -180,8 +181,15 @@ mutation tests of other files or require a mutation score for them.
 
 - **GIVEN** a pull request that adds a survivor to a protected adapter
 - **WHEN** CI runs
-- **THEN** the job for `frameworks` fails, the jobs for `core` and `stores` run to their end, and the
-  required check fails
+- **THEN** the job for `frameworks` fails, all other mutation jobs run to their end, and the required
+  check fails
+
+#### Scenario: Failure in one part
+
+- **GIVEN** a pull request that adds a survivor to a protected file of `core/1`
+- **WHEN** CI runs
+- **THEN** the job for `core/1` fails, all other mutation jobs run to their end, and the required
+  check fails
 
 ### Requirement: Instructions define how to handle survivors
 
@@ -280,8 +288,8 @@ each file, and the location of each timeout that depends on the clock.
 ### Requirement: Each protected file is tested
 
 The command for protected files MUST exit with a code other than 0 if it cannot test a file of the
-list in the selected folder, or if a comment makes Stryker ignore a mutant of the file. Without a
-folder, this applies to each file of the list. It MUST name the file and the reason.
+list in the selected folder or part, or if a comment makes Stryker ignore a mutant of the file.
+Without a name, this applies to each file of the list. It MUST name the file and the reason.
 
 #### Scenario: File is absent
 
@@ -325,6 +333,12 @@ folder, this applies to each file of the list. It MUST name the file and the rea
 - **WHEN** the tests of the mutation scripts run
 - **THEN** they fail and name the folder
 
+#### Scenario: Part without a CI job
+
+- **GIVEN** a folder with three parts, and no mutation job of CI that tests the third part
+- **WHEN** the tests of the mutation scripts run
+- **THEN** they fail and name the part
+
 ### Requirement: The list of protected files can be empty
 
 With an empty list, the command for protected files MUST state that no file is protected, MUST exit
@@ -340,8 +354,8 @@ with code 0, and MUST NOT mutate other files.
 
 The command for protected files MUST accept the name of one folder in `packages/`, and MUST then
 mutate only the protected files in that folder. Without a name, it MUST mutate all protected files.
-With the name of a folder that has no package, or with more than one name, it MUST exit with a code
-other than 0.
+With a name that is not a folder with a package or a part of one, or with more than one name, it MUST
+exit with a code other than 0.
 
 #### Scenario: One folder
 
@@ -365,7 +379,7 @@ other than 0.
 #### Scenario: Name that is not a folder
 
 - **WHEN** the command for protected files runs for `store`
-- **THEN** it names the argument and the folders, tests no mutant, and exits with a code other than
+- **THEN** it names the argument, the folders and the parts, tests no mutant, and exits with a code other than
   0, also if the list is empty
 
 #### Scenario: List that is not valid in a different folder
@@ -385,3 +399,55 @@ other than 0.
 - **GIVEN** a protected file of the Redis store
 - **WHEN** the command for protected files prints the result of that store
 - **THEN** it states that the integration tests did not run and can detect more faults
+
+### Requirement: A folder can have parts
+
+The protected files of a folder can be divided into parts. The command for protected files MUST
+accept the name of one part, and MUST then mutate only the protected files in that part. Each
+protected file of the folder MUST be in exactly one part. With the name of the folder, the command
+MUST mutate the files of all its parts.
+
+#### Scenario: One part
+
+- **GIVEN** protected files in `core/1` and in `core/2`
+- **WHEN** the command for protected files runs for `core/1`
+- **THEN** it mutates only the files of `core/1`, and a different number of survivors in a file of
+  `core/2` does not change the exit code
+
+#### Scenario: Folder that has parts
+
+- **GIVEN** protected files in `core/1` and in `core/2`
+- **WHEN** the command for protected files runs for `core`
+- **THEN** it mutates the files of both parts
+
+#### Scenario: New file
+
+- **GIVEN** a new protected file of core that no part names
+- **WHEN** the command for protected files runs for the last part of core
+- **THEN** it mutates the new file
+
+#### Scenario: Part without a protected file
+
+- **GIVEN** a list without a file of `core/1`
+- **WHEN** the command for protected files runs for `core/1`
+- **THEN** it states that no file in the part is protected, tests no mutant, and exits with code 0
+
+#### Scenario: Part that does not exist
+
+- **GIVEN** a folder with three parts
+- **WHEN** the command for protected files runs for a fourth part of the folder, or for a part of a
+  folder without parts
+- **THEN** it names the argument and the names that it accepts, tests no mutant, and exits with a
+  code other than 0
+
+#### Scenario: List that is not valid in a different part
+
+- **GIVEN** a list in which a file of `core/2` is absent
+- **WHEN** the command for protected files runs for `core/1`
+- **THEN** it names the absent file, tests no mutant, and exits with a code other than 0
+
+#### Scenario: Part that names a file without a limit
+
+- **GIVEN** a part that names a file that is not in the list of protected files
+- **WHEN** the tests of the mutation scripts run
+- **THEN** they fail and name the file
