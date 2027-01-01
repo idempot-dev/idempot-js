@@ -100,6 +100,26 @@ async function setupSchema(t) {
   return { schema, client, createStore };
 }
 
+t.test(
+  "creates a schema that does not exist, with quotes in its name",
+  async (t) => {
+    const id = generateTestId();
+    const schema = `"t${id}""'"`;
+    const store = new PostgresIdempotencyStore(postgresOptions(`t${id}"'`));
+    t.teardown(async () => {
+      await store.close();
+      await dropPostgresSchema(schema);
+    });
+
+    await store.startProcessing("key", "fp", 60000);
+
+    const { rows } = await store.pool.query(
+      `SELECT key FROM ${schema}.idempotency_records`
+    );
+    t.same(rows, [{ key: "key" }]);
+  }
+);
+
 t.test("a new table rejects an unknown status", async (t) => {
   const { schema, client, createStore } = await setupSchema(t);
   await createStore().lookup("key", "fp");

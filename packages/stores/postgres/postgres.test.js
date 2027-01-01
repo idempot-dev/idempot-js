@@ -16,8 +16,8 @@ runStoreTests({
   name: "postgres",
   test,
   createStore: () => {
-    const pool = createFakePgPool();
-    return new PostgresIdempotencyStore({ pool });
+    const pool = createFakePgPool('my ""app');
+    return new PostgresIdempotencyStore({ pool, schema: 'my "app' });
   }
 });
 
