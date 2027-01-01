@@ -185,25 +185,32 @@ test("sqlite - complete saves the response after another connection releases the
   const claim = await store.startProcessing("key", "fp", 60000);
   store.db.pragma("busy_timeout = 150");
   lockHolder.exec("BEGIN IMMEDIATE");
-  // The attempts must not block the event loop, or this timer is late.
-  const start = performance.now();
-  let released;
-  setTimeout(() => {
-    lockHolder.exec("ROLLBACK");
-    released = performance.now() - start;
-  }, 600);
+
+  const readLimit = () => store.db.pragma("busy_timeout", { simple: true });
+  const prepare = store.db.prepare.bind(store.db);
+  // A limit above 0 blocks the event loop during the attempt.
+  const limits = [];
+  sinon.replace(store.db, "prepare", (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE")) {
+      return statement;
+    }
+    return {
+      run(...values) {
+        limits.push(readLimit());
+        if (limits.length === 3) {
+          lockHolder.exec("ROLLBACK");
+        }
+        return statement.run(...values);
+      }
+    };
+  });
 
   const response = { status: 200, headers: {}, body: "saved" };
-  const waits = sinon.spy(store.db, "pragma");
   await store.complete("key", response, { claim, ttlMs: 60000 });
 
-  t.ok(released < 700, `the event loop runs during the wait (${released} ms)`);
-  t.ok(waits.calledWith("busy_timeout = 0"), "no attempt blocks");
-  t.equal(
-    store.db.pragma("busy_timeout", { simple: true }),
-    150,
-    "keeps the limit of the application"
-  );
+  t.same(limits, [0, 0, 0], "no attempt blocks");
+  t.equal(readLimit(), 150, "keeps the limit of the application");
   const { byKey } = await store.lookup("key", "fp");
   t.same(byKey.response, response);
 });
