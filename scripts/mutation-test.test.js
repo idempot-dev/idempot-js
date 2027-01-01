@@ -24,7 +24,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { findScope, FOLDERS, PACKAGES } from "./mutation-scope.js";
+import { NAMED_PARTS } from "./mutation-parts.js";
+import { findScope, PACKAGES, TARGETS } from "./mutation-scope.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = "packages/core/src/a.js";
@@ -777,7 +778,7 @@ test("protected - accepts a folder without a protected file", () => {
     args: ["stores"]
   });
 
-  assert.match(output, /No file in packages\/stores is protected/);
+  assert.match(output, /No file in stores is protected/);
   assert.equal(status, 0);
   assert.equal(started, false);
 });
@@ -789,14 +790,110 @@ for (const limits of [{ [CORE]: 0 }, {}]) {
       args: ["store"]
     });
 
-    assert.match(
-      output,
-      /packages\/store has no package.*core, frameworks, stores/
-    );
+    assert.match(output, /store is not a folder.*core, .*frameworks, stores/);
     assert.equal(status, 1);
     assert.equal(started, false);
   });
 }
+
+const [[PART_1], [PART_2]] = NAMED_PARTS.core;
+const addNamedFiles = ({ root }) =>
+  writeFiles(root, { [PART_1]: FIVE_LINES, [PART_2]: FIVE_LINES });
+
+test("protected - tests only the files of the part", () => {
+  const { status, output, recorded } = runProtected({
+    limits: { [PART_1]: 1, [PART_2]: 0, [CORE]: 0 },
+    mutants: {
+      [PART_1]: survivors(1),
+      [PART_2]: survivors(1),
+      [CORE]: survivors(1)
+    },
+    args: ["core/1"],
+    prepare: addNamedFiles
+  });
+
+  assert.ok(output.includes(`${PART_1}: 1 survivor, limit 1`));
+  assert.ok(!output.includes(PART_2));
+  assert.deepEqual(recorded().mutate, [PART_1]);
+  assert.equal(status, 0);
+});
+
+test("protected - tests a file that no part names in the last part", () => {
+  const { status, recorded } = runProtected({
+    limits: { [PART_1]: 0, [PART_2]: 0, [CORE]: 1 },
+    mutants: { [CORE]: survivors(1) },
+    args: [`core/${NAMED_PARTS.core.length + 1}`],
+    prepare: addNamedFiles
+  });
+
+  assert.deepEqual(recorded().mutate, [CORE]);
+  assert.equal(status, 0);
+});
+
+test("protected - tests all parts with the name of the folder", () => {
+  const { recorded } = runProtected({
+    limits: { [PART_1]: 0, [PART_2]: 0, [CORE]: 0, [REDIS]: 0 },
+    args: ["core"],
+    prepare: (repository) => {
+      addNamedFiles(repository);
+      addRedis(repository);
+    }
+  });
+
+  assert.deepEqual(recorded().mutate, [PART_1, PART_2, CORE]);
+});
+
+test("protected - accepts a part without a protected file", () => {
+  const { status, output, started } = runProtected({
+    limits: { [CORE]: 0 },
+    args: ["core/1"]
+  });
+
+  assert.match(output, /No file in core\/1 is protected/);
+  assert.equal(status, 0);
+  assert.equal(started, false);
+});
+
+for (const part of ["core/0", "core/4", "core/", "core/1/1", "stores/1"]) {
+  test(`protected - fails for the part ${part}`, () => {
+    const { status, output, started } = runProtected({
+      limits: { [CORE]: 0 },
+      args: [part]
+    });
+
+    assert.ok(output.includes(`${part} is not a folder`));
+    assert.match(output, /core, core\/1, core\/2, core\/3, frameworks, stores/);
+    assert.equal(status, 1);
+    assert.equal(started, false);
+  });
+}
+
+test("protected - fails for an absent file in a different part", () => {
+  const { status, output, started } = runProtected({
+    limits: { [PART_1]: 0, [PART_2]: 0 },
+    args: ["core/1"],
+    prepare: ({ root }) => writeFiles(root, { [PART_1]: FIVE_LINES })
+  });
+
+  assert.ok(output.includes(PART_2));
+  assert.equal(status, 1);
+  assert.equal(started, false);
+});
+
+test("parts - name each file one time, and only files with a limit", () => {
+  const limits = JSON.parse(readFileSync(join(ROOT, LIMITS), "utf8"));
+
+  for (const [folder, parts] of Object.entries(NAMED_PARTS)) {
+    const files = parts.flat();
+    assert.deepEqual(files, [...new Set(files)]);
+    assert.deepEqual(
+      files.filter(
+        (file) => !(file in limits && file.startsWith(`packages/${folder}/`))
+      ),
+      []
+    );
+  }
+});
 
 test("protected - fails for more than one folder", () => {
   const { status, output, started } = runProtected({
@@ -935,7 +1032,10 @@ test("CI - tests each folder of packages in a mutation job", () => {
   const [, folders] =
     /^ {6}matrix:\n {8}folder: \[(.*)\]\n {4}\S/m.exec(job) ?? [];
   assert.ok(folders, "the matrix is not only a list of folders in one line");
-  assert.deepEqual(folders.split(", ").sort(), [...FOLDERS].sort());
+  assert.deepEqual(
+    folders.split(", ").sort(),
+    TARGETS.filter((target) => !target.includes("/")).sort()
+  );
   assert.match(
     job,
     /^ {8}run: pnpm run test:mutation:protected \$\{\{ matrix\.folder \}\}$/m

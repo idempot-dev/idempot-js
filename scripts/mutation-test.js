@@ -5,8 +5,9 @@
  *   pnpm test:mutation                  the lines that differ from origin/main
  *   pnpm test:mutation <file> [...]     all lines of these files
  *   pnpm test:mutation:protected        all lines of the protected files
- *   pnpm test:mutation:protected <folder>
- *                                       only those in this folder of packages/
+ *   pnpm test:mutation:protected <target>
+ *                                       only those in this folder of packages/,
+ *                                       or in this part of it, such as core/1
  *
  * Only for protected files, the mutants that survive can change the exit code.
  * See docs/testing.md.
@@ -23,7 +24,7 @@ import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLimit, readLimits } from "./mutation-limits.js";
-import { findScope, FOLDERS } from "./mutation-scope.js";
+import { findScope, isInTarget, TARGETS } from "./mutation-scope.js";
 
 /** @typedef {import("./mutation-scope.js").PackageScope} PackageScope */
 /** @typedef {import("./mutation-limits.js").Mutant} Mutant */
@@ -189,33 +190,35 @@ async function testPackage(scope, timeoutMS) {
 
 /**
  * Find the protected files. An entry that is not valid is an error for each
- * folder, because it can belong to no folder and then no CI job reports it.
+ * target, because it can belong to no target and then no CI job reports it.
  * @param {string[]} files All protected files.
- * @param {string} [folder] Without it, the scope has all folders.
+ * @param {string} [target] Without it, the scope has all files.
  * @returns {PackageScope[]}
  */
-function findProtectedScope(files, folder) {
+function findProtectedScope(files, target) {
   // Without paths, `findScope` finds the changed lines.
   const packages = files.length > 0 ? findScope(root, files).packages : [];
-  return folder
-    ? packages.filter(({ directory }) =>
-        `${directory}/`.startsWith(`packages/${folder}/`)
-      )
-    : packages;
+  if (!target) {
+    return packages;
+  }
+  return packages
+    .map((scope) => ({
+      ...scope,
+      mutate: scope.mutate.filter((file) => isInTarget(file, target))
+    }))
+    .filter(({ mutate }) => mutate.length > 0);
 }
 
 /**
  * Test all lines of the protected files, and compare each file with its limit.
- * @param {string} [folder] The folder in `packages/`. Without it, all folders.
+ * @param {string} [target] One of `TARGETS`. Without it, all files.
  * @returns {Promise<number>} The exit code.
  */
-async function testProtectedFiles(folder) {
+async function testProtectedFiles(target) {
   const limits = readLimits(root);
-  const packages = findProtectedScope(Object.keys(limits), folder);
+  const packages = findProtectedScope(Object.keys(limits), target);
   if (packages.length === 0) {
-    console.log(
-      `No file ${folder ? `in packages/${folder} ` : ""}is protected.`
-    );
+    console.log(`No file ${target ? `in ${target} ` : ""}is protected.`);
     return 0;
   }
   let exitCode = 0;
@@ -306,16 +309,16 @@ async function main(args) {
   if (!args.includes("--protected")) {
     return testFiles(args);
   }
-  const [folder, ...others] = args.filter((arg) => arg !== "--protected");
+  const [target, ...others] = args.filter((arg) => arg !== "--protected");
   if (others.length > 0) {
-    throw new Error("--protected accepts only one folder.");
+    throw new Error("--protected accepts only one folder or part.");
   }
-  if (folder !== undefined && !FOLDERS.includes(folder)) {
+  if (target !== undefined && !TARGETS.includes(target)) {
     throw new Error(
-      `packages/${folder} has no package. Use one of: ${FOLDERS.join(", ")}.`
+      `${target} is not a folder with a package or a part of one. Use one of: ${TARGETS.join(", ")}.`
     );
   }
-  return testProtectedFiles(folder);
+  return testProtectedFiles(target);
 }
 
 try {
