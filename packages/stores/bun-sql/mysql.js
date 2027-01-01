@@ -101,17 +101,22 @@ async function purge(db, now) {
  * @throws {Error} the error of the driver, also if the key has a record
  */
 async function claim(db, key, fingerprint, expiresAt, now) {
-  const reclaimed = await db.unsafe(
-    "UPDATE idempotency_records SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE `key` = ? AND expires_at <= ?",
-    [fingerprint, expiresAt, key, now]
+  // Concurrent claims can deadlock, also if they have different keys.
+  const reclaimed = await retryOnMysqlDeadlock(() =>
+    db.unsafe(
+      "UPDATE idempotency_records SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE `key` = ? AND expires_at <= ?",
+      [fingerprint, expiresAt, key, now]
+    )
   );
   if (changedRows(reclaimed) > 0) {
     return;
   }
 
-  await db.unsafe(
-    "INSERT INTO idempotency_records (`key`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)",
-    [key, fingerprint, expiresAt]
+  await retryOnMysqlDeadlock(() =>
+    db.unsafe(
+      "INSERT INTO idempotency_records (`key`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)",
+      [key, fingerprint, expiresAt]
+    )
   );
 }
 
