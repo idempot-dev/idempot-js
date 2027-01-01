@@ -7,6 +7,7 @@ import { BunSqlIdempotencyStore } from "../../../packages/stores/bun-sql/index.j
 import { identifyApiRequest } from "../../../tests/integration/shared/request.js";
 import {
   createApp,
+  createTable,
   expectRecoveryFromStall,
   expectSavedResponse,
   generateIdempotencyKey,
@@ -211,6 +212,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   });
 
   test("first request creates record", async () => {
+    await createTable(store);
     const key = generateIdempotencyKey();
 
     const { recordKey } = await identifyApiRequest({
@@ -236,6 +238,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   });
 
   test("duplicate request returns cached response", async () => {
+    await createTable(store);
     const key = generateIdempotencyKey();
 
     const response1 = await makeRequest(port, {
@@ -274,6 +277,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   });
 
   test("conflict with same fingerprint different key", async () => {
+    await createTable(store);
     const key1 = generateIdempotencyKey();
     const key2 = generateIdempotencyKey();
 

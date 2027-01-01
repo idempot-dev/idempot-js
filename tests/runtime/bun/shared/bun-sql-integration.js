@@ -16,6 +16,16 @@ export function generateIdempotencyKey() {
   return "key" + ulid().toLowerCase();
 }
 
+/**
+ * Create the table of a store before the first request. The middleware stops a
+ * store operation after 500 ms, and that limit includes the table setup.
+ * @param {BunSqlIdempotencyStore} store
+ * @returns {Promise<void>}
+ */
+export async function createTable(store) {
+  await store.lookup("key", "fp");
+}
+
 export async function makeRequest(port, options) {
   const { idempotencyKey, body } = options;
   const headers = {
