@@ -128,8 +128,10 @@ async function lookup(db, key, fingerprint, now) {
   // ORDER BY, PostgreSQL can read the whole table in each lookup after a
   // purge of many records, until it updates the statistics of the table.
   // Without "+ 0", it can read all expired records for the same reason.
+  // SKIP LOCKED prevents a deadlock between two purges. ARRAY makes the subquery
+  // run only once: each run locks, and thus deletes, 10 more records.
   await db.unsafe(
-    "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10) AND expires_at + 0 <= $1",
+    "DELETE FROM idempotency_records WHERE key = ANY(ARRAY(SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10 FOR UPDATE SKIP LOCKED)) AND expires_at + 0 <= $1",
     [now]
   );
 
