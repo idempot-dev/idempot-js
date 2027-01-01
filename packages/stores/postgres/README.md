@@ -97,7 +97,7 @@ Mark a request as complete with its response data. Updates the record with statu
 
 ### `store.close()`
 
-Close the connection pool.
+Close the connection pool, also if you supplied it with the `pool` option.
 
 ## TypeScript Support
 
