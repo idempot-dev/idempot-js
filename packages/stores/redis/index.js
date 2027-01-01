@@ -1,4 +1,5 @@
 /**
+ * @typedef {import("@idempot/core").IdempotencyClaimLostError} IdempotencyClaimLostError
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").LookupResult} LookupResult
@@ -7,10 +8,12 @@
 
 /** @typedef {import("ioredis").Redis} Redis */
 
+import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
-  IdempotencyClaimLostError,
-  IdempotencyKeyExistsError
-} from "@idempot/core";
+  claimLostError,
+  createClaim,
+  missingRecordError
+} from "@idempot/core/store-claim";
 import { CLAIM_AND_INDEX, COMPLETE_AND_INDEX } from "./scripts.js";
 
 const DEFAULT_PREFIX = "idempotency:";
@@ -151,12 +154,10 @@ export class RedisIdempotencyStore {
    * @returns {Promise<RedisClaim>}
    */
   async startProcessing(key, fingerprint, ttlMs, lock) {
-    const holdMs = lock?.lockTtlMs ?? ttlMs;
-    // Each claim of a key has a later time than the claim before it, so the
-    // time identifies the claim.
-    const claim = { expiresAt: Date.now() + holdMs, fingerprint };
+    const now = Date.now();
+    const claim = { ...createClaim(now, ttlMs, lock), fingerprint };
 
-    const ttlSeconds = Math.ceil(holdMs / 1000);
+    const ttlSeconds = Math.ceil((claim.expiresAt - now) / 1000);
 
     const result = await this.client.eval(
       CLAIM_AND_INDEX,
@@ -204,7 +205,7 @@ export class RedisIdempotencyStore {
 
     const currentJson = await this.client.get(this.#recordKey(key));
     if (!currentJson) {
-      throw new Error(`No record found for key: ${key}`);
+      throw missingRecordError(key);
     }
     const current = JSON.parse(currentJson);
     // Redis rounds up, so it can still have a record that expired.
@@ -238,7 +239,7 @@ export class RedisIdempotencyStore {
     );
 
     if (result === "lost") {
-      throw new IdempotencyClaimLostError(`Claim lost for key: ${key}`);
+      throw claimLostError(key);
     }
     if (result !== "saved") {
       throw new Error("Unexpected Redis completion reply");
