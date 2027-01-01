@@ -255,27 +255,34 @@ describe("BunSqlIdempotencyStore", () => {
 
           test("saves the response after the release of the lock", async () => {
             instance.db.run("PRAGMA busy_timeout = 150");
-            // The attempts must not block the event loop, or this timer is late.
-            const start = performance.now();
-            let released;
-            setTimeout(() => {
-              lockHolder.run("ROLLBACK");
-              released = performance.now() - start;
-            }, 300);
+            const prepare = instance.db.prepare.bind(instance.db);
+            const readLimit = () =>
+              prepare("PRAGMA busy_timeout").get().timeout;
+            // A limit above 0 blocks the event loop during the attempt.
+            const limits = [];
+            spyOn(instance.db, "prepare").mockImplementation((sql) => {
+              const statement = prepare(sql);
+              if (!sql.includes("UPDATE")) {
+                return statement;
+              }
+              return {
+                run(...values) {
+                  limits.push(readLimit());
+                  if (limits.length === 3) {
+                    lockHolder.run("ROLLBACK");
+                  }
+                  return statement.run(...values);
+                }
+              };
+            });
 
-            const saves = Array.from({ length: 10 }, () =>
-              instance.complete("key", response, claimed)
-            );
-            await saves[0];
-            await Promise.allSettled(saves);
+            await instance.complete("key", response, claimed);
 
-            expect(released).toBeLessThan(450);
+            expect(limits).toEqual([0, 0, 0]);
+            // The limit of the application stays.
+            expect(readLimit()).toBe(150);
             const { byKey } = await instance.lookup("key", "fp");
             expect(byKey.response).toEqual(response);
-            // The limit of the application stays.
-            expect(instance.db.prepare("PRAGMA busy_timeout").get()).toEqual({
-              timeout: 150
-            });
           });
 
           test("fails if the lock stays for 5 seconds", async () => {
