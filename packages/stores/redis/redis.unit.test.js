@@ -251,7 +251,7 @@ test("RedisIdempotencyStore - a saved response creates a missing fingerprint ent
   t.equal(await client.get("fingerprint:test-fp"), "test-key");
 });
 
-test("RedisIdempotencyStore - complete without a claim replaces a claim that starts during the call", async (t) => {
+test("RedisIdempotencyStore - complete without a claim keeps a claim that starts during the call", async (t) => {
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client });
   await store.startProcessing("test-key", "old-fp", 60000);
@@ -264,28 +264,61 @@ test("RedisIdempotencyStore - complete without a claim replaces a claim that sta
     return value;
   };
 
-  await store.complete("test-key", { status: 200, headers: {}, body: "test" });
+  await t.rejects(
+    store.complete("test-key", { status: 200, headers: {}, body: "test" }),
+    IdempotencyClaimLostError
+  );
 
   const { byKey } = await store.lookup("test-key", "new-fp");
-  t.equal(byKey?.fingerprint, "old-fp");
-  t.equal(byKey?.status, "complete");
+  t.equal(byKey?.fingerprint, "new-fp");
+  t.equal(byKey?.status, "processing");
 });
 
-// Redis gives 0 for a record in its last half second, and refuses to write a
-// record with that time to live.
-for (const ttl of [-2, 0]) {
-  test(`RedisIdempotencyStore - complete throws when the TTL is ${ttl}`, async (t) => {
-    const client = createFakeRedisClient();
-    const store = new RedisIdempotencyStore({ client });
-    await store.startProcessing("test-key", "test-fp", 60000);
-    client.ttl = sinon.fake.resolves(ttl);
+test("RedisIdempotencyStore - complete without a claim keeps a later claim with the same expiry time", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+  t.teardown(() => clock.restore());
+  await store.startProcessing("test-key", "old-fp", 60000);
+  const { get } = client;
+  client.get = async (name) => {
+    const value = await get(name);
+    client.get = get;
+    await client.del("idempotency:test-key");
+    await store.startProcessing("test-key", "new-fp", 60000);
+    return value;
+  };
 
-    await t.rejects(
-      store.complete("test-key", { status: 200, headers: {}, body: "test" }),
-      /expired/
-    );
-  });
-}
+  await t.rejects(
+    store.complete("test-key", { status: 200, headers: {}, body: "test" }),
+    IdempotencyClaimLostError
+  );
+
+  const { byKey } = await store.lookup("test-key", "new-fp");
+  t.equal(byKey?.fingerprint, "new-fp");
+});
+
+test("RedisIdempotencyStore - complete without a claim keeps the remaining time to live, and at least one second", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+  t.teardown(() => clock.restore());
+  await store.startProcessing("test-key", "test-fp", 1500);
+
+  for (const [elapsedMs, ttlSeconds] of [
+    [400, 2],
+    [600, 1],
+    [600, 1]
+  ]) {
+    clock.tick(elapsedMs);
+    await store.complete("test-key", {
+      status: 200,
+      headers: {},
+      body: "test"
+    });
+    t.equal(client.eval.lastCall.args[6], ttlSeconds);
+  }
+});
 
 test("RedisIdempotencyStore - lookup ignores a fingerprint entry of an earlier record", async (t) => {
   const client = createFakeRedisClient();

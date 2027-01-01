@@ -70,7 +70,7 @@ Mark a request as being processed. Creates a new record with status `'processing
 
 ### `store.complete(key, response, { claim, ttlMs })`
 
-Mark a request as complete with its response data. Updates the record with status `'complete'`, which is available for `ttlMs` from this call. If another request claimed the key, or if the lock time ended and Redis removed the record, rejects with `IdempotencyClaimLostError`. Without the last argument, the record keeps its expiry time and the store does not compare the claim.
+Mark a request as complete with its response data. Updates the record with status `'complete'`, which is available for `ttlMs` from this call. If another request claimed the key, or if the lock time ended and Redis removed the record, rejects with `IdempotencyClaimLostError`. Without the last argument, the record keeps its expiry time, and the store does not make sure that the request still holds its claim. If the record changes during such a call, it rejects with `IdempotencyClaimLostError`.
 
 ### `store.close()`
 

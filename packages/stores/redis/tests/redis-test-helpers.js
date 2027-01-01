@@ -35,14 +35,14 @@ export function createFakeRedisClient() {
     record,
     key,
     ttlSeconds,
-    claimedExpiresAt,
-    newExpiresAt
+    replacedRecord
   ) {
-    const current = JSON.parse(read(recordKey));
-    if (current?.expiresAt !== claimedExpiresAt) {
-      const isRepeat =
-        current?.status === "complete" && current.expiresAt === newExpiresAt;
-      return isRepeat ? "saved" : "lost";
+    const current = read(recordKey);
+    if (current === record) {
+      return "saved";
+    }
+    if (current !== replacedRecord) {
+      return "lost";
     }
     const expiresAt = Date.now() + ttlSeconds * 1000;
     store.set(recordKey, record);
@@ -69,15 +69,6 @@ export function createFakeRedisClient() {
       const existed = store.has(key);
       store.delete(key);
       return existed ? 1 : 0;
-    }),
-
-    ttl: sinon.fake(async (key) => {
-      const expiry = store.expiryTimers.get(key);
-      if (!expiry) {
-        return -2;
-      }
-      const remaining = Math.ceil((expiry - Date.now()) / 1000);
-      return remaining > 0 ? remaining : -2;
     }),
 
     quit: sinon.fake.resolves(undefined),

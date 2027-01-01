@@ -22,6 +22,17 @@ const DEFAULT_PREFIX = "idempotency:";
  */
 
 /**
+ * The record of a claim. Its JSON text must always be the same for a claim,
+ * because the store compares it with the record in Redis.
+ * @param {string} key
+ * @param {{expiresAt: number, fingerprint: string}} claim
+ * @returns {IdempotencyRecord}
+ */
+function toProcessingRecord(key, { expiresAt, fingerprint }) {
+  return { key, fingerprint, status: "processing", expiresAt };
+}
+
+/**
  * @implements {IdempotencyStore}
  */
 export class RedisIdempotencyStore {
@@ -131,8 +142,7 @@ export class RedisIdempotencyStore {
     const holdMs = lock?.lockTtlMs ?? ttlMs;
     // Each claim of a key has a later time than the claim before it, so the
     // time identifies the claim.
-    const expiresAt = Date.now() + holdMs;
-    const record = { key, fingerprint, status: "processing", expiresAt };
+    const claim = { expiresAt: Date.now() + holdMs, fingerprint };
 
     const ttlSeconds = Math.ceil(holdMs / 1000);
 
@@ -141,7 +151,7 @@ export class RedisIdempotencyStore {
       2,
       this.#recordKey(key),
       this.#indexKey(fingerprint),
-      JSON.stringify(record),
+      JSON.stringify(toProcessingRecord(key, claim)),
       key,
       ttlSeconds
     );
@@ -154,7 +164,7 @@ export class RedisIdempotencyStore {
     if (result !== "claimed") {
       throw new Error("Unexpected Redis claim reply");
     }
-    return { expiresAt, fingerprint };
+    return claim;
   }
 
   /**
@@ -163,51 +173,46 @@ export class RedisIdempotencyStore {
    * @param {StoredResponse} response - The response object
    * @param {{claim: any, ttlMs: number}} [claimed] - The claim, and the time to live of the response
    * @returns {Promise<void>}
-   * @throws {IdempotencyClaimLostError} If the request no longer holds its claim
+   * @throws {IdempotencyClaimLostError} If the request no longer holds its claim,
+   *   or if no claim is given and the record changes during the call
    * @throws {Error} If no claim is given and no record found for key
    */
   async complete(key, response, claimed) {
     if (claimed) {
-      return this.#completeClaim(key, response, claimed);
+      const { claim, ttlMs } = claimed;
+      const current = toProcessingRecord(key, claim);
+      const expiresAt = Date.now() + ttlMs;
+      return this.#replaceRecord(
+        JSON.stringify(current),
+        { ...current, status: "complete", expiresAt, response },
+        ttlMs
+      );
     }
 
-    // Fetch existing record
-    const recordKey = this.#recordKey(key);
-    const existingJson = await this.client.get(recordKey);
-    if (!existingJson) {
+    const currentJson = await this.client.get(this.#recordKey(key));
+    if (!currentJson) {
       throw new Error(`No record found for key: ${key}`);
     }
-
-    const record = JSON.parse(existingJson);
-    record.status = "complete";
-    record.response = response;
-
-    // Get remaining TTL and re-set with updated record
-    const ttl = await this.client.ttl(recordKey);
-    if (ttl > 0) {
-      await this.client.setex(recordKey, ttl, JSON.stringify(record));
-    } else {
-      throw new Error(`Record expired or missing for key: ${key}`);
-    }
+    const current = JSON.parse(currentJson);
+    // Redis rounds up, so it can still have a record that expired.
+    const ttlMs = Math.max(current.expiresAt - Date.now(), 1);
+    return this.#replaceRecord(
+      currentJson,
+      { ...current, status: "complete", response },
+      ttlMs
+    );
   }
 
   /**
-   * @param {string} key
-   * @param {StoredResponse} response
-   * @param {{claim: any, ttlMs: number}} claimed
+   * Replace a record and renew its fingerprint entry
+   * @param {string} currentJson - The record that Redis must still have
+   * @param {IdempotencyRecord} record - The new record, with the same key and fingerprint
+   * @param {number} ttlMs - Time to live in milliseconds
    * @returns {Promise<void>}
+   * @throws {IdempotencyClaimLostError} If Redis has a different record, or none
    */
-  async #completeClaim(key, response, { claim, ttlMs }) {
-    const { fingerprint } = claim;
-    const expiresAt = Date.now() + ttlMs;
-    const record = {
-      key,
-      fingerprint,
-      status: "complete",
-      expiresAt,
-      response
-    };
-
+  async #replaceRecord(currentJson, record, ttlMs) {
+    const { key, fingerprint } = record;
     const result = await this.client.eval(
       COMPLETE_AND_INDEX,
       2,
@@ -216,8 +221,7 @@ export class RedisIdempotencyStore {
       JSON.stringify(record),
       key,
       Math.ceil(ttlMs / 1000),
-      claim.expiresAt,
-      expiresAt
+      currentJson
     );
 
     if (result === "lost") {

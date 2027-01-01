@@ -18,24 +18,19 @@ export const CLAIM_AND_INDEX = `
 `;
 
 /**
- * Replaces the record of a claim. Returns `saved` or `lost`. It also takes:
+ * Replaces a record. Returns `saved` or `lost`. It also takes:
  *
- * - ARGV[4]: the expiry time of the claim
- * - ARGV[5]: the expiry time of the new record
+ * - ARGV[4]: the JSON of the record that it replaces
  *
  * A client can send the script again after a lost reply. The second run finds
- * the expiry time of the first run and does not write.
+ * the new record and does not write.
  */
 export const COMPLETE_AND_INDEX = `
   local current = redis.call('GET', KEYS[1])
-  if not current then
-    return 'lost'
+  if current == ARGV[1] then
+    return 'saved'
   end
-  local record = cjson.decode(current)
-  if record.expiresAt ~= tonumber(ARGV[4]) then
-    if record.status == 'complete' and record.expiresAt == tonumber(ARGV[5]) then
-      return 'saved'
-    end
+  if current ~= ARGV[4] then
     return 'lost'
   end
   redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])

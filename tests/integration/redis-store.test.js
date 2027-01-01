@@ -335,6 +335,24 @@ t.test("a lost claim does not change the index", async (t) => {
   t.ok((await client.pttl(indexKey("fb"))) <= 30000);
 });
 
+t.test(
+  "a completion without a claim that the client sends again keeps a later response",
+  async (t) => {
+    const { client, store } = await setup(t);
+    await store.startProcessing("a", "fa", 60000);
+    const sentEval = t.capture(client, "eval", client.eval);
+    await store.complete("a", { ...response, body: "first" });
+    const [{ args }] = sentEval();
+
+    t.equal(await client.eval(...args), "saved");
+    await store.complete("a", { ...response, body: "second" });
+    t.equal(await client.eval(...args), "lost");
+
+    const { byKey } = await store.lookup("a", "fa");
+    t.equal(byKey?.response?.body, "second");
+  }
+);
+
 t.test("a completion that the client sends again succeeds", async (t) => {
   const { client: observer } = await setup(t);
   const proxy = await createRedisReplyProxy(t, observer.options);
