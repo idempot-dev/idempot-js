@@ -298,17 +298,17 @@ jobs:
         run: pnpm run test:spec
 
   mutation:
-    name: Mutation Tests (${{ matrix.folder }})
+    name: Mutation Tests (${{ matrix.target }})
     # Does not wait for the fast checks, because it is one of the slowest jobs.
     needs: changes
     if: needs.changes.outputs.mutation == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      # A failure in one folder must not hide the result of the others.
+      # A failure in one job must not hide the result of the others.
       fail-fast: false
       matrix:
-        folder: [core, frameworks, stores]
+        target: [core/1, core/2, core/3, frameworks, stores]
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -326,7 +326,7 @@ jobs:
       - name: Test the mutation scripts
         run: pnpm run test:mutation-script
       - name: Check the survivor limits of the protected files
-        run: pnpm run test:mutation:protected ${{ matrix.folder }}
+        run: pnpm run test:mutation:protected ${{ matrix.target }}
 
   validate-workflows:
     runs-on: ubuntu-latest

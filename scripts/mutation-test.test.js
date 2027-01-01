@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { NAMED_PARTS } from "./mutation-parts.js";
-import { findScope, PACKAGES, TARGETS } from "./mutation-scope.js";
+import { findScope, isInTarget, PACKAGES, TARGETS } from "./mutation-scope.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = "packages/core/src/a.js";
@@ -1023,21 +1023,30 @@ test("link step - links workspace packages to the sandbox", () => {
   );
 });
 
-test("CI - tests each folder of packages in a mutation job", () => {
+/** The targets that need a job: a folder only if it has no parts */
+const JOBS = TARGETS.filter((target) => !TARGETS.includes(`${target}/1`));
+
+test("CI - has one job for each protected file", () => {
+  const limits = JSON.parse(readFileSync(join(ROOT, LIMITS), "utf8"));
+
+  for (const file of Object.keys(limits)) {
+    const jobs = JOBS.filter((job) => isInTarget(file, job));
+    assert.equal(jobs.length, 1, `${file} is in the jobs [${jobs}]`);
+  }
+});
+
+test("CI - tests each folder and each part in a mutation job", () => {
   const workflow = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const [job] = /^ {2}mutation:\n(?:(?: {3,}.*)?\n)+/m.exec(workflow) ?? [];
   assert.ok(job, "ci.yml has no mutation job");
 
-  // The matrix has no other key, because `exclude` can remove a folder.
-  const [, folders] =
-    /^ {6}matrix:\n {8}folder: \[(.*)\]\n {4}\S/m.exec(job) ?? [];
-  assert.ok(folders, "the matrix is not only a list of folders in one line");
-  assert.deepEqual(
-    folders.split(", ").sort(),
-    TARGETS.filter((target) => !target.includes("/")).sort()
-  );
+  // The matrix has no other key, because `exclude` can remove a target.
+  const [, targets] =
+    /^ {6}matrix:\n {8}target: \[(.*)\]\n {4}\S/m.exec(job) ?? [];
+  assert.ok(targets, "the matrix is not only a list of targets in one line");
+  assert.deepEqual(targets.split(", ").sort(), JOBS.toSorted());
   assert.match(
     job,
-    /^ {8}run: pnpm run test:mutation:protected \$\{\{ matrix\.folder \}\}$/m
+    /^ {8}run: pnpm run test:mutation:protected \$\{\{ matrix\.target \}\}$/m
   );
 });

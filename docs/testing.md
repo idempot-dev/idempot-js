@@ -135,7 +135,7 @@ pnpm test:mutation:protected core/1
 
 `scripts/mutation-parts.js` lists the files of `core/1` and `core/2`. All other protected files of core are in `core/3`, so you do not have to add a new file to a part. If you rename or delete a file in this list, change the list too.
 
-On a computer with 12 processor threads, the command takes approximately four and a half minutes for `core`, one and a half minutes for each part of `core`, and one minute for each of the other folders. The jobs in CI take longer. It fails if a file has more or fewer survivors than its limit. CI runs one job for each folder if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, and you do not have to run it before you push. If the CI job of a folder fails, run the command for that folder.
+On a computer with 12 processor threads, the command takes approximately four and a half minutes for `core`, one and a half minutes for each part of `core`, and one minute for each of the other folders. The jobs in CI take longer. It fails if a file has more or fewer survivors than its limit. CI runs one job for `frameworks`, for `stores` and for each part of `core` if a pull request changes more than documentation. The hooks and `pnpm verify` do not run it, and you do not have to run it before you push. If a CI job fails, run the command with the name in the parentheses of the job, for example `core/1`. If a job for a part of `core` is more than 30 seconds slower than the job for `frameworks` in two runs, move files between the parts.
 
 If the result has a failure:
 

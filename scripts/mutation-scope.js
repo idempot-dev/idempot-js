@@ -33,7 +33,8 @@ const FOLDERS = [
 
 /**
  * The names that select protected files: each folder, and each part of a folder
- * that has parts, such as `core/1`.
+ * that has parts, such as `core/1`. CI has a job for each part, and for each
+ * folder without parts.
  */
 export const TARGETS = FOLDERS.flatMap((folder) => {
   const named = NAMED_PARTS[folder];
