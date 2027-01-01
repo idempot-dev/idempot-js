@@ -1,4 +1,5 @@
 /**
+ * @typedef {import("@idempot/core").IdempotencyClaimLostError} IdempotencyClaimLostError
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").LookupResult} LookupResult
@@ -6,7 +7,11 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyClaimLostError } from "@idempot/core";
+import {
+  claimLostError,
+  createClaim,
+  missingRecordError
+} from "@idempot/core/store-claim";
 import {
   POSTGRES_LOCK_NOT_AVAILABLE,
   createPostgresIndexes,
@@ -14,12 +19,15 @@ import {
   selectRecords,
   toClaimError
 } from "@idempot/core/sql-store";
-import { SetupFailureLog } from "@idempot/core/store-setup";
+import {
+  SETUP_TIMEOUT_MS,
+  SetupFailureLog,
+  mergePoolOptions
+} from "@idempot/core/store-setup";
 import { PreparedStatementPool } from "./prepared-statement-pool.js";
 
 const require = createRequire(import.meta.url);
 
-const SETUP_TIMEOUT_MS = 5000;
 // pg.Pool closes a client whose query fails, so each new attempt costs a
 // connection.
 const TABLE_LOCK_TIMEOUT_MS = 1000;
@@ -187,15 +195,7 @@ export class PostgresIdempotencyStore {
       // pg uses the key "connection" for its internal connection object, so
       // the option must not reach pg under that name.
       const { connection, ...topLevelOptions } = options;
-      const poolOptions = {
-        ...connection,
-        // An unset top-level option must not hide the value in connection.
-        ...Object.fromEntries(
-          Object.entries(topLevelOptions).filter(
-            ([, value]) => value !== undefined
-          )
-        )
-      };
+      const poolOptions = mergePoolOptions(connection, topLevelOptions);
       // Also for the dedicated clients: close() waits for their connection.
       poolOptions.connectionTimeoutMillis ??= SETUP_TIMEOUT_MS;
       this.pool = new Pool(poolOptions);
@@ -470,9 +470,7 @@ export class PostgresIdempotencyStore {
     // Read the clock after the setup, so that the wait does not use up the TTL.
     await this.#ensureSchema();
     const now = Date.now();
-    // Each claim of a key has a later time than the claim before it, so the
-    // time identifies the claim.
-    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
+    const claim = createClaim(now, ttlMs, lock);
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -537,7 +535,7 @@ export class PostgresIdempotencyStore {
       return;
     }
     if (!claimed) {
-      throw new Error(`No record found for key: ${key}`);
+      throw missingRecordError(key);
     }
 
     // The first run can save the response and then lose its connection. The
@@ -548,7 +546,7 @@ export class PostgresIdempotencyStore {
       [key, expiresAt]
     );
     if (rows.length === 0) {
-      throw new IdempotencyClaimLostError(`Claim lost for key: ${key}`);
+      throw claimLostError(key);
     }
   }
 }
