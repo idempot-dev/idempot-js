@@ -17,16 +17,19 @@ import Redis from "ioredis";
 const redis = new Redis();
 const store = new RedisIdempotencyStore({ client: redis });
 
-// Or with prefix
-const store = new RedisIdempotencyStore({
-  client: redis,
-  prefix: "myapp:idempotency:"
-});
-
 // Close on shutdown
 process.on("SIGINT", async () => {
   await store.close();
   process.exit(0);
+});
+```
+
+If more than one app uses the same Redis database, give each app its own prefix:
+
+```javascript
+const store = new RedisIdempotencyStore({
+  client: redis,
+  prefix: "myapp:idempotency:"
 });
 ```
 
@@ -42,6 +45,14 @@ A successful claim writes the record and its fingerprint entry in one script exe
 To disable automatic resends, set `autoResendUnfulfilledCommands: false` on the client. Set a finite `commandTimeout` to bound the caller's wait. A timeout does not undo a write Redis already applied.
 
 The [ioredis offline queue](https://github.com/redis/ioredis#offline-queue) is separate from resends. A queued command can still run after reconnect, even if the caller times out. Set `enableOfflineQueue: false` to fail commands instead of queueing them when the client cannot send them.
+
+## Stored keys
+
+The Redis key of a record contains the prefix and a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](https://js.idempot.dev/guide/configuration#upgrade-to-records-for-each-route).
+
+## Persistence
+
+Configure [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), preferably with AOF. If Redis loses its records in a restart, a request that a client sends again can run a second time.
 
 ## API
 
@@ -69,10 +80,6 @@ Mark a request as complete with its response data. Updates the record with statu
 ### `store.close()`
 
 Close the Redis connection.
-
-## Persistence
-
-Ensure Redis persistence is configured (AOF strongly recommended). See [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
 ## TypeScript Support
 
