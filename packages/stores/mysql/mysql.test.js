@@ -252,6 +252,8 @@ test("MysqlIdempotencyStore - runs the setup again after a failure and logs each
 test("MysqlIdempotencyStore - a stalled setup fails after 5 seconds and loses its connection", async (t) => {
   const { pool, store, log, clock } = setupFixture(t);
   pool.__connection.query = () => new Promise(() => {});
+  const stream = { destroy: sinon.fake() };
+  pool.__connection.connection = { stream };
 
   const lookup = store.lookup("key", "fp");
   lookup.catch(() => {});
@@ -261,6 +263,7 @@ test("MysqlIdempotencyStore - a stalled setup fails after 5 seconds and loses it
 
   await t.rejects(lookup, /setup of the idempotency store did not finish/);
   t.equal(pool.__connection.destroy.callCount, 1);
+  t.equal(stream.destroy.callCount, 1, "leaves no socket open");
   t.equal(log.callCount, 1);
 });
 
