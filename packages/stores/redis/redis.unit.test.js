@@ -169,6 +169,21 @@ test("RedisIdempotencyStore - completion script receives the time to live of the
   t.equal(client.eval.lastCall.args[6], 2);
 });
 
+test("RedisIdempotencyStore - completion with a claim does not increase a time to live of zero", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  const claim = await store.startProcessing("test-key", "test-fp", 60000);
+
+  await store.complete(
+    "test-key",
+    { status: 200, headers: {}, body: "test" },
+    { claim, ttlMs: 0 }
+  );
+
+  // Redis rejects this value.
+  t.equal(client.eval.lastCall.args[6], 0);
+});
+
 test("RedisIdempotencyStore - claim script rejects an unexpected reply as an infrastructure error", async (t) => {
   const client = createFakeRedisClient();
   client.eval = sinon.fake.resolves(null);
