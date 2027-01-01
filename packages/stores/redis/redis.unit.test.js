@@ -251,6 +251,26 @@ test("RedisIdempotencyStore - a saved response creates a missing fingerprint ent
   t.equal(await client.get("fingerprint:test-fp"), "test-key");
 });
 
+test("RedisIdempotencyStore - complete without a claim replaces a claim that starts during the call", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("test-key", "old-fp", 60000);
+  const { get } = client;
+  client.get = async (name) => {
+    const value = await get(name);
+    client.get = get;
+    await client.del("idempotency:test-key");
+    await store.startProcessing("test-key", "new-fp", 50000);
+    return value;
+  };
+
+  await store.complete("test-key", { status: 200, headers: {}, body: "test" });
+
+  const { byKey } = await store.lookup("test-key", "new-fp");
+  t.equal(byKey?.fingerprint, "old-fp");
+  t.equal(byKey?.status, "complete");
+});
+
 // Redis gives 0 for a record in its last half second, and refuses to write a
 // record with that time to live.
 for (const ttl of [-2, 0]) {
