@@ -35,7 +35,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "pnpm run build",
-    "test": "tap tests/"
+    "test": "tap"
   },
   "peerDependencies": {
     "ioredis": ">=5.0.0"
