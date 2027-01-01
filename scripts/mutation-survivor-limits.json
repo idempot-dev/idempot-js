@@ -1,6 +1,6 @@
 {
   "packages/core/src/apply-defaults.js": 0,
-  "packages/core/src/capture-node-response.js": 2,
+  "packages/core/src/capture-node-response.js": 0,
   "packages/core/src/capture-web-response.js": 0,
   "packages/core/src/content-negotiation.js": 0,
   "packages/core/src/default-options.js": 0,
