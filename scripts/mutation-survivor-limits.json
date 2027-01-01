@@ -14,6 +14,7 @@
   "packages/core/src/request-identity.js": 0,
   "packages/core/src/resilience.js": 0,
   "packages/core/src/sql-store.js": 0,
+  "packages/core/src/store-claim.js": 0,
   "packages/core/src/store-setup.js": 0,
   "packages/core/src/stored-response.js": 1,
   "packages/core/src/to-loggable.js": 0,

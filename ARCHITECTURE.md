@@ -41,6 +41,7 @@ idempot-js/
 │   │   │   ├── parsed-body.js   # Body text for adapters with a body parser
 │   │   │   ├── capture-web-response.js # Capture of a web Response
 │   │   │   ├── sql-store.js     # Tables and row conversion for the SQL stores
+│   │   │   ├── store-claim.js   # Rules for a claim, for all stores
 │   │   │   ├── fingerprint.js   # Request fingerprinting
 │   │   │   ├── validation.js    # Key validation & conflict detection
 │   │   │   ├── resilience.js    # Circuit breaker & retry logic
@@ -106,6 +107,12 @@ It also exports `captureWebResponse`, for a framework that uses the web `Respons
 Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record, the error codes for a duplicate key and for a lock, and the retry of a statement after a MySQL deadlock.
 
 A store imports it from `@idempot/core/sql-store`. This path is internal, and its interface can change in each release. For the reason, see [Table Definitions in Core](#table-definitions-in-core).
+
+### store-claim.js
+
+Contains the rules for a claim that do not depend on the database: how long a claim holds its key, and the errors that `complete` throws if it cannot save the response.
+
+A store imports it from `@idempot/core/store-claim`. This path is internal, and its interface can change in each release. Release a change to the interface in core before a store uses it.
 
 ### fingerprint.js
 
@@ -506,7 +513,7 @@ With apple/container, the containers use arm64 architecture (native to Apple Sil
 
 1. Read the rules for a store in `packages/core/src/store/interface.js`
 2. Implement all methods: `lookup`, `startProcessing`, `complete`, `close`
-3. Follow existing patterns (see `packages/stores/sqlite/` for a reference implementation). For an SQL database, use `@idempot/core/sql-store`
+3. Follow existing patterns (see `packages/stores/sqlite/` for a reference implementation). Use `@idempot/core/store-claim`, and for an SQL database also `@idempot/core/sql-store`
 4. Run the shared tests with `runStoreTests()`, also against the real database (see `docs/testing.md`)
 5. Add to `examples/` directory
 6. Update README with backend matrix
