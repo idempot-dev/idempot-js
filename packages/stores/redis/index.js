@@ -24,10 +24,16 @@ const INDEX_PREFIX = "fingerprint:";
  */
 
 /**
+ * A claim of a key. It is opaque to callers: give it to `complete`, and do not
+ * read it.
+ * @typedef {{expiresAt: number, fingerprint: string}} RedisClaim
+ */
+
+/**
  * The record of a claim. Its JSON text must always be the same for a claim,
  * because the store compares it with the record in Redis.
  * @param {string} key
- * @param {{expiresAt: number, fingerprint: string}} claim
+ * @param {RedisClaim} claim
  * @returns {IdempotencyRecord}
  */
 function toProcessingRecord(key, { expiresAt, fingerprint }) {
@@ -144,7 +150,7 @@ export class RedisIdempotencyStore {
    * @param {string} fingerprint - The request fingerprint
    * @param {number} ttlMs - Time to live in milliseconds
    * @param {{lockTtlMs: number}} [lock] - Time that the claim holds the key, in place of `ttlMs`
-   * @returns {Promise<{expiresAt: number, fingerprint: string}>} The claim, to give to `complete`
+   * @returns {Promise<RedisClaim>}
    */
   async startProcessing(key, fingerprint, ttlMs, lock) {
     const holdMs = lock?.lockTtlMs ?? ttlMs;
@@ -179,7 +185,8 @@ export class RedisIdempotencyStore {
    * Mark a request as complete with its response
    * @param {string} key - The request key
    * @param {StoredResponse} response - The response object
-   * @param {{claim: any, ttlMs: number}} [claimed] - The claim, and the time to live of the response
+   * @param {{claim: any, ttlMs: number}} [claimed] - The claim, and the time to live of the response.
+   *   The claim is a `RedisClaim`, but with that type the store does not match `IdempotencyStore` in strict TypeScript
    * @returns {Promise<void>}
    * @throws {IdempotencyClaimLostError} If the request no longer holds its claim,
    *   or if no claim is given and the record changes during the call
