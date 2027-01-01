@@ -74,33 +74,6 @@ function claim(db, key, fingerprint, expiresAt, now) {
   ).run(key, fingerprint, expiresAt);
 }
 
-// If a response is not saved, a later retry of the client runs the handler again.
-const SAVE_RETRY_LIMIT_MS = 5000;
-const SAVE_RETRY_DELAY_MS = 50;
-
-/**
- * Run a statement, and run it again while another connection holds the write
- * lock. The attempts do not block the event loop to wait for the lock.
- * @template T
- * @param {Database} db
- * @param {() => T} run - must be one statement outside a transaction, which
- *   writes nothing if it fails with `SQLITE_BUSY`
- * @returns {Promise<T>}
- */
-async function retryWhileLocked(db, run) {
-  const deadline = Date.now() + SAVE_RETRY_LIMIT_MS;
-  for (;;) {
-    try {
-      return withoutLockWait(db, run);
-    } catch (error) {
-      if (error.code !== "SQLITE_BUSY" || Date.now() >= deadline) {
-        throw error;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_DELAY_MS));
-  }
-}
-
 /**
  * @template T
  * @param {Database} db
@@ -119,17 +92,16 @@ function withoutLockWait(db, run) {
 }
 
 /**
- * Save a response. If another connection holds the write lock, try again for at
- * most 5 seconds.
+ * Save a response. This function does not wait for the write lock.
  * @param {Database} db
  * @param {string} key
  * @param {StoredResponse} response
  * @param {{expiresAt: number | null, claimedAt: number | null}} times - the new expiry time, and the
  *   expiry time that the record must have. With `null`, the record keeps its time and can have any.
- * @returns {Promise<boolean>} whether the record exists and has the response
+ * @returns {boolean} whether the record exists and has the response
  */
-async function saveResponse(db, key, response, { expiresAt, claimedAt }) {
-  const result = await retryWhileLocked(db, () =>
+function saveResponse(db, key, response, { expiresAt, claimedAt }) {
+  const result = withoutLockWait(db, () =>
     db
       .prepare(
         `

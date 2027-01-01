@@ -17,7 +17,9 @@ import {
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
+  SQLITE_BUSY_TIMEOUT_MS,
   SQLITE_SCHEMA,
+  SqliteSaves,
   toClaimError
 } from "@idempot/core/sql-store";
 import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
@@ -36,12 +38,6 @@ const CONNECT_TIMEOUT_OPTIONS = [
   "connectTimeout",
   "connect_timeout"
 ];
-
-// bun:sqlite is synchronous, so the wait for a lock blocks the event loop, and
-// the waits of concurrent operations add up. With this value, the three attempts
-// of a single lookup and the delays between them take approximately the default
-// store timeout of the middlewares (500 ms).
-const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
 
@@ -91,11 +87,7 @@ export class BunSqlIdempotencyStore {
 
   #setup = new StoreSetup(LOCK_ERRORS);
 
-  /**
-   * The responses that `complete` tries to save now.
-   * @type {Set<Promise<void>>}
-   */
-  #pendingSaves = new Set();
+  #saves = new SqliteSaves();
 
   /**
    * @param {string} connectionString - Database connection string or path
@@ -263,13 +255,9 @@ export class BunSqlIdempotencyStore {
    */
   async close() {
     if (this.isSqlite) {
-      // Without pending saves, close at once: an application can call this
-      // method and then stop the process without a wait.
-      // A new save can start during the wait.
-      while (this.#pendingSaves.size > 0) {
-        await Promise.allSettled(this.#pendingSaves);
-      }
-      void this.db.close();
+      await this.#saves.finish(() => {
+        void this.db.close();
+      });
     } else {
       this.#setup.close();
       return this.db.close();
@@ -328,29 +316,14 @@ export class BunSqlIdempotencyStore {
    * @throws {Error} If no claim is given and no record found for key
    */
   async complete(key, response, claimed) {
-    const save = this.#save(key, response, claimed);
-    this.#pendingSaves.add(save);
-    try {
-      await save;
-    } finally {
-      this.#pendingSaves.delete(save);
+    // On SQLite, start the save without a wait, so that close() knows of it.
+    if (!this.isSqlite) {
+      await this.#ready();
     }
-  }
-
-  /**
-   * @param {string} key
-   * @param {StoredResponse} response
-   * @param {{claim: any, ttlMs: number}} [claimed]
-   * @returns {Promise<void>}
-   */
-  async #save(key, response, claimed) {
-    await this.#ready();
-    const saved = await this.#database.saveResponse(
-      this.db,
-      key,
-      response,
-      completionTimes(Date.now(), claimed)
-    );
+    const times = completionTimes(Date.now(), claimed);
+    const save = () =>
+      this.#database.saveResponse(this.db, key, response, times);
+    const saved = await (this.isSqlite ? this.#saves.run(save) : save());
     if (!saved) {
       throw completionError(key, claimed);
     }
