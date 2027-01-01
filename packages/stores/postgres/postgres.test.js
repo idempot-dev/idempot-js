@@ -744,9 +744,10 @@ test("PostgresIdempotencyStore - a dedicated client waits for the schema setup",
  * A fake pool for a database that has some of the objects.
  * @param {string[]} existing - names of the table and the indexes that exist
  * @param {(sql: string) => any} [onIndex] - runs for each CREATE INDEX
+ * @param {string} [schema] - the schema of the store
  */
-function createProvisionedPool(existing, onIndex = () => {}) {
-  const pool = createFakePgPool();
+function createProvisionedPool(existing, onIndex = () => {}, schema) {
+  const pool = createFakePgPool(schema);
   const { query } = pool;
   pool.creates = [];
   pool.query = async (sql, params) => {
@@ -779,7 +780,11 @@ test("PostgresIdempotencyStore - runs no CREATE statement when the schema is com
 });
 
 test("PostgresIdempotencyStore - creates only the index that is missing", async (t) => {
-  const pool = createProvisionedPool(["idempotency_records", "idx_expires_at"]);
+  const pool = createProvisionedPool(
+    ["idempotency_records", "idx_expires_at"],
+    undefined,
+    "app"
+  );
   const store = new PostgresIdempotencyStore({ pool, schema: "app" });
   await store.lookup("key", "fp");
   await new Promise((resolve) => setImmediate(resolve));

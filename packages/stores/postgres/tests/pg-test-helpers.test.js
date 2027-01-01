@@ -1,48 +1,29 @@
 import { test } from "tap";
-import { createFakePgPool } from "./pg-test-helpers.js";
-
-// The store's lookup statement: a data-modifying CTE purges up to 10
-// expired rows, then a guarded OR-SELECT returns matching rows.
-const PURGE_LOOKUP_SQL = `WITH cleanup AS (
-  DELETE FROM idempotency_records
-  WHERE key = ANY(ARRAY(
-    SELECT key FROM idempotency_records
-    WHERE expires_at <= $1
-    ORDER BY expires_at
-    LIMIT 10
-    FOR UPDATE SKIP LOCKED
-  ))
-  AND expires_at + 0 <= $1
-)
-SELECT * FROM idempotency_records
-WHERE (key = $2 AND expires_at > $1)
-   OR (fingerprint = $3 AND expires_at > $1)`;
+import { SQL, createFakePgPool } from "./pg-test-helpers.js";
 
 test("createFakePgPool - query returns empty result for CREATE statements", async (t) => {
   const pool = createFakePgPool();
-  const result = await pool.query("CREATE TABLE test (id INT)");
+  const result = await pool.query("DO 'BEGIN CREATE TABLE test (id INT); END'");
   t.same(result, { rows: [], rowCount: 0 }, "should return empty result");
   t.end();
 });
 
 test("createFakePgPool - INSERT creates record", async (t) => {
   const pool = createFakePgPool();
-  const result = await pool.query(
-    "INSERT INTO idempotency_records (key, fingerprint, expires_at) VALUES ($1, $2, $3)",
-    ["test-key", "test-fp", Date.now() + 60000]
-  );
+  const result = await pool.query(SQL.INSERT, [
+    "test-key",
+    "test-fp",
+    Date.now() + 60000
+  ]);
   t.equal(result.rowCount, 1, "should insert one row");
   t.end();
 });
 
 test("createFakePgPool - PURGE_LOOKUP statement finds record by key and fingerprint", async (t) => {
   const pool = createFakePgPool();
-  await pool.query(
-    "INSERT INTO idempotency_records (key, fingerprint, expires_at) VALUES ($1, $2, $3)",
-    ["test-key", "test-fp", Date.now() + 60000]
-  );
+  await pool.query(SQL.INSERT, ["test-key", "test-fp", Date.now() + 60000]);
 
-  const result = await pool.query(PURGE_LOOKUP_SQL, [
+  const result = await pool.query(SQL.PURGE_LOOKUP, [
     Date.now(),
     "test-key",
     "test-fp"
@@ -59,12 +40,9 @@ test("createFakePgPool - PURGE_LOOKUP statement finds record by key and fingerpr
 
 test("createFakePgPool - PURGE_LOOKUP statement finds record by fingerprint only", async (t) => {
   const pool = createFakePgPool();
-  await pool.query(
-    "INSERT INTO idempotency_records (key, fingerprint, expires_at) VALUES ($1, $2, $3)",
-    ["key-1", "shared-fp", Date.now() + 60000]
-  );
+  await pool.query(SQL.INSERT, ["key-1", "shared-fp", Date.now() + 60000]);
 
-  const result = await pool.query(PURGE_LOOKUP_SQL, [
+  const result = await pool.query(SQL.PURGE_LOOKUP, [
     Date.now(),
     "other-key",
     "shared-fp"
@@ -100,7 +78,7 @@ test("createFakePgPool - PURGE_LOOKUP statement purges expired records and hides
     response_body: null
   });
 
-  const result = await pool.query(PURGE_LOOKUP_SQL, [
+  const result = await pool.query(SQL.PURGE_LOOKUP, [
     Date.now(),
     "expired-key",
     "fp-expired"
@@ -115,34 +93,16 @@ test("createFakePgPool - PURGE_LOOKUP statement purges expired records and hides
   t.end();
 });
 
-test("createFakePgPool - a drifted lookup statement is not emulated", async (t) => {
-  const pool = createFakePgPool();
-  await pool.query(
-    "INSERT INTO idempotency_records (key, fingerprint, expires_at) VALUES ($1, $2, $3)",
-    ["test-key", "test-fp", Date.now() + 60000]
-  );
-
-  // Drop the expiry guard from the SELECT arm: the fake must refuse to
-  // emulate this shape so store tests fail loudly instead of passing on
-  // drifted SQL.
-  const result = await pool.query(
-    "WITH cleanup AS (DELETE FROM idempotency_records) SELECT * FROM idempotency_records WHERE key = $1",
-    ["test-key"]
-  );
-  t.same(
-    result,
-    { rows: [], rowCount: 0 },
-    "drifted statement shape must get no emulation"
-  );
-  t.end();
-});
-
 test("createFakePgPool - UPDATE returns rowCount 0 for non-existent key", async (t) => {
   const pool = createFakePgPool();
-  const result = await pool.query(
-    "UPDATE idempotency_records SET status = 'complete' WHERE key = $1",
-    ["nonexistent"]
-  );
+  const result = await pool.query(SQL.COMPLETE, [
+    200,
+    "{}",
+    "ok",
+    "nonexistent",
+    null,
+    null
+  ]);
   t.equal(result.rowCount, 0, "should update 0 rows");
   t.end();
 });
@@ -155,29 +115,30 @@ test("createFakePgPool - end is a sinon fake", async (t) => {
   t.end();
 });
 
-test("createFakePgPool - query returns empty result for unrecognized SQL", async (t) => {
-  const pool = createFakePgPool();
-  const result = await pool.query("DROP TABLE nonexistent");
-  t.same(
-    result,
-    { rows: [], rowCount: 0 },
-    "should return empty result for unrecognized SQL"
-  );
-  t.end();
-});
+for (const [name, sql] of [
+  ["an unknown statement", "DROP TABLE nonexistent"],
+  ["a changed statement", SQL.COMPLETE.replace("'complete'", "'processing'")],
+  ["a different schema", SQL.PURGE_LOOKUP.replace('"public"', '"other"')],
+  // PostgreSQL does not accept this space between two words.
+  ["a no-break space", SQL.INSERT.replace(" ", "\xa0")],
+  ["a statement after a setup command", "DO 'BEGIN NULL; END'; DROP TABLE x"]
+]) {
+  test(`createFakePgPool - rejects ${name}`, async (t) => {
+    await t.rejects(
+      createFakePgPool().query(sql, []),
+      /does not know this statement/
+    );
+  });
+}
 
-test("createFakePgPool - SELECT without WHERE clause returns empty", async (t) => {
-  const pool = createFakePgPool();
-  await pool.query(
-    "INSERT INTO idempotency_records (key, fingerprint, expires_at) VALUES ($1, $2, $3)",
-    ["test-key", "test-fp", Date.now() + 60000]
+test("createFakePgPool - accepts the schema of the store and line breaks", async (t) => {
+  const sql = SQL.PURGE_LOOKUP.replaceAll('"public"', '"app"').replaceAll(
+    " WHERE",
+    "\n  WHERE"
   );
 
-  const result = await pool.query("SELECT * FROM idempotency_records");
-  t.same(
-    result,
-    { rows: [], rowCount: 0 },
-    "should return empty result for SELECT without WHERE"
-  );
-  t.end();
+  t.same(await createFakePgPool("app").query(sql, [0, "key", "fp"]), {
+    rows: [],
+    rowCount: 0
+  });
 });

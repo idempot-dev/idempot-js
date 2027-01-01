@@ -1,6 +1,32 @@
 import sinon from "sinon";
 
 /**
+ * All statements that the store sends to the pool, except the CREATE commands.
+ * The fake compares the full text, because it does not read the SQL: it has its
+ * own code for the effect of each statement. If you change a statement here,
+ * also change that code.
+ */
+export const SQL = {
+  PURGE_LOOKUP:
+    'WITH cleanup AS ( DELETE FROM "public".idempotency_records WHERE key = ANY(ARRAY( SELECT key FROM "public".idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10 FOR UPDATE SKIP LOCKED )) AND expires_at + 0 <= $1 ) SELECT * FROM "public".idempotency_records WHERE (key = $2 AND expires_at > $1) OR (fingerprint = $3 AND expires_at > $1)',
+  INSERT:
+    "INSERT INTO \"public\".idempotency_records (key, fingerprint, status, expires_at) VALUES ($1, $2, 'processing', $3)",
+  RECLAIM:
+    "UPDATE \"public\".idempotency_records SET fingerprint = $2, status = 'processing', expires_at = $3, response_status = NULL, response_headers = NULL, response_body = NULL WHERE key = $1 AND expires_at <= $4",
+  COMPLETE:
+    "UPDATE \"public\".idempotency_records SET status = 'complete', response_status = $1, response_headers = $2, response_body = $3, expires_at = COALESCE($5, expires_at) WHERE key = $4 AND expires_at = COALESCE($6, expires_at)",
+  FIND_COMPLETION:
+    "SELECT 1 FROM \"public\".idempotency_records WHERE key = $1 AND status = 'complete' AND expires_at = $2",
+  FIND_OBJECTS:
+    "SELECT 'idempotency_records' AS name WHERE to_regclass($1) IS NOT NULL UNION ALL SELECT relname::text FROM pg_index JOIN pg_class ON oid = indexrelid WHERE indrelid = to_regclass($1)",
+  FIND_MISSING_PRIVILEGE:
+    "SELECT 1 WHERE NOT has_any_column_privilege($1, 'SELECT')"
+};
+
+/** One full command, in which each quote of the SQL is doubled. */
+const SETUP_COMMAND = /^DO 'BEGIN(?:[^']|'')*END'$/;
+
+/**
  * Creates an in-memory store that simulates PostgreSQL table operations
  * @returns {Map<string, any>}
  */
@@ -9,54 +35,35 @@ function createInMemoryStore() {
 }
 
 /**
- * Parses SQL to extract the operation type. The store's lookup statement
- * is recognized by its exact shape (the guarded OR-SELECT inside a
- * data-modifying CTE), so a future edit that drops the expiry guard or
- * reshuffles parameter order fails the unit tests loudly instead of
- * silently passing on drifted SQL.
+ * Find the name of a statement. The line breaks in it do not matter.
  * @param {string} sql
- * @returns {{operation: string, table: string}|null}
+ * @param {string} schema - the schema that the statement must use
+ * @returns {string} the name in `SQL`, or CREATE for a command of the setup
+ * @throws {Error} if the store does not send such a statement
  */
-function parseSql(sql) {
-  const normalized = sql.trim().toUpperCase();
-  if (normalized.startsWith("INSERT")) {
-    return { operation: "INSERT", table: "idempotency_records" };
+function parseSql(sql, schema) {
+  // Most of the text comes from core. The integration tests run it.
+  if (SETUP_COMMAND.test(sql)) {
+    return "CREATE";
   }
-  if (normalized.startsWith("UPDATE")) {
-    if (normalized.includes("RESPONSE_STATUS = NULL")) {
-      return { operation: "RECLAIM", table: "idempotency_records" };
-    }
-    return { operation: "UPDATE", table: "idempotency_records" };
+  const statement = sql.replace(/ *\n */g, " ");
+  const known = Object.entries(SQL).find(
+    ([, text]) => text.replaceAll('"public"', `"${schema}"`) === statement
+  );
+  if (!known) {
+    throw new Error(`The fake pool does not know this statement: ${statement}`);
   }
-  if (
-    normalized.startsWith("WITH") &&
-    normalized.includes("EXPIRES_AT <= $1") &&
-    normalized.includes("ORDER BY EXPIRES_AT") &&
-    normalized.includes("LIMIT 10") &&
-    normalized.includes("KEY = $2 AND EXPIRES_AT > $1") &&
-    normalized.includes("FINGERPRINT = $3 AND EXPIRES_AT > $1")
-  ) {
-    return { operation: "PURGE_LOOKUP", table: "idempotency_records" };
-  }
-  if (
-    normalized.startsWith("SELECT 1") &&
-    normalized.includes("KEY = $1 AND STATUS = 'COMPLETE' AND EXPIRES_AT = $2")
-  ) {
-    return { operation: "FIND_COMPLETION", table: "idempotency_records" };
-  }
-  if (normalized.startsWith("CREATE")) {
-    return { operation: "CREATE", table: null };
-  }
-  return null;
+  return known[0];
 }
 
 /**
  * Creates a fake PostgreSQL pool for unit testing using sinon fakes
  * Uses an in-memory Map to simulate database operations
  *
+ * @param {string} [schema] - the schema of the store
  * @returns {object} Fake PostgreSQL pool with sinon spies
  */
-export function createFakePgPool() {
+export function createFakePgPool(schema = "public") {
   const store = createInMemoryStore();
 
   const pool = {
@@ -72,13 +79,7 @@ export function createFakePgPool() {
         throw new Error("The pool is closed");
       }
       const sql = statement.text ?? statement;
-      const parsed = parseSql(sql);
-
-      switch (parsed?.operation) {
-        case "CREATE": {
-          return { rows: [], rowCount: 0 };
-        }
-
+      switch (parseSql(sql, schema)) {
         case "PURGE_LOOKUP": {
           // Emulate the real statement: the data-modifying CTE purges up
           // to 10 expired rows, oldest first, then the guarded OR-SELECT
@@ -152,7 +153,7 @@ export function createFakePgPool() {
           return { rows: [], rowCount: 0 };
         }
 
-        case "UPDATE": {
+        case "COMPLETE": {
           const [
             responseStatus,
             responseHeaders,
@@ -187,6 +188,7 @@ export function createFakePgPool() {
           return { rows: found ? [{}] : [], rowCount: Number(found) };
         }
 
+        // The table does not exist, and the user has all privileges.
         default:
           return { rows: [], rowCount: 0 };
       }
