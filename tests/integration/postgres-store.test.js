@@ -127,7 +127,7 @@ t.test("adds no status constraint to an existing table", async (t) => {
   await t.resolves(client.query(insertUnknownStatus(schema)));
 });
 
-t.test("a purge keeps a record that a claim renews", async (t) => {
+t.test("a purge skips a record that a claim renews", async (t) => {
   const { schema, client, createStore } = await setupSchema(t);
   const store = createStore();
   await store.startProcessing("key", "old", -1);
@@ -138,21 +138,31 @@ t.test("a purge keeps a record that a claim renews", async (t) => {
     [Date.now() + 60000]
   );
 
-  const lookup = store.lookup("other", "other");
-  // Wait until the DELETE waits for the row, and not for the lock of an index.
-  const deadline = Date.now() + 4000;
-  let blocked = false;
-  while (!blocked && Date.now() < deadline) {
-    await sleep(10);
-    const { rows } = await store.pool.query(
-      `SELECT 1 FROM pg_stat_activity
-       WHERE wait_event = 'transactionid' AND query LIKE '%DELETE%${schema}%'`
-    );
-    blocked = rows.length > 0;
-  }
+  // Two purges that wait for the records of each other are a deadlock.
+  const lookup = store.lookup("other", "other").then(() => "done");
+  const outcome = await Promise.race([lookup, sleep(2000, "waits")]);
   await client.query("COMMIT");
   await lookup;
 
-  t.ok(blocked, "the purge waited for the claim");
+  t.equal(outcome, "done", "the lookup does not wait for the claim");
   t.equal((await store.lookup("key", "new")).byKey?.fingerprint, "new");
+});
+
+t.test("a purge removes only 10 records", async (t) => {
+  const { schema, client, createStore } = await setupSchema(t);
+  const store = createStore();
+  await store.startProcessing("live", "live", 60000);
+  // With these statistics, PostgreSQL can run a subquery again for each record.
+  await client.query(`ANALYZE ${schema}.idempotency_records`);
+  await client.query(
+    `INSERT INTO ${schema}.idempotency_records (key, fingerprint, status, expires_at)
+     SELECT 'k' || i, 'f' || i, 'complete', i FROM generate_series(1, 30) i`
+  );
+
+  await store.lookup("other", "other");
+
+  const { rows } = await client.query(
+    `SELECT key FROM ${schema}.idempotency_records`
+  );
+  t.equal(rows.length, 21);
 });

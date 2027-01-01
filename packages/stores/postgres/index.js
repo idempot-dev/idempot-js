@@ -176,12 +176,13 @@ export class PostgresIdempotencyStore {
     // until it updates the statistics of the table.
     this.#lookupSql = `WITH cleanup AS (
          DELETE FROM ${this.#table}
-         WHERE key IN (
+         WHERE key = ANY(ARRAY(
            SELECT key FROM ${this.#table}
            WHERE expires_at <= $1
            ORDER BY expires_at
            LIMIT 10
-         )
+           FOR UPDATE SKIP LOCKED
+         ))
          AND expires_at + 0 <= $1
        )
        SELECT * FROM ${this.#table}
@@ -421,7 +422,9 @@ export class PostgresIdempotencyStore {
     // indexes, and it keeps expired rows invisible even when more rows
     // are expired than the purge batch of 10. ORDER BY expires_at keeps
     // the LIMIT-10 subquery on the expires_at index (a bare LIMIT makes
-    // the planner seq-scan once the table grows).
+    // the planner seq-scan once the table grows). SKIP LOCKED prevents a
+    // deadlock between two purges. ARRAY makes the subquery run only once:
+    // each run locks, and thus deletes, 10 more rows.
     //
     // Store-owned pools run the statement on dedicated clients with the
     // statement prepared server-side (named statements are per session);

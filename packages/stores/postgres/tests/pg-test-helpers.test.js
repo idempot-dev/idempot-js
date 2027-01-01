@@ -5,12 +5,14 @@ import { createFakePgPool } from "./pg-test-helpers.js";
 // expired rows, then a guarded OR-SELECT returns matching rows.
 const PURGE_LOOKUP_SQL = `WITH cleanup AS (
   DELETE FROM idempotency_records
-  WHERE key IN (
+  WHERE key = ANY(ARRAY(
     SELECT key FROM idempotency_records
     WHERE expires_at <= $1
     ORDER BY expires_at
     LIMIT 10
-  )
+    FOR UPDATE SKIP LOCKED
+  ))
+  AND expires_at + 0 <= $1
 )
 SELECT * FROM idempotency_records
 WHERE (key = $2 AND expires_at > $1)
