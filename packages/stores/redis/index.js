@@ -149,16 +149,12 @@ export class RedisIdempotencyStore {
     const record = { key, fingerprint, status: "processing", expiresAt };
     const claim = JSON.stringify(record);
 
-    const ttlSeconds = Math.ceil((expiresAt - now) / 1000);
-
-    const result = await this.client.eval(
+    const result = await this.#runScript(
       CLAIM_AND_INDEX,
-      2,
-      this.#recordKey(key),
-      this.#indexKey(fingerprint),
-      claim,
       key,
-      ttlSeconds
+      fingerprint,
+      claim,
+      expiresAt - now
     );
 
     if (result === "exists") {
@@ -195,32 +191,14 @@ export class RedisIdempotencyStore {
     const expiresAt = claimed ? now + claimed.ttlMs : current.expiresAt;
     // Redis rounds up, so it can still have a record that expired.
     const ttlMs = claimed ? claimed.ttlMs : Math.max(expiresAt - now, 1);
-    return this.#replaceRecord(
-      key,
-      currentJson,
-      { ...current, status: "complete", expiresAt, response },
-      ttlMs
-    );
-  }
-
-  /**
-   * Replace a record and renew its fingerprint entry
-   * @param {string} key - The request key. A claim of a different key is lost
-   * @param {string} currentJson - The record that Redis must still have
-   * @param {IdempotencyRecord} record - The new record, with the same fingerprint
-   * @param {number} ttlMs - Time to live in milliseconds
-   * @returns {Promise<void>}
-   * @throws {IdempotencyClaimLostError} If Redis has a different record, or none
-   */
-  async #replaceRecord(key, currentJson, record, ttlMs) {
-    const result = await this.client.eval(
+    /** @type {IdempotencyRecord} */
+    const record = { ...current, status: "complete", expiresAt, response };
+    const result = await this.#runScript(
       COMPLETE_AND_INDEX,
-      2,
-      this.#recordKey(key),
-      this.#indexKey(record.fingerprint),
-      JSON.stringify(record),
       key,
-      Math.ceil(ttlMs / 1000),
+      current.fingerprint,
+      JSON.stringify(record),
+      ttlMs,
       currentJson
     );
 
@@ -230,5 +208,28 @@ export class RedisIdempotencyStore {
     if (result !== "saved") {
       throw new Error("Unexpected Redis completion reply");
     }
+  }
+
+  /**
+   * Run a script of `scripts.js` on a record and its fingerprint entry
+   * @param {string} script
+   * @param {string} key - The request key
+   * @param {string} fingerprint - The request fingerprint
+   * @param {string} recordJson - The new record
+   * @param {number} ttlMs - Time to live in milliseconds
+   * @param {...string} scriptArgs - The arguments that only this script takes
+   * @returns {Promise<unknown>} The reply of the script
+   */
+  #runScript(script, key, fingerprint, recordJson, ttlMs, ...scriptArgs) {
+    return this.client.eval(
+      script,
+      2,
+      this.#recordKey(key),
+      this.#indexKey(fingerprint),
+      recordJson,
+      key,
+      Math.ceil(ttlMs / 1000),
+      ...scriptArgs
+    );
   }
 }
