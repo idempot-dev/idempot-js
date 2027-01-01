@@ -444,6 +444,60 @@ t.test(
   }
 );
 
+t.test(
+  "one of two claims succeeds when MySQL ends the other because of a deadlock",
+  async (t) => {
+    const { store, tableName } = t.context;
+    await store.lookup("a", "fa");
+    const { pool } = store;
+    const connection = await pool.getConnection();
+    t.teardown(() => connection.release());
+
+    // Both claims wait for the row of a third one. When that row disappears,
+    // each claim gets a lock that the other one must wait for.
+    const bothInsert = Promise.withResolvers();
+    const rowExists = Promise.withResolvers();
+    const errors = [];
+    let inserts = 0;
+    store.pool = {
+      async query(sql, values) {
+        if (sql.startsWith("INSERT")) {
+          if (++inserts === 2) {
+            bothInsert.resolve();
+          }
+          await rowExists.promise;
+        }
+        return pool.query(sql, values).catch((error) => {
+          errors.push(error.code);
+          throw error;
+        });
+      }
+    };
+    const claims = Promise.allSettled([
+      store.startProcessing("a", "fa", 60000),
+      store.startProcessing("a", "fa", 60000)
+    ]);
+    await bothInsert.promise;
+    await connection.beginTransaction();
+    await connection.query(
+      `INSERT INTO \`${tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES ('a', 'fa', 'processing', 1)`
+    );
+    rowExists.resolve();
+    await sleep(200);
+    await connection.rollback();
+    const results = await claims;
+    store.pool = pool;
+
+    t.strictSame(errors, ["ER_LOCK_DEADLOCK", "ER_DUP_ENTRY"]);
+    t.strictSame(results.map(({ status }) => status).sort(), [
+      "fulfilled",
+      "rejected"
+    ]);
+    const { reason } = results.find(({ status }) => status === "rejected");
+    t.equal(reason.name, "IdempotencyKeyExistsError");
+  }
+);
+
 for (const [state, lockTtlMs] of [
   ["in progress", 30000],
   ["expired", 1]

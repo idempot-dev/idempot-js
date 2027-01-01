@@ -605,6 +605,25 @@ test("MysqlIdempotencyStore - an undefined top-level option keeps the value in t
   });
 });
 
+test("MysqlIdempotencyStore - claims a key when each statement first ends in a deadlock", async (t) => {
+  const pool = createFakeMysqlPool();
+  const store = new MysqlIdempotencyStore({ pool });
+  await store.lookup("key", "fp");
+  const { query } = pool;
+  const sent = [];
+  pool.query = async (sql, values) => {
+    sent.push(sql.split(" ")[0]);
+    if (sent.length % 2 === 1) {
+      throw Object.assign(new Error("Deadlock found"), { errno: 1213 });
+    }
+    return query(sql, values);
+  };
+
+  await store.startProcessing("key", "fp", 60000);
+
+  t.strictSame(sent, ["UPDATE", "UPDATE", "INSERT", "INSERT"]);
+});
+
 test("MysqlIdempotencyStore - stops after three deadlocks in a row", async (t) => {
   const pool = createFakeMysqlPool();
   const store = new MysqlIdempotencyStore({ pool });
