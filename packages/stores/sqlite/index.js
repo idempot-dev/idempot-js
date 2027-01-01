@@ -13,22 +13,13 @@ import {
   createClaim
 } from "@idempot/core/store-claim";
 import {
+  SQLITE_BUSY_TIMEOUT_MS,
   SQLITE_SCHEMA,
+  SqliteSaves,
   toClaimError,
   toRecord,
   toResponseValues
 } from "@idempot/core/sql-store";
-
-// better-sqlite3 is synchronous, so the wait for a lock blocks the event loop,
-// and the waits of concurrent operations add up. With this value, the three
-// attempts of a single lookup and the delays between them take approximately the
-// default store timeout of the middlewares (500 ms).
-const BUSY_TIMEOUT_MS = 100;
-
-// If a response is not saved, a later retry of the client runs the handler
-// again. So complete() tries for as long as the default of the driver waits.
-const SAVE_RETRY_LIMIT_MS = 5000;
-const SAVE_RETRY_DELAY_MS = 50;
 
 /**
  * @implements {IdempotencyStore}
@@ -39,11 +30,7 @@ export class SqliteIdempotencyStore {
    */
   db;
 
-  /**
-   * The responses that `complete` tries to save now.
-   * @type {Set<Promise<unknown>>}
-   */
-  #pendingSaves = new Set();
+  #saves = new SqliteSaves();
 
   /**
    * @param {{path?: string}} [options]
@@ -54,7 +41,7 @@ export class SqliteIdempotencyStore {
     this.initSchema();
     // Set this after the schema. Until then, the default of the driver (5 s)
     // applies, so that a store can start while another process creates the table.
-    this.db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    this.db.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
   }
 
   /**
@@ -72,13 +59,7 @@ export class SqliteIdempotencyStore {
    * @returns {Promise<void>}
    */
   async close() {
-    // Without pending saves, close at once: an application can call this method
-    // and then stop the process without a wait.
-    // A new save can start during the wait.
-    while (this.#pendingSaves.size > 0) {
-      await Promise.allSettled(this.#pendingSaves);
-    }
-    this.db.close();
+    await this.#saves.finish(() => this.db.close());
   }
 
   /**
@@ -172,10 +153,11 @@ export class SqliteIdempotencyStore {
    */
   async complete(key, response, claimed) {
     const { expiresAt, claimedAt } = completionTimes(Date.now(), claimed);
-    const save = this.#retryWhileLocked(() =>
-      this.db
-        .prepare(
-          `
+    const result = await this.#saves.run(() =>
+      this.#withoutLockWait(() =>
+        this.db
+          .prepare(
+            `
       UPDATE idempotency_records
       SET status = 'complete',
           response_status = ?,
@@ -184,36 +166,13 @@ export class SqliteIdempotencyStore {
           expires_at = COALESCE(?, expires_at)
       WHERE key = ? AND expires_at = COALESCE(?, expires_at)
     `
-        )
-        .run(...toResponseValues(response), expiresAt, key, claimedAt)
+          )
+          .run(...toResponseValues(response), expiresAt, key, claimedAt)
+      )
     );
-    this.#pendingSaves.add(save);
-    const result = await save.finally(() => this.#pendingSaves.delete(save));
 
     if (result.changes === 0) {
       throw completionError(key, claimed);
-    }
-  }
-
-  /**
-   * Run a statement, and run it again while another connection holds the write
-   * lock. The attempts do not block the event loop to wait for the lock.
-   * @template T
-   * @param {() => T} run - must be one statement outside a transaction, which
-   *   writes nothing if it fails with `SQLITE_BUSY`
-   * @returns {Promise<T>}
-   */
-  async #retryWhileLocked(run) {
-    const deadline = Date.now() + SAVE_RETRY_LIMIT_MS;
-    for (;;) {
-      try {
-        return this.#withoutLockWait(run);
-      } catch (error) {
-        if (error.code !== "SQLITE_BUSY" || Date.now() >= deadline) {
-          throw error;
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_DELAY_MS));
     }
   }
 
