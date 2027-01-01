@@ -16,10 +16,6 @@ npm install @idempot/sqlite-store better-sqlite3
 ```javascript
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 
-// In-memory (development)
-const store = new SqliteIdempotencyStore({ path: ":memory:" });
-
-// Persistent file
 const store = new SqliteIdempotencyStore({ path: "./idempotency.db" });
 
 // Close on shutdown
@@ -27,6 +23,12 @@ process.on("SIGINT", () => {
   store.close();
   process.exit(0);
 });
+```
+
+For development, you can keep the records in memory. They are lost when the process stops:
+
+```javascript
+const store = new SqliteIdempotencyStore({ path: ":memory:" });
 ```
 
 ## Stored keys
