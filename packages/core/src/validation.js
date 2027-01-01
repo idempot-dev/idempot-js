@@ -111,11 +111,9 @@ function validateFunction(value, name) {
  * @param {Function} validator
  */
 function validateOptional(obj, key, validator) {
-  if (key in obj) {
-    const value = obj[key];
-    if (value !== undefined) {
-      validator(value, key);
-    }
+  const value = obj[key];
+  if (value !== undefined) {
+    validator(value, key);
   }
 }
 
@@ -319,14 +317,12 @@ export function validateIdempotencyOptions(options = {}) {
     }
   });
 
-  // Cross-field validation: maxKeyLength >= minKeyLength
+  // The comparison is false if one of the options is undefined.
   const { minKeyLength, maxKeyLength } = options;
-  if (minKeyLength !== undefined && maxKeyLength !== undefined) {
-    if (maxKeyLength < minKeyLength) {
-      throw new Error(
-        "maxKeyLength must be greater than or equal to minKeyLength"
-      );
-    }
+  if (maxKeyLength < minKeyLength) {
+    throw new Error(
+      "maxKeyLength must be greater than or equal to minKeyLength"
+    );
   }
 
   // Validate retryAfterMs: positive integer or false

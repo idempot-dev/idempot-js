@@ -17,7 +17,7 @@
   "packages/core/src/store-setup.js": 0,
   "packages/core/src/stored-response.js": 1,
   "packages/core/src/to-loggable.js": 0,
-  "packages/core/src/validation.js": 5,
+  "packages/core/src/validation.js": 0,
   "packages/frameworks/bun/index.js": 0,
   "packages/frameworks/express/index.js": 0,
   "packages/frameworks/fastify/index.js": 1,
