@@ -298,26 +298,35 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
     expect(rows.map(({ key }) => key)).toEqual(["expired-0", "expired-1"]);
   });
 
-  test("a purge keeps a record that a claim renews", async () => {
+  test("a purge removes only 10 records", async () => {
+    await store.startProcessing("live", "live", 60000);
+    // With these statistics, PostgreSQL can run a subquery again for each record.
+    await store.db.unsafe("ANALYZE idempotency_records");
+    await store.db.unsafe(
+      "INSERT INTO idempotency_records (key, fingerprint, status, expires_at) SELECT 'k' || i, 'f' || i, 'complete', i FROM generate_series(1, 30) i"
+    );
+
+    await store.lookup("other", "other");
+
+    const rows = await store.db.unsafe("SELECT key FROM idempotency_records");
+    expect(rows).toHaveLength(21);
+  });
+
+  test("a purge skips a record that a claim renews", async () => {
     await store.startProcessing("key", "old", -1);
     const pool = new Pool({ connectionString: POSTGRES_URL });
     const other = await pool.connect();
+    let outcome;
     try {
-      const { rows } = await other.query("SELECT pg_backend_pid() AS pid");
       await other.query("BEGIN");
       await other.query(
         `UPDATE ${schema}.idempotency_records SET fingerprint = 'new', expires_at = $1 WHERE key = 'key'`,
         [Date.now() + 60000]
       );
 
-      const lookup = store.lookup("other", "other");
-      await waitUntil(async () => {
-        const blocked = await pool.query(
-          "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE 'DELETE%'",
-          [rows[0].pid]
-        );
-        return blocked.rows.length > 0;
-      });
+      // Two purges that wait for the records of each other are a deadlock.
+      const lookup = store.lookup("other", "other").then(() => "done");
+      outcome = await Promise.race([lookup, sleep(2000).then(() => "waits")]);
       await other.query("COMMIT");
       await lookup;
     } finally {
@@ -325,6 +334,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       await pool.end();
     }
 
+    expect(outcome).toBe("done");
     expect((await store.lookup("key", "new")).byKey?.fingerprint).toBe("new");
   });
 
