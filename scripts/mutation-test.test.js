@@ -1023,6 +1023,19 @@ test("link step - links workspace packages to the sandbox", () => {
   );
 });
 
+test("limits - has each file of core that has mutants", () => {
+  const limits = JSON.parse(readFileSync(join(ROOT, LIMITS), "utf8"));
+  const files = readdirSync(join(ROOT, "packages/core/src"), {
+    recursive: true
+  }).filter((file) => file.endsWith(".js"));
+
+  // These two files have only exports and types, so they have no mutants.
+  assert.deepEqual(
+    files.filter((file) => !(`packages/core/src/${file}` in limits)).sort(),
+    ["index.js", "store/interface.js"]
+  );
+});
+
 /** The targets that need a job: a folder only if it has no parts */
 const JOBS = TARGETS.filter((target) => !TARGETS.includes(`${target}/1`));
 
