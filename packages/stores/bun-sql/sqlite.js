@@ -74,18 +74,65 @@ function claim(db, key, fingerprint, expiresAt, now) {
   ).run(key, fingerprint, expiresAt);
 }
 
+// If a response is not saved, a later retry of the client runs the handler again.
+const SAVE_RETRY_LIMIT_MS = 5000;
+const SAVE_RETRY_DELAY_MS = 50;
+
 /**
+ * Run a statement, and run it again while another connection holds the write
+ * lock. The attempts do not block the event loop to wait for the lock.
+ * @template T
+ * @param {Database} db
+ * @param {() => T} run - must be one statement outside a transaction, which
+ *   writes nothing if it fails with `SQLITE_BUSY`
+ * @returns {Promise<T>}
+ */
+async function retryWhileLocked(db, run) {
+  const deadline = Date.now() + SAVE_RETRY_LIMIT_MS;
+  for (;;) {
+    try {
+      return withoutLockWait(db, run);
+    } catch (error) {
+      if (error.code !== "SQLITE_BUSY" || Date.now() >= deadline) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_DELAY_MS));
+  }
+}
+
+/**
+ * @template T
+ * @param {Database} db
+ * @param {() => T} run
+ * @returns {T}
+ */
+function withoutLockWait(db, run) {
+  // The application can set its own limit, so restore the current one.
+  const { timeout } = db.prepare("PRAGMA busy_timeout").get();
+  db.run("PRAGMA busy_timeout = 0");
+  try {
+    return run();
+  } finally {
+    db.run(`PRAGMA busy_timeout = ${timeout}`);
+  }
+}
+
+/**
+ * Save a response. If another connection holds the write lock, try again for at
+ * most 5 seconds.
  * @param {Database} db
  * @param {string} key
  * @param {StoredResponse} response
  * @param {{expiresAt: number | null, claimedAt: number | null}} times - the new expiry time, and the
  *   expiry time that the record must have. With `null`, the record keeps its time and can have any.
- * @returns {boolean} whether the record exists and has the response
+ * @returns {Promise<boolean>} whether the record exists and has the response
  */
-function saveResponse(db, key, response, { expiresAt, claimedAt }) {
-  const result = db
-    .prepare(
-      `
+async function saveResponse(db, key, response, { expiresAt, claimedAt }) {
+  const result = await retryWhileLocked(db, () =>
+    db
+      .prepare(
+        `
         UPDATE idempotency_records
         SET status = 'complete',
             response_status = ?,
@@ -94,15 +141,16 @@ function saveResponse(db, key, response, { expiresAt, claimedAt }) {
             expires_at = COALESCE(?, expires_at)
         WHERE key = ? AND expires_at = COALESCE(?, expires_at)
       `
-    )
-    .run(
-      response.status,
-      JSON.stringify(response.headers),
-      response.body,
-      expiresAt,
-      key,
-      claimedAt
-    );
+      )
+      .run(
+        response.status,
+        JSON.stringify(response.headers),
+        response.body,
+        expiresAt,
+        key,
+        claimedAt
+      )
+  );
   return result.changes > 0;
 }
 
