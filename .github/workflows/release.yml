@@ -1,9 +1,6 @@
 name: Release
 
 on:
-  # A push runs only the CI job.
-  push:
-    branches: [main]
   schedule:
     - cron: "17 5 * * 1" # Mondays at 05:17 UTC
   workflow_dispatch:
@@ -28,7 +25,7 @@ jobs:
     # Without !cancelled(), GitHub also skips this job if a job in ci is skipped.
     if: >-
       ${{ !cancelled() && needs.ci.result == 'success' &&
-      github.event_name != 'push' && github.ref == 'refs/heads/main' }}
+      github.ref == 'refs/heads/main' }}
     concurrency:
       group: release
       cancel-in-progress: false
