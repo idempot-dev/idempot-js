@@ -1,7 +1,11 @@
 import sinon from "sinon";
 import { test } from "tap";
 import { withResilience } from "@idempot/core";
-import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
+import {
+  CONNECT_TIMEOUT_MS,
+  StoreSetup,
+  mergePoolOptions
+} from "@idempot/core/store-setup";
 
 const LOCKED = 1205;
 
@@ -31,6 +35,29 @@ function setupFixture(t) {
 function lockError() {
   return Object.assign(new Error("locked"), { errno: LOCKED });
 }
+
+test("mergePoolOptions - prefers a top-level option, but not an undefined one", async (t) => {
+  const connection = { host: "nested", port: 1, user: "nested" };
+  const topLevelOptions = { host: "top", port: undefined, max: 0 };
+
+  t.strictSame(mergePoolOptions(connection, topLevelOptions), {
+    host: "top",
+    port: 1,
+    user: "nested",
+    max: 0
+  });
+  t.strictSame(
+    connection,
+    { host: "nested", port: 1, user: "nested" },
+    "does not change its arguments"
+  );
+});
+
+test("mergePoolOptions - accepts options without a connection", async (t) => {
+  t.strictSame(mergePoolOptions(undefined, { host: "top", port: undefined }), {
+    host: "top"
+  });
+});
 
 test("StoreSetup - run returns the result and closes the connection", async (t) => {
   const { clock, connection, handle, run } = setupFixture(t);
