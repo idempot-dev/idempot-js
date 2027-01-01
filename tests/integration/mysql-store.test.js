@@ -131,6 +131,32 @@ t.test("creates the missing table with its indexes", async (t) => {
   t.same(log(), []);
 });
 
+t.test(
+  "runs all statements on a table with a backtick in its name",
+  async (t) => {
+    const { admin } = t.context;
+    const tableName = `a\`${t.context.tableName}`;
+    const store = createNodeMysqlStore(tableName);
+    t.teardown(() => store.close());
+    const table = mysql.escapeId(tableName, true);
+
+    try {
+      await store.startProcessing("a", "fa", 1);
+      await store.startProcessing("b", "fb", 1);
+      await sleep(20);
+      const claim = await store.startProcessing("a", "fa", 60000);
+      await store.complete("a", response, { claim, ttlMs: 60000 });
+
+      const { byKey } = await store.lookup("a", "fa");
+      t.match(byKey, { status: "complete", response });
+      const [rows] = await admin.query(`SELECT \`key\` FROM ${table}`);
+      t.same(rows, [{ key: "a" }], "the lookup removes the expired record");
+    } finally {
+      await admin.query(`DROP TABLE IF EXISTS ${table}`);
+    }
+  }
+);
+
 t.test("creates only the table in the tableName option", async (t) => {
   const { admin, tableName } = t.context;
   const database = await createDatabase(t, "");
