@@ -20,16 +20,19 @@ import Redis from "ioredis";
 const redis = new Redis();
 const store = new RedisIdempotencyStore({ client: redis });
 
-// Or with prefix
-const store = new RedisIdempotencyStore({
-  client: redis,
-  prefix: "myapp:idempotency:"
-});
-
 // Close on shutdown
 process.on("SIGINT", async () => {
   await store.close();
   process.exit(0);
+});
+```
+
+If more than one app uses the same Redis database, give each app its own prefix:
+
+```javascript
+const store = new RedisIdempotencyStore({
+  client: redis,
+  prefix: "myapp:idempotency:"
 });
 ```
 
@@ -50,9 +53,15 @@ The [ioredis offline queue](https://github.com/redis/ioredis#offline-queue) is s
 
 The Redis key of a record contains the prefix and a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
 
+## Persistence
+
+Configure [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), preferably with AOF. If Redis loses its records in a restart, a request that a client sends again can run a second time.
+
 ## API
 
 ### `new RedisIdempotencyStore(options)`
+
+Creates a new Redis store.
 
 **Options:**
 
