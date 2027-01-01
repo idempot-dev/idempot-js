@@ -26,6 +26,7 @@ import {
   toRecord
 } from "@idempot/core/sql-store";
 import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
+import { sqlite } from "./sqlite.js";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
 const POSTGRES_SCHEME = /^\s*postgres(ql)?:\/\//i;
@@ -382,30 +383,7 @@ export class BunSqlIdempotencyStore {
     const now = Date.now();
 
     if (this.isSqlite) {
-      this.db
-        .prepare(
-          "DELETE FROM idempotency_records WHERE expires_at <= ? LIMIT 10"
-        )
-        .run(now);
-
-      // The expiry guard on each SELECT keeps expired records invisible
-      // even when more rows are expired than the purge batch of 10.
-      const byKeyRow = this.db
-        .prepare(
-          "SELECT * FROM idempotency_records WHERE key = ? AND expires_at > ?"
-        )
-        .get(key, now);
-
-      const byFingerprintRow = this.db
-        .prepare(
-          "SELECT * FROM idempotency_records WHERE fingerprint = ? AND expires_at > ?"
-        )
-        .get(fingerprint, now);
-
-      return {
-        byKey: toRecord(byKeyRow),
-        byFingerprint: toRecord(byFingerprintRow)
-      };
+      return sqlite.lookup(this.db, key, fingerprint, now);
     } else {
       if (this.isMySQL) {
         await this.#purgeMysql(now);
@@ -480,61 +458,42 @@ export class BunSqlIdempotencyStore {
     const now = Date.now();
     const claim = createClaim(now, ttlMs, lock);
 
+    if (this.isSqlite) {
+      try {
+        sqlite.claim(this.db, key, fingerprint, claim.expiresAt, now);
+      } catch (error) {
+        throw toClaimError(error, key);
+      }
+      return claim;
+    }
+
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
     // yet. The expiry predicate matches the lookup guard exactly, so every
     // row lookup hides is reclaimable.
-    if (this.isSqlite) {
-      const reclaimed = this.db
-        .prepare(
-          `
-        UPDATE idempotency_records
-        SET fingerprint = ?, status = 'processing', expires_at = ?,
-            response_status = NULL, response_headers = NULL, response_body = NULL
-        WHERE key = ? AND expires_at <= ?
-      `
-        )
-        .run(fingerprint, claim.expiresAt, key, now);
-      if (reclaimed.changes > 0) {
-        return claim;
-      }
-    } else {
-      const keyColumn = this.isMySQL ? "`key`" : '"key"';
-      const reclaimSql = `UPDATE idempotency_records SET fingerprint = ${this.isMySQL ? "?" : "$2"}, status = 'processing', expires_at = ${this.isMySQL ? "?" : "$3"}, response_status = NULL, response_headers = NULL, response_body = NULL WHERE ${keyColumn} = ${this.isMySQL ? "?" : "$1"} AND expires_at <= ${this.isMySQL ? "?" : "$4"}`;
-      const reclaimParams = this.isMySQL
-        ? [fingerprint, claim.expiresAt, key, now]
-        : [key, fingerprint, claim.expiresAt, now];
-      const reclaimed = await this.db.unsafe(reclaimSql, reclaimParams);
-      if (writtenRows(reclaimed) > 0) {
-        return claim;
-      }
+    const keyColumn = this.isMySQL ? "`key`" : '"key"';
+    const reclaimSql = `UPDATE idempotency_records SET fingerprint = ${this.isMySQL ? "?" : "$2"}, status = 'processing', expires_at = ${this.isMySQL ? "?" : "$3"}, response_status = NULL, response_headers = NULL, response_body = NULL WHERE ${keyColumn} = ${this.isMySQL ? "?" : "$1"} AND expires_at <= ${this.isMySQL ? "?" : "$4"}`;
+    const reclaimParams = this.isMySQL
+      ? [fingerprint, claim.expiresAt, key, now]
+      : [key, fingerprint, claim.expiresAt, now];
+    const reclaimed = await this.db.unsafe(reclaimSql, reclaimParams);
+    if (writtenRows(reclaimed) > 0) {
+      return claim;
     }
 
     try {
-      if (this.isSqlite) {
-        this.db
-          .prepare(
-            `
-        INSERT INTO idempotency_records
-        (key, fingerprint, status, expires_at)
-        VALUES (?, ?, 'processing', ?)
-      `
-          )
-          .run(key, fingerprint, claim.expiresAt);
-      } else {
-        const keyColumn = this.isMySQL ? "`key`" : '"key"';
+      const keyColumn = this.isMySQL ? "`key`" : '"key"';
 
-        if (this.isMySQL) {
-          await this.db.unsafe(
-            `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
-            [key, fingerprint, claim.expiresAt]
-          );
-        } else {
-          await this.db.unsafe(
-            `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES ($1, $2, 'processing', $3)`,
-            [key, fingerprint, claim.expiresAt]
-          );
-        }
+      if (this.isMySQL) {
+        await this.db.unsafe(
+          `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
+          [key, fingerprint, claim.expiresAt]
+        );
+      } else {
+        await this.db.unsafe(
+          `INSERT INTO idempotency_records (${keyColumn}, fingerprint, status, expires_at) VALUES ($1, $2, 'processing', $3)`,
+          [key, fingerprint, claim.expiresAt]
+        );
       }
     } catch (error) {
       throw toClaimError(error, key);
@@ -578,20 +537,10 @@ export class BunSqlIdempotencyStore {
     ];
 
     if (this.isSqlite) {
-      const result = this.db
-        .prepare(
-          `
-        UPDATE idempotency_records
-        SET status = 'complete',
-            response_status = ?,
-            response_headers = ?,
-            response_body = ?,
-            expires_at = COALESCE(?, expires_at)
-        WHERE key = ? AND expires_at = COALESCE(?, expires_at)
-      `
-        )
-        .run(...values, expiresAt, key, claimedAt);
-      return result.changes > 0;
+      return sqlite.saveResponse(this.db, key, response, {
+        expiresAt,
+        claimedAt
+      });
     }
 
     if (!this.isMySQL) {
