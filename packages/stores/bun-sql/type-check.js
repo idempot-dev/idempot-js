@@ -7,6 +7,11 @@ store.db.close();
 // @ts-expect-error fails if the type becomes `any`, which hides a missing import
 store.db.unknownProperty;
 
+/** @type {import("@idempot/core").IdempotencyStore} */
+const contract = store;
+// @ts-expect-error fails if the type becomes `any`, which accepts all stores
+contract.unknownProperty;
+
 new BunSqlIdempotencyStore("mysql://app:pw@db/app", {
   allowPublicKeyRetrieval: true
 });

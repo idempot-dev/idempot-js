@@ -12,6 +12,6 @@
   },
   "include": [
     "packages/frameworks/*/type-check.js",
-    "packages/stores/bun-sql/type-check.js"
+    "packages/stores/*/type-check.js"
   ]
 }
