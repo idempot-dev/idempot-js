@@ -75,6 +75,12 @@ export class MysqlIdempotencyStore {
    */
   multipleStatements;
 
+  /**
+   * The name of the table for SQL. The statements put it between backticks.
+   * @type {string}
+   */
+  #escapedTableName;
+
   #setup = new StoreSetup(MYSQL_LOCK_ERRORS);
 
   /**
@@ -89,6 +95,7 @@ export class MysqlIdempotencyStore {
       ...poolOptions
     } = options;
     this.tableName = tableName;
+    this.#escapedTableName = tableName.replaceAll("`", "``");
     if (pool) {
       this.pool = pool;
       this.multipleStatements = poolSupportsMultipleStatements(pool);
@@ -160,7 +167,7 @@ export class MysqlIdempotencyStore {
       (connection, retryLocked) =>
         retryLocked(() =>
           prepareMysqlTable(async (sql) => (await connection.query(sql))[0], {
-            tableName: this.tableName,
+            tableName: this.#escapedTableName,
             isClosed: () => this.#setup.closed
           })
         )
@@ -178,7 +185,7 @@ export class MysqlIdempotencyStore {
     const now = Date.now();
     // Parallel lookups must not all purge the same records, so each one takes
     // 10 at random.
-    const expiredSql = `SELECT \`key\` FROM (SELECT \`key\` FROM \`${this.tableName}\` WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10`;
+    const expiredSql = `SELECT \`key\` FROM (SELECT \`key\` FROM \`${this.#escapedTableName}\` WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10`;
     // One round trip instead of two: match on key OR fingerprint, then
     // disambiguate by value. `key` is the primary key so at most one row
     // can match it; the fingerprint index is not unique (transient
@@ -187,7 +194,7 @@ export class MysqlIdempotencyStore {
     // purge only reclaims up to 10 rows, so the expiry guard must hide the
     // other expired records. It stays outside the OR: inside each arm, it
     // makes MySQL read the full table.
-    const recordsSql = `SELECT * FROM \`${this.tableName}\` WHERE (\`key\` = ? OR fingerprint = ?) AND expires_at > ?`;
+    const recordsSql = `SELECT * FROM \`${this.#escapedTableName}\` WHERE (\`key\` = ? OR fingerprint = ?) AND expires_at > ?`;
     const recordsValues = [key, fingerprint, now];
 
     /** @type {any[]} */
@@ -230,7 +237,7 @@ export class MysqlIdempotencyStore {
     }
     // Without "+ 0", MySQL can use the index on expires_at.
     await this.pool.query(
-      `DELETE FROM \`${this.tableName}\` WHERE \`key\` IN (?) AND expires_at + 0 <= ?`,
+      `DELETE FROM \`${this.#escapedTableName}\` WHERE \`key\` IN (?) AND expires_at + 0 <= ?`,
       [keys, now]
     );
   }
@@ -256,7 +263,7 @@ export class MysqlIdempotencyStore {
     // row lookup hides is reclaimable.
     /** @type {any} */
     const reclaimed = await this.pool.query(
-      `UPDATE \`${this.tableName}\` SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE \`key\` = ? AND expires_at <= ?`,
+      `UPDATE \`${this.#escapedTableName}\` SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE \`key\` = ? AND expires_at <= ?`,
       [fingerprint, claim.expiresAt, key, now]
     );
     if (reclaimed[0].affectedRows > 0) {
@@ -265,7 +272,7 @@ export class MysqlIdempotencyStore {
 
     try {
       await this.pool.query(
-        `INSERT INTO \`${this.tableName}\` (\`key\`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
+        `INSERT INTO \`${this.#escapedTableName}\` (\`key\`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
         [key, fingerprint, claim.expiresAt]
       );
     } catch (error) {
@@ -287,7 +294,7 @@ export class MysqlIdempotencyStore {
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     /** @type {any} */
     const result = await this.#save(
-      `UPDATE \`${this.tableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE \`key\` = ? AND expires_at = COALESCE(?, expires_at)`,
+      `UPDATE \`${this.#escapedTableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE \`key\` = ? AND expires_at = COALESCE(?, expires_at)`,
       [
         response.status,
         JSON.stringify(response.headers),
