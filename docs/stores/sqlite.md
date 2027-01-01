@@ -19,8 +19,8 @@ import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 const store = new SqliteIdempotencyStore({ path: "./idempotency.db" });
 
 // Close on shutdown
-process.on("SIGINT", () => {
-  store.close();
+process.on("SIGINT", async () => {
+  await store.close();
   process.exit(0);
 });
 ```
@@ -34,6 +34,25 @@ const store = new SqliteIdempotencyStore({ path: ":memory:" });
 ## Stored keys
 
 The `key` column contains a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](../guide/configuration.md#upgrade-to-records-for-each-route).
+
+## SQLite files with more than one connection
+
+If another connection holds the write lock of the SQLite file, `lookup` and `startProcessing` wait for at most 100 ms for the lock. They then fail with `SQLITE_BUSY`. The constructor creates the table, and it waits for at most 5 seconds.
+
+`complete` tries again for at most 5 seconds, and it does not block the event loop. After `resilience.timeoutMs`, the middleware logs `Failed to cache response` and continues, but the store can still save the response. If the lock stays for longer than 5 seconds, the response is lost. Retries then get a `409` until `lockTtlMs` ends, and the next retry runs the handler again.
+
+The wait of `lookup` and `startProcessing` blocks the event loop, because `better-sqlite3` is synchronous. Concurrent operations wait one after another, so the waits add up. For example, 20 concurrent lookups can block all routes of the application for 2 seconds. The middleware can then report a store timeout and not `SQLITE_BUSY`. If many operations fail, the circuit breaker opens, and requests get a `503` for `resilience.resetTimeoutMs`.
+
+Keep the write transactions of other connections short. If they are frequently longer than 100 ms, use PostgreSQL or MySQL.
+
+You can set a different limit after you create the store. A higher limit also blocks the event loop for longer:
+
+```javascript
+const store = new SqliteIdempotencyStore({ path: "./idempotency.db" });
+store.db.pragma("busy_timeout = 250");
+```
+
+If you increase the limit, also increase `resilience.timeoutMs` of the middleware. A lookup has three attempts by default, with a delay of 100 ms between them. For a limit of 250 ms, set `timeoutMs` to more than 950 ms. Otherwise, a blocked lookup reaches the store timeout before its last attempt ends.
 
 ## API
 
@@ -59,4 +78,4 @@ Mark a request as complete with its response data. Updates the record with statu
 
 ### `store.close()`
 
-Close the database connection. Call this on shutdown.
+Close the database connection. Call this on shutdown, and wait for the promise. If `complete` waits for a lock, `close` waits for it, for at most 5 seconds.
