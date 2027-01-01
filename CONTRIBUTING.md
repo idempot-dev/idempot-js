@@ -5,7 +5,7 @@
 Required:
 
 - Add a test for any change in behavior.
-- Make sure that `pnpm run test:container:exec pnpm verify` passes. If you change only `.md` files or files in `docs/`, `pnpm verify:fast` is sufficient. See [Running the checks](#running-the-checks).
+- Make sure that `pnpm run test:container:exec pnpm verify` passes. If you change only `.md` files or files in `docs/` or `openspec/`, `pnpm verify:fast` is sufficient. See [Running the checks](#running-the-checks).
 - Say what you tested and what you could not test in the pull request description.
 
 Before you submit:

@@ -15,7 +15,7 @@ Lint, types, dead code, package boundaries, complexity, commit messages and 100%
 ## Verify
 
 - Before you push, run `pnpm test:container:exec pnpm verify` one time, on the last commit. The hooks do not run the coverage, type, Cucumber or Bun checks, so a commit that passes them can still fail CI
-- If the branch changes only `.md` files or files in `docs/`, run `pnpm verify:fast` instead. CI skips the test jobs for these changes
+- If the branch changes only `.md` files or files in `docs/` or `openspec/`, run `pnpm verify:fast` instead. CI skips the test jobs for these changes
 - Every commit must pass, not only the last one. CI tests only the result of the pull request. For the earlier commits, the pre-commit hook is sufficient: do not run the full `verify` on each one
 - After a rebase or an autosquash, run `git rebase --exec "pnpm check && pnpm test:unit && pnpm check:types" origin/main`. Git does not run the pre-commit hook on the commits that it rewrites
 - Run the full `verify` on each commit only if the commits change a shared interface in steps, for example one adapter in each commit
