@@ -127,7 +127,7 @@ export class RedisIdempotencyStore {
 
     // If fingerprint found, fetch that record
     let byFingerprint = null;
-    if (indexedKey) {
+    if (indexedKey !== null) {
       const recordJson = await this.client.get(this.#recordKey(indexedKey));
       const record = recordJson ? JSON.parse(recordJson) : null;
       if (record?.fingerprint === fingerprint) {

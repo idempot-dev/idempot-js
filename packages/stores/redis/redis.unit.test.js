@@ -362,13 +362,13 @@ test("RedisIdempotencyStore - lookup finds a record by fingerprint that starts a
   t.equal(byFingerprint?.key, "key-1");
 });
 
-test("RedisIdempotencyStore - lookup does not find a record with an empty key by its fingerprint", async (t) => {
+test("RedisIdempotencyStore - lookup finds a record with an empty key by its fingerprint", async (t) => {
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client });
   await store.startProcessing("", "fp-1", 60000);
 
   for (const key of ["", "key-2"]) {
-    t.equal((await store.lookup(key, "fp-1")).byFingerprint, null);
+    t.equal((await store.lookup(key, "fp-1")).byFingerprint?.key, "");
   }
 });
 
