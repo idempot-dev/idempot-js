@@ -9,6 +9,7 @@ import { identifyApiRequest } from "../../../tests/integration/shared/request.js
 import { createLostRaceStore } from "../../../tests/integration/shared/lost-race-store.js";
 import {
   createApp,
+  createTable,
   expectRecoveryFromStall,
   expectSavedResponse,
   generateIdempotencyKey,
@@ -97,6 +98,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   });
 
   test("first request creates record", async () => {
+    await createTable(store);
     const key = generateIdempotencyKey();
 
     const { recordKey } = await identifyApiRequest({
@@ -132,6 +134,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   });
 
   test("duplicate request returns cached response", async () => {
+    await createTable(store);
     const key = generateIdempotencyKey();
 
     const response1 = await makeRequest(port, {
@@ -326,6 +329,7 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
   });
 
   test("conflict with same fingerprint different key", async () => {
+    await createTable(store);
     const key1 = generateIdempotencyKey();
     const key2 = generateIdempotencyKey();
 
