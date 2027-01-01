@@ -75,7 +75,7 @@ Mark a request as complete with its response data. Updates the record with statu
 
 ### `store.close()`
 
-Close the database connection. Call this on shutdown, and wait for the promise. If `complete` waits for a lock, `close` waits for it, for at most 5 seconds.
+Close the database connection. Call this on shutdown, and wait for the promise. If `complete` waits for a lock, `close` first waits until the response is saved or lost.
 
 ## TypeScript Support
 

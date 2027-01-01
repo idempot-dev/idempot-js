@@ -69,7 +69,8 @@ export class SqliteIdempotencyStore {
   async close() {
     // Without pending saves, close at once: an application can call this method
     // and then stop the process without a wait.
-    if (this.#pendingSaves.size > 0) {
+    // A new save can start during the wait.
+    while (this.#pendingSaves.size > 0) {
       await Promise.allSettled(this.#pendingSaves);
     }
     this.db.close();
