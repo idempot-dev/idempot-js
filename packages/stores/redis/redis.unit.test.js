@@ -332,7 +332,7 @@ test("RedisIdempotencyStore - lookup ignores a fingerprint entry of an earlier r
   t.equal((await store.lookup("key-1", "fp-1")).byFingerprint, null);
 });
 
-test("RedisIdempotencyStore - lookup reads the record again if the index has the same key", async (t) => {
+test("RedisIdempotencyStore - lookup reads a record one time if the index has the same key", async (t) => {
   const client = createFakeRedisClient();
   const store = new RedisIdempotencyStore({ client });
   await store.startProcessing("key-1", "fp-1", 60000);
@@ -341,7 +341,7 @@ test("RedisIdempotencyStore - lookup reads the record again if the index has the
 
   t.equal(byKey?.key, "key-1");
   t.same(byFingerprint, byKey);
-  t.equal(client.get.callCount, 1);
+  t.equal(client.get.callCount, 0);
 });
 
 test("RedisIdempotencyStore - lookup finds a record by fingerprint that starts after the read by key", async (t) => {

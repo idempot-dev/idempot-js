@@ -23,7 +23,7 @@
   "packages/frameworks/express/index.js": 0,
   "packages/frameworks/fastify/index.js": 1,
   "packages/frameworks/hono/index.js": 0,
-  "packages/stores/redis/index.js": 1,
+  "packages/stores/redis/index.js": 0,
   "packages/stores/redis/scripts.js": 2,
   "packages/stores/sqlite/index.js": 0
 }
