@@ -1,22 +1,27 @@
 import sinon from "sinon";
 
 /**
- * Matches the store's guarded OR lookup only when the expiry predicate applies
- * to BOTH arms. A whole-statement substring test (`EXPIRES_AT > ?`) would
- * accept a statement without the parentheses, where the guard applies only to
- * the fingerprint, and hide that it returns expired records.
- * @type {RegExp}
+ * All statements that the store sends to the pool. The fake compares the full
+ * text, because it does not read the SQL: it has its own code for the effect of
+ * each statement. If you change a statement here, also change that code.
  */
-const GUARDED_OR_LOOKUP =
-  /WHERE\s*\(\s*`?KEY`?\s*=\s*\?\s+OR\s+FINGERPRINT\s*=\s*\?\s*\)\s*AND\s+EXPIRES_AT\s*>\s*\?\s*$/i;
+export const SQL = {
+  INSERT:
+    "INSERT INTO `idempotency_records` (`key`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)",
+  RECLAIM:
+    "UPDATE `idempotency_records` SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE `key` = ? AND expires_at <= ?",
+  COMPLETE:
+    "UPDATE `idempotency_records` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE `key` = ? AND expires_at = COALESCE(?, expires_at)",
+  PURGE:
+    "DELETE records FROM (SELECT `key` FROM `idempotency_records` FORCE INDEX (PRIMARY) WHERE `key` IN (?) AND expires_at <= ? LIMIT 10 FOR UPDATE /*!80001 SKIP LOCKED */ /*M!100600 SKIP LOCKED */) AS expired STRAIGHT_JOIN `idempotency_records` AS records FORCE INDEX (PRIMARY) ON records.`key` = expired.`key`",
+  EXPIRED_KEYS:
+    "SELECT `key` FROM (SELECT `key` FROM `idempotency_records` WHERE expires_at <= ? LIMIT 100) AS expired ORDER BY RAND() LIMIT 10",
+  LOOKUP:
+    "SELECT * FROM `idempotency_records` WHERE (`key` = ? OR fingerprint = ?) AND expires_at > ?"
+};
 
-/**
- * The statement that reads the keys to purge. Its last LIMIT is the size of the
- * batch, so the fake returns no more keys than the real statement does.
- * @type {RegExp}
- */
-const EXPIRED_KEYS =
-  /^SELECT `key` FROM \(SELECT .* LIMIT \d+\) AS expired ORDER BY RAND\(\) LIMIT (\d+)/;
+/** A quoted table name, which can contain spaces and doubled backticks. */
+const TABLE_NAME = /(?<=\b(?:FROM|INTO|UPDATE|STRAIGHT_JOIN) )`(?:[^`]|``)+`/g;
 
 /**
  * @param {Map<string, any>} store
@@ -40,31 +45,24 @@ function createInMemoryStore() {
 }
 
 /**
- * Parses SQL to extract the operation type
+ * Split a query into the statements that the store sends.
  * @param {string} sql
- * @returns {{operation: string, table: string}|null}
+ * @returns {string[]} the names of the statements in `SQL`
+ * @throws {Error} if the store does not send such a statement
  */
 function parseSql(sql) {
-  const normalized = sql.trim().toUpperCase();
-  if (normalized.startsWith("INSERT")) {
-    return { operation: "INSERT", table: "idempotency_records" };
-  }
-  if (normalized.startsWith("UPDATE")) {
-    if (normalized.includes("RESPONSE_STATUS = NULL")) {
-      return { operation: "RECLAIM", table: "idempotency_records" };
-    }
-    return { operation: "UPDATE", table: "idempotency_records" };
-  }
-  if (normalized.startsWith("DELETE") && normalized.includes("EXPIRES_AT")) {
-    return { operation: "DELETE_EXPIRED", table: "idempotency_records" };
-  }
-  if (EXPIRED_KEYS.test(sql)) {
-    return { operation: "SELECT_EXPIRED", table: "idempotency_records" };
-  }
-  if (normalized.startsWith("SELECT")) {
-    return { operation: "SELECT", table: "idempotency_records" };
-  }
-  return null;
+  return sql
+    .replace(TABLE_NAME, "`idempotency_records`")
+    .split("; ")
+    .map((statement) => {
+      const known = Object.entries(SQL).find(([, text]) => text === statement);
+      if (!known) {
+        throw new Error(
+          `The fake pool does not know this statement: ${statement}`
+        );
+      }
+      return known[0];
+    });
 }
 
 /**
@@ -108,33 +106,24 @@ export function createFakeMysqlPool() {
       if (pool.end.called) {
         throw new Error("The pool is closed");
       }
-      const parsed = parseSql(sql);
+      const [operation, second] = parseSql(sql);
 
-      if (!parsed) {
-        return [[], []];
-      }
-
-      if (parsed.operation === "SELECT_EXPIRED") {
+      if (operation === "EXPIRED_KEYS") {
         const [now, ...lookupParams] = params;
         // The real statement takes keys at random. The fake takes the oldest,
         // so that a test can know which records stay.
         const expired = [...store.values()]
           .filter((record) => record.expires_at <= now)
           .sort((a, b) => a.expires_at - b.expires_at)
-          .slice(0, Number(EXPIRED_KEYS.exec(sql)?.[1]))
+          .slice(0, 10)
           .map(({ key }) => ({ key }));
-        if (!sql.includes(";")) {
+        if (!second) {
           return [expired, []];
         }
-        // Guard drift: the fake refuses to emulate a lookup without the expiry
-        // guard so store tests fail loudly.
-        const rows = GUARDED_OR_LOOKUP.test(sql)
-          ? findRecords(store, lookupParams)
-          : [];
-        return [[expired, rows], []];
+        return [[expired, findRecords(store, lookupParams)], []];
       }
 
-      if (parsed.operation === "DELETE_EXPIRED") {
+      if (operation === "PURGE") {
         const [keys, now] = params;
         const purgeable = keys.filter(
           (key) => store.get(key)?.expires_at <= now
@@ -145,7 +134,7 @@ export function createFakeMysqlPool() {
         return [{ affectedRows: purgeable.length }, []];
       }
 
-      if (parsed.operation === "INSERT") {
+      if (operation === "INSERT") {
         if (pool.__insertError) {
           const injected = pool.__insertError;
           pool.__insertError = null;
@@ -169,7 +158,7 @@ export function createFakeMysqlPool() {
         return [{ affectedRows: 1 }, []];
       }
 
-      if (parsed.operation === "RECLAIM") {
+      if (operation === "RECLAIM") {
         // Emulate the conditional reclaim: the row is overwritten only when
         // it is expired, exactly like the SQL's expires_at guard.
         const [fingerprint, expiresAt, key, now] = params;
@@ -189,7 +178,7 @@ export function createFakeMysqlPool() {
         return [{ affectedRows: 0 }, []];
       }
 
-      if (parsed.operation === "UPDATE") {
+      if (operation === "COMPLETE") {
         const [
           responseStatus,
           responseHeaders,
@@ -213,17 +202,7 @@ export function createFakeMysqlPool() {
         return [{ affectedRows: 0 }, []];
       }
 
-      if (parsed.operation === "SELECT") {
-        if (GUARDED_OR_LOOKUP.test(sql)) {
-          // Guarded lookup: params are key, fingerprint, now. The pattern
-          // makes the expiry guard apply to both OR arms, so guard drift
-          // never reaches this branch and store tests fail loudly instead
-          // of passing on drifted SQL.
-          return [findRecords(store, params), []];
-        }
-      }
-
-      return [[], []];
+      return [findRecords(store, params), []];
     }),
 
     end: sinon.fake.resolves(undefined)
