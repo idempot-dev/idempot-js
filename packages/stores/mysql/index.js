@@ -1,4 +1,5 @@
 /**
+ * @typedef {import("@idempot/core").IdempotencyClaimLostError} IdempotencyClaimLostError
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").LookupResult} LookupResult
@@ -6,7 +7,11 @@
  */
 
 import { createRequire } from "node:module";
-import { IdempotencyClaimLostError } from "@idempot/core";
+import {
+  claimLostError,
+  createClaim,
+  missingRecordError
+} from "@idempot/core/store-claim";
 import {
   MYSQL_LOCK_ERRORS,
   prepareMysqlTable,
@@ -14,7 +19,11 @@ import {
   selectRecords,
   toClaimError
 } from "@idempot/core/sql-store";
-import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
+import {
+  CONNECT_TIMEOUT_MS,
+  StoreSetup,
+  mergePoolOptions
+} from "@idempot/core/store-setup";
 
 const require = createRequire(import.meta.url);
 
@@ -101,15 +110,10 @@ export class MysqlIdempotencyStore {
       this.multipleStatements = poolSupportsMultipleStatements(pool);
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
-      const merged = {
-        ...connection,
-        // An unset top-level option must not hide the value in connection.
-        ...Object.fromEntries(
-          Object.entries({ uri: connectionString, ...poolOptions }).filter(
-            ([, value]) => value !== undefined
-          )
-        )
-      };
+      const merged = mergePoolOptions(connection, {
+        uri: connectionString,
+        ...poolOptions
+      });
       // mysql2 prefers an option to the value in the connection string.
       if (
         !merged.uri ||
@@ -253,9 +257,7 @@ export class MysqlIdempotencyStore {
   async startProcessing(key, fingerprint, ttlMs, lock) {
     await this.#ready();
     const now = Date.now();
-    // Each claim of a key has a later time than the claim before it, so the
-    // time identifies the claim.
-    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
+    const claim = createClaim(now, ttlMs, lock);
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -306,9 +308,7 @@ export class MysqlIdempotencyStore {
     );
 
     if (result[0]?.affectedRows === 0) {
-      throw claimed
-        ? new IdempotencyClaimLostError(`Claim lost for key: ${key}`)
-        : new Error(`No record found for key: ${key}`);
+      throw claimed ? claimLostError(key) : missingRecordError(key);
     }
   }
 
