@@ -2,12 +2,10 @@ import { DEFAULT_OPTIONS } from "./default-options.js";
 
 /**
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
+ * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
  * @typedef {import("./store/interface.js").LookupResult} LookupResult
  */
-
-const KNOWN_OPTIONS = Object.keys(DEFAULT_OPTIONS);
-const KNOWN_RESILIENCE_OPTIONS = Object.keys(DEFAULT_OPTIONS.resilience);
 
 /**
  * Bounds for the `minKeyLength` and `maxKeyLength` options. They limit what a
@@ -25,110 +23,58 @@ const HIGHEST_KEY_LENGTH = 255;
 export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =
   "A request with this idempotency key is already being processed";
 
-/**
- * Validates that a value is a safe integer (not null, within safe range)
- * @param {*} value
- * @param {string} name
- * @throws {Error} if the value is not a safe integer
- */
-function validateInteger(value, name) {
-  if (value === null) {
-    throw new Error(`${name} cannot be null`);
-  }
-  if (typeof value !== "number") {
-    throw new Error(`${name} must be a number`);
-  }
-  if (!Number.isInteger(value)) {
-    throw new Error(`${name} must be an integer`);
-  }
-  if (!Number.isSafeInteger(value)) {
-    throw new Error(`${name} must be a safe integer`);
-  }
-}
-
-/**
- * Validates an integer option with a minimum constraint
- * @param {*} value
- * @param {string} name
- * @param {number} min
- * @param {string} minError
- */
-function validateIntegerAtLeast(value, name, min, minError) {
-  validateInteger(value, name);
-  if (value < min) {
-    throw new Error(minError);
-  }
-}
-
-/**
- * Validates an integer option within a range
- * @param {*} value
- * @param {string} name
- * @param {number} min
- * @param {number} max
- */
-function validateIntegerInRange(value, name, min, max) {
-  validateInteger(value, name);
-  if (value < min || value > max) {
-    throw new Error(`${name} must be between ${min} and ${max}`);
-  }
-}
-
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 /**
- * Validates a time to live: a positive integer, and at most 1 year
- * @param {*} value
- * @param {string} name
+ * Checks the value of one option, which is not `null` or `undefined`. It throws
+ * an error that contains `path`, for example `resilience.timeoutMs`.
+ * @typedef {(value: any, path: string) => void} Rule
  */
-function validateTimeToLive(value, name) {
-  validateIntegerAtLeast(value, name, 1, `${name} must be greater than 0`);
-  if (value > ONE_YEAR_MS) {
-    throw new Error(
-      `${name} must be less than or equal to 1 year (31536000000ms)`
-    );
-  }
-}
 
 /**
- * Validates that a value is a function, without a call to it
- * @param {*} value
- * @param {string} name
+ * Makes the rule for an option that must be a safe integer within limits. The
+ * messages `tooLow` and `tooHigh` go after the path of the option.
+ * @param {{min: number, tooLow: string, max?: number, tooHigh?: string}} limits
+ * @returns {Rule}
  */
-function validateFunction(value, name) {
-  if (value === null) {
-    throw new Error(`${name} cannot be null`);
-  }
-  if (typeof value !== "function") {
-    throw new Error(`${name} must be a function`);
-  }
-}
-
-/**
- * Validates an optional option if present
- * @param {Object} obj
- * @param {string} key
- * @param {Function} validator
- */
-function validateOptional(obj, key, validator) {
-  const value = obj[key];
-  if (value !== undefined) {
-    validator(value, key);
-  }
-}
-
-/**
- * Rejects options that contain an unknown name, also if its value is `undefined`
- * @param {Object} options
- * @param {string[]} knownNames
- * @param {string} [prefix] - Goes before the name in the message
- * @throws {Error} if a name is unknown
- */
-function rejectUnknownOptions(options, knownNames, prefix = "") {
-  for (const name of Object.keys(options)) {
-    if (!knownNames.includes(name)) {
-      throw new Error(`Unknown option: ${prefix}${name}`);
+function integer({ min, tooLow, max = Number.MAX_SAFE_INTEGER, tooHigh }) {
+  return (value, path) => {
+    if (typeof value !== "number") {
+      throw new Error(`${path} must be a number`);
     }
+    if (!Number.isInteger(value)) {
+      throw new Error(`${path} must be an integer`);
+    }
+    if (!Number.isSafeInteger(value)) {
+      throw new Error(`${path} must be a safe integer`);
+    }
+    if (value < min) {
+      throw new Error(`${path} ${tooLow}`);
+    }
+    if (value > max) {
+      throw new Error(`${path} ${tooHigh}`);
+    }
+  };
+}
+
+/** @type {Rule} */
+function validateBoolean(value, path) {
+  if (typeof value !== "boolean") {
+    throw new Error(`${path} must be a boolean`);
+  }
+}
+
+/** @type {Rule} */
+function validateFunction(value, path) {
+  if (typeof value !== "function") {
+    throw new Error(`${path} must be a function`);
+  }
+}
+
+/** @type {Rule} */
+function validateObject(value, path) {
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${path} must be an object`);
   }
 }
 
@@ -167,84 +113,109 @@ export function validateExcludeFields(fields) {
 /**
  * Validates that the store has the methods that a request uses. A store must
  * also have `close`, but only the application calls that method.
- * @param {*} store - expected to be non-null (null check done by caller)
+ * @type {Rule}
  */
-function validateStore(store) {
-  if (typeof store !== "object" || Array.isArray(store)) {
-    throw new Error("store must be an object");
-  }
+function validateStore(store, path) {
+  validateObject(store, path);
 
   /** @type {Array<keyof IdempotencyStore>} */
   const requiredMethods = ["lookup", "startProcessing", "complete"];
   for (const method of requiredMethods) {
     if (typeof store[method] !== "function") {
-      throw new Error(`store must have a ${method} method`);
+      throw new Error(`${path} must have a ${method} method`);
     }
   }
 }
 
+const POSITIVE = integer({ min: 1, tooLow: "must be greater than 0" });
+const NOT_NEGATIVE = integer({
+  min: 0,
+  tooLow: "must be greater than or equal to 0"
+});
+const TIME_TO_LIVE = integer({
+  min: 1,
+  tooLow: "must be greater than 0",
+  max: ONE_YEAR_MS,
+  tooHigh: "must be less than or equal to 1 year (31536000000ms)"
+});
+const RETRY_AFTER = integer({
+  min: 1,
+  tooLow: "must be greater than 0, or false"
+});
+
+/** @type {Record<keyof ResilienceOptions, Rule>} */
+const RESILIENCE_RULES = {
+  timeoutMs: POSITIVE,
+  resetTimeoutMs: POSITIVE,
+  volumeThreshold: POSITIVE,
+  maxRetries: NOT_NEGATIVE,
+  retryDelayMs: NOT_NEGATIVE,
+  errorThresholdPercentage: integer({
+    min: 0,
+    tooLow: "must be between 0 and 100",
+    max: 100,
+    tooHigh: "must be between 0 and 100"
+  })
+};
+
 /**
- * Validates resilience options
- * @param {*} resilience - expected to be non-null (null check done by caller)
+ * The rule of each option. The type check fails if an option has no rule.
+ * @type {Record<keyof IdempotencyOptions, Rule>}
  */
-function validateResilienceOptions(resilience) {
-  if (typeof resilience !== "object" || Array.isArray(resilience)) {
-    throw new Error("resilience must be an object");
+const OPTION_RULES = {
+  required: validateBoolean,
+  ttlMs: TIME_TO_LIVE,
+  lockTtlMs: TIME_TO_LIVE,
+  excludeFields: validateExcludeFields,
+  store: validateStore,
+  minKeyLength: integer({
+    min: LOWEST_KEY_LENGTH,
+    tooLow: `must be at least ${LOWEST_KEY_LENGTH} (nanoid default)`,
+    max: HIGHEST_KEY_LENGTH,
+    tooHigh: `must be at most ${HIGHEST_KEY_LENGTH}`
+  }),
+  maxKeyLength: integer({
+    min: LOWEST_KEY_LENGTH,
+    tooLow: `must be at least ${LOWEST_KEY_LENGTH}`,
+    max: HIGHEST_KEY_LENGTH,
+    tooHigh: `must be at most ${HIGHEST_KEY_LENGTH}`
+  }),
+  retryAfterMs: (value, path) => {
+    if (value !== false) {
+      RETRY_AFTER(value, path);
+    }
+  },
+  scope: validateFunction,
+  errorFormatter: validateFunction,
+  resilience: (value, path) => {
+    validateObject(value, path);
+    applyRules(value, RESILIENCE_RULES, `${path}.`);
   }
+};
 
-  rejectUnknownOptions(resilience, KNOWN_RESILIENCE_OPTIONS, "resilience.");
-
-  // Validate positive integer options
-  validateOptional(resilience, "timeoutMs", (v) =>
-    validateIntegerAtLeast(
-      v,
-      "resilience.timeoutMs",
-      1,
-      "resilience.timeoutMs must be greater than 0"
-    )
-  );
-
-  validateOptional(resilience, "resetTimeoutMs", (v) =>
-    validateIntegerAtLeast(
-      v,
-      "resilience.resetTimeoutMs",
-      1,
-      "resilience.resetTimeoutMs must be greater than 0"
-    )
-  );
-
-  validateOptional(resilience, "volumeThreshold", (v) =>
-    validateIntegerAtLeast(
-      v,
-      "resilience.volumeThreshold",
-      1,
-      "resilience.volumeThreshold must be greater than 0"
-    )
-  );
-
-  // Validate non-negative integer options
-  validateOptional(resilience, "maxRetries", (v) =>
-    validateIntegerAtLeast(
-      v,
-      "resilience.maxRetries",
-      0,
-      "resilience.maxRetries must be greater than or equal to 0"
-    )
-  );
-
-  validateOptional(resilience, "retryDelayMs", (v) =>
-    validateIntegerAtLeast(
-      v,
-      "resilience.retryDelayMs",
-      0,
-      "resilience.retryDelayMs must be greater than or equal to 0"
-    )
-  );
-
-  // Validate percentage option
-  validateOptional(resilience, "errorThresholdPercentage", (v) =>
-    validateIntegerInRange(v, "resilience.errorThresholdPercentage", 0, 100)
-  );
+/**
+ * Applies its rule to each option that is not `undefined`. Rejects `null`, and
+ * also an unknown name with the value `undefined`.
+ * @param {Record<string, unknown>} options
+ * @param {Record<string, Rule>} rules
+ * @param {string} [prefix] - Goes before the name in the messages
+ * @throws {Error} if a name is unknown or a value is invalid
+ */
+function applyRules(options, rules, prefix = "") {
+  for (const name of Object.keys(options)) {
+    if (!Object.hasOwn(rules, name)) {
+      throw new Error(`Unknown option: ${prefix}${name}`);
+    }
+  }
+  for (const [name, rule] of Object.entries(rules)) {
+    const value = options[name];
+    if (value === null) {
+      throw new Error(`${prefix}${name} cannot be null`);
+    }
+    if (value !== undefined) {
+      rule(value, prefix + name);
+    }
+  }
 }
 
 /**
@@ -258,64 +229,8 @@ export function validateIdempotencyOptions(options = {}) {
   if (options === null) {
     throw new Error("options cannot be null");
   }
-  if (typeof options !== "object" || Array.isArray(options)) {
-    throw new Error("options must be an object");
-  }
-
-  rejectUnknownOptions(options, KNOWN_OPTIONS);
-
-  // Validate required: boolean
-  validateOptional(options, "required", (v, name) => {
-    if (v === null) {
-      throw new Error(`${name} cannot be null`);
-    }
-    if (typeof v !== "boolean") {
-      throw new Error(`${name} must be a boolean`);
-    }
-  });
-
-  validateOptional(options, "ttlMs", validateTimeToLive);
-  validateOptional(options, "lockTtlMs", validateTimeToLive);
-
-  // Validate excludeFields: array of strings
-  validateOptional(options, "excludeFields", (v, name) => {
-    if (v === null) {
-      throw new Error(`${name} cannot be null`);
-    }
-    validateExcludeFields(v);
-  });
-
-  // Validate store: object with required methods
-  validateOptional(options, "store", (v, name) => {
-    if (v === null) {
-      throw new Error(`${name} cannot be null`);
-    }
-    validateStore(v);
-  });
-
-  // Validate minKeyLength: integer within the bounds
-  validateOptional(options, "minKeyLength", (v, name) => {
-    validateInteger(v, name);
-    if (v < LOWEST_KEY_LENGTH) {
-      throw new Error(
-        `${name} must be at least ${LOWEST_KEY_LENGTH} (nanoid default)`
-      );
-    }
-    if (v > HIGHEST_KEY_LENGTH) {
-      throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
-    }
-  });
-
-  // Validate maxKeyLength: integer within the bounds
-  validateOptional(options, "maxKeyLength", (v, name) => {
-    validateInteger(v, name);
-    if (v < LOWEST_KEY_LENGTH) {
-      throw new Error(`${name} must be at least ${LOWEST_KEY_LENGTH}`);
-    }
-    if (v > HIGHEST_KEY_LENGTH) {
-      throw new Error(`${name} must be at most ${HIGHEST_KEY_LENGTH}`);
-    }
-  });
+  validateObject(options, "options");
+  applyRules(options, OPTION_RULES);
 
   // The comparison is false if one of the options is undefined.
   const { minKeyLength, maxKeyLength } = options;
@@ -324,29 +239,6 @@ export function validateIdempotencyOptions(options = {}) {
       "maxKeyLength must be greater than or equal to minKeyLength"
     );
   }
-
-  // Validate retryAfterMs: positive integer or false
-  validateOptional(options, "retryAfterMs", (v, name) => {
-    if (v !== false) {
-      validateIntegerAtLeast(
-        v,
-        name,
-        1,
-        `${name} must be greater than 0, or false`
-      );
-    }
-  });
-
-  validateOptional(options, "scope", validateFunction);
-  validateOptional(options, "errorFormatter", validateFunction);
-
-  // Validate resilience: nested object
-  validateOptional(options, "resilience", (v, name) => {
-    if (v === null) {
-      throw new Error(`${name} cannot be null`);
-    }
-    validateResilienceOptions(v);
-  });
 }
 
 /**
