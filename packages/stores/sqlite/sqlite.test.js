@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as setTimeoutPromise } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import sinon from "sinon";
 
@@ -255,6 +256,31 @@ test("sqlite - close waits for a response that complete tries to save", async (t
   t.match(other.prepare("SELECT status FROM idempotency_records").get(), {
     status: "complete"
   });
+});
+
+test("sqlite - close waits for a save that starts after the call", async (t) => {
+  const dbPath = databasePath(t);
+  const store = new SqliteIdempotencyStore({ path: dbPath });
+  const lockHolder = new Database(dbPath);
+  t.teardown(() => lockHolder.close());
+  const ttlMs = 60000;
+  const first = await store.startProcessing("first", "fp-1", ttlMs);
+  const second = await store.startProcessing("second", "fp-2", ttlMs);
+  lockHolder.exec("BEGIN IMMEDIATE");
+  const response = { status: 200, headers: {}, body: "" };
+
+  const saves = [store.complete("first", response, { claim: first, ttlMs })];
+  const closed = store.close();
+  await setTimeoutPromise(20);
+  saves.push(store.complete("second", response, { claim: second, ttlMs }));
+  lockHolder.exec("ROLLBACK");
+
+  const results = await Promise.allSettled(saves);
+  await closed;
+  t.same(
+    results.map(({ status }) => status),
+    ["fulfilled", "fulfilled"]
+  );
 });
 
 test("sqlite - close does not wait without a pending save", async (t) => {
