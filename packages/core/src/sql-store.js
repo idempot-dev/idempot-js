@@ -313,3 +313,77 @@ export async function createPostgresIndexes(
     report("Failed to look for the indexes of the idempotency table:", error);
   }
 }
+
+/**
+ * The limit for the wait for a write lock in SQLite. The drivers are
+ * synchronous, so the wait blocks the event loop, and the waits of concurrent
+ * operations add up. With this value, the three attempts of a single lookup and
+ * the delays between them take approximately the default store timeout of the
+ * middlewares (500 ms).
+ */
+export const SQLITE_BUSY_TIMEOUT_MS = 100;
+
+const SAVE_RETRY_LIMIT_MS = 5000;
+const SAVE_RETRY_DELAY_MS = 50;
+
+/**
+ * Saves the responses of one SQLite store while another connection can hold the
+ * write lock. If a response is not saved, a later retry of the client runs the
+ * handler again. So a save gets more time than the other operations.
+ */
+export class SqliteSaves {
+  /** @type {Set<Promise<unknown>>} */
+  #pending = new Set();
+
+  /**
+   * Run an attempt now, and run it again while it fails with `SQLITE_BUSY`, for
+   * at most 5 seconds. The event loop runs between the attempts.
+   * @template T
+   * @param {() => T | Promise<T>} attempt - must write nothing if it fails with
+   *   `SQLITE_BUSY`. It must not wait for the lock, because that blocks the
+   *   event loop.
+   * @returns {Promise<T>}
+   */
+  async run(attempt) {
+    const save = this.#retryWhileLocked(attempt);
+    this.#pending.add(save);
+    try {
+      return await save;
+    } finally {
+      this.#pending.delete(save);
+    }
+  }
+
+  /**
+   * Close the database when no save is in progress, also if a save starts during
+   * the wait. Without a save, this closes the database before it returns,
+   * because an application can stop the process without a wait for close().
+   * @param {() => void} closeDatabase
+   * @returns {Promise<void>}
+   */
+  async finish(closeDatabase) {
+    while (this.#pending.size > 0) {
+      await Promise.allSettled(this.#pending);
+    }
+    closeDatabase();
+  }
+
+  /**
+   * @template T
+   * @param {() => T | Promise<T>} attempt
+   * @returns {Promise<T>}
+   */
+  async #retryWhileLocked(attempt) {
+    const deadline = Date.now() + SAVE_RETRY_LIMIT_MS;
+    for (;;) {
+      try {
+        return await attempt();
+      } catch (error) {
+        if (error?.code !== "SQLITE_BUSY" || Date.now() >= deadline) {
+          throw error;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_DELAY_MS));
+    }
+  }
+}

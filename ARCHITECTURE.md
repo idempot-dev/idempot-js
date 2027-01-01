@@ -104,7 +104,7 @@ It also exports `captureWebResponse`, for a framework that uses the web `Respons
 
 ### sql-store.js
 
-Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record and of a response to a row, the error codes for a duplicate key and for a lock, and the retry of a statement after a MySQL deadlock.
+Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record and of a response to a row, the error codes for a duplicate key and for a lock, the retry of a statement after a MySQL deadlock, and the limits and the retry for a locked SQLite file.
 
 A store imports it from `@idempot/core/sql-store`. This path is internal, and its interface can change in each release. For the reason, see [Table Definitions in Core](#table-definitions-in-core).
 

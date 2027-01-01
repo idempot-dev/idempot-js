@@ -1,10 +1,13 @@
 import Database from "better-sqlite3";
+import sinon from "sinon";
 import { test } from "tap";
 import { IdempotencyKeyExistsError } from "@idempot/core";
 import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
+  SQLITE_BUSY_TIMEOUT_MS,
   SQLITE_SCHEMA,
+  SqliteSaves,
   createPostgresIndexes,
   createPostgresTableSql,
   prepareMysqlTable,
@@ -475,4 +478,109 @@ test("retryOnMysqlDeadlock - stops after another error in a later run", async (t
   }).catch((error) => error);
   t.equal(caught, errors[1]);
   t.equal(runs, 2);
+});
+
+const locked = () =>
+  Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+
+/**
+ * @param {object} t
+ * @returns {object} a clock that starts at 0
+ */
+function useClock(t) {
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  t.teardown(() => clock.restore());
+  return clock;
+}
+
+test("SQLITE_BUSY_TIMEOUT_MS - three attempts fit the default store timeout", async (t) => {
+  t.equal(SQLITE_BUSY_TIMEOUT_MS, 100);
+});
+
+test("SqliteSaves - runs the first attempt at once and gives its result", async (t) => {
+  const attempt = sinon.fake.returns("saved");
+  const save = new SqliteSaves().run(attempt);
+
+  t.equal(attempt.callCount, 1, "before the caller waits");
+  t.equal(await save, "saved");
+  t.equal(attempt.callCount, 1);
+});
+
+test("SqliteSaves - tries again after the release of the lock", async (t) => {
+  const clock = useClock(t);
+  const attempt = sinon.stub();
+  attempt.onCall(0).throws(locked());
+  attempt.onCall(1).rejects(locked());
+  attempt.onCall(2).returns("saved");
+  const save = new SqliteSaves().run(attempt);
+
+  await clock.tickAsync(99);
+  t.equal(attempt.callCount, 2, "waits 50 ms between the attempts");
+  await clock.tickAsync(1);
+  t.equal(await save, "saved");
+});
+
+test("SqliteSaves - fails if the lock stays for 5 seconds", async (t) => {
+  const clock = useClock(t);
+  const error = locked();
+  const failure = new SqliteSaves()
+    .run(sinon.fake.throws(error))
+    .catch((reason) => ({ reason, at: Date.now() }));
+
+  await clock.tickAsync(6000);
+  const { reason, at } = await failure;
+  t.equal(reason, error);
+  t.equal(at, 5000);
+});
+
+for (const reason of [new Error("no such table"), undefined]) {
+  test(`SqliteSaves - does not try again after ${reason}`, async (t) => {
+    const attempt = sinon.fake(() => Promise.reject(reason));
+    const result = await new SqliteSaves()
+      .run(attempt)
+      .catch((error) => ({ error }));
+    t.same(result, { error: reason });
+    t.equal(attempt.callCount, 1);
+  });
+}
+
+test("SqliteSaves - finish does not wait without a save in progress", async (t) => {
+  const saves = new SqliteSaves();
+  await saves.run(() => "saved");
+  await t.rejects(saves.run(sinon.fake.throws(new Error("failed"))));
+
+  const closeDatabase = sinon.fake();
+  const finished = saves.finish(closeDatabase);
+  t.equal(closeDatabase.callCount, 1, "before the caller waits");
+  await finished;
+  t.equal(closeDatabase.callCount, 1);
+});
+
+test("SqliteSaves - finish waits for each save, also for a failed or a later one", async (t) => {
+  const clock = useClock(t);
+  const saves = new SqliteSaves();
+  let isLocked = true;
+  const attempt = () => {
+    if (isLocked) {
+      throw locked();
+    }
+  };
+  const failed = t.rejects(
+    saves.run(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      throw new Error("failed");
+    })
+  );
+  let closedAt;
+  const finished = saves.finish(() => {
+    closedAt = Date.now();
+  });
+  await clock.tickAsync(20);
+  const later = saves.run(attempt);
+  await clock.tickAsync(60);
+  isLocked = false;
+  await clock.tickAsync(100);
+
+  await Promise.all([failed, later, finished]);
+  t.equal(closedAt, 120);
 });
