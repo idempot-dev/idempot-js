@@ -183,6 +183,17 @@ describe("BunSqlIdempotencyStore", () => {
         expect(byKey.status).toBe("processing");
       });
 
+      test("close does not wait without a save in progress", async () => {
+        const instance = new BunSqlIdempotencyStore("sqlite://:memory:");
+        await instance.startProcessing("key", "fp", 60000);
+        await instance.complete("key", { status: 200, headers: {}, body: "" });
+
+        const closed = instance.close();
+
+        expect(() => instance.db.prepare("SELECT 1")).toThrow("closed");
+        await closed;
+      });
+
       test("no connection string selects the default file", async () => {
         const instance = new BunSqlIdempotencyStore();
         await instance.close();
@@ -210,8 +221,7 @@ describe("BunSqlIdempotencyStore", () => {
 
         test.each([
           ["lookup", ["key", "fp"]],
-          ["startProcessing", ["key", "fp", 60000]],
-          ["complete", ["key", { status: 200, headers: {}, body: "" }]]
+          ["startProcessing", ["key", "fp", 60000]]
         ])("%s waits for the lock before it fails", async (method, args) => {
           const instance = new BunSqlIdempotencyStore("locked.db");
           holdWriteLock();
@@ -224,6 +234,112 @@ describe("BunSqlIdempotencyStore", () => {
 
           expect(elapsed).toBeGreaterThanOrEqual(100);
           expect(elapsed).toBeLessThan(500);
+        });
+
+        describe("complete", () => {
+          const response = { status: 200, headers: {}, body: "saved" };
+          let instance;
+          let claimed;
+
+          beforeEach(async () => {
+            instance = new BunSqlIdempotencyStore("locked.db");
+            const claim = await instance.startProcessing("key", "fp", 60000);
+            claimed = { claim, ttlMs: 60000 };
+            holdWriteLock();
+          });
+
+          afterEach(async () => {
+            jest.useRealTimers();
+            await instance.close();
+          });
+
+          test("saves the response after the release of the lock", async () => {
+            instance.db.run("PRAGMA busy_timeout = 150");
+            // The attempts must not block the event loop, or this timer is late.
+            const start = performance.now();
+            let released;
+            setTimeout(() => {
+              lockHolder.run("ROLLBACK");
+              released = performance.now() - start;
+            }, 300);
+
+            const saves = Array.from({ length: 10 }, () =>
+              instance.complete("key", response, claimed)
+            );
+            await saves[0];
+            await Promise.allSettled(saves);
+
+            expect(released).toBeLessThan(450);
+            const { byKey } = await instance.lookup("key", "fp");
+            expect(byKey.response).toEqual(response);
+            // The limit of the application stays.
+            expect(instance.db.prepare("PRAGMA busy_timeout").get()).toEqual({
+              timeout: 150
+            });
+          });
+
+          test("fails if the lock stays for 5 seconds", async () => {
+            jest.useFakeTimers();
+            const start = Date.now();
+            let failure;
+            instance.complete("key", response, claimed).catch((error) => {
+              failure = { code: error.code, elapsed: Date.now() - start };
+            });
+
+            for (let elapsed = 0; elapsed < 6000; elapsed += 50) {
+              for (let turn = 0; turn < 10; turn++) {
+                await Promise.resolve();
+              }
+              jest.advanceTimersByTime(50);
+            }
+
+            expect(failure).toEqual({ code: "SQLITE_BUSY", elapsed: 5000 });
+          });
+
+          test("close waits for the response", async () => {
+            const saved = instance.complete("key", response, claimed);
+            const closed = instance.close();
+            lockHolder.run("ROLLBACK");
+            await saved;
+            await closed;
+
+            expect(
+              lockHolder.prepare("SELECT status FROM idempotency_records").get()
+            ).toEqual({ status: "complete" });
+            expect(() => instance.db.prepare("SELECT 1")).toThrow("closed");
+          });
+        });
+
+        test("close waits for a save that starts after the call", async () => {
+          const instance = new BunSqlIdempotencyStore("locked.db");
+          const ttlMs = 60000;
+          const first = await instance.startProcessing("first", "fp-1", ttlMs);
+          const second = await instance.startProcessing(
+            "second",
+            "fp-2",
+            ttlMs
+          );
+          holdWriteLock();
+          const response = { status: 200, headers: {}, body: "" };
+
+          const saves = [
+            instance.complete("first", response, { claim: first, ttlMs })
+          ];
+          await sleep(5);
+          const closed = instance.close();
+          await sleep(20);
+          saves.push(
+            instance.complete("second", response, { claim: second, ttlMs })
+          );
+          await sleep(5);
+          lockHolder.run("ROLLBACK");
+          const results = await Promise.allSettled(saves);
+          await closed;
+
+          expect(results.map(({ status }) => status)).toEqual([
+            "fulfilled",
+            "fulfilled"
+          ]);
         });
 
         test("the creation of the table waits for the lock before it fails", async () => {

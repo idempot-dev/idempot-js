@@ -92,6 +92,12 @@ export class BunSqlIdempotencyStore {
   #setup = new StoreSetup(LOCK_ERRORS);
 
   /**
+   * The responses that `complete` tries to save now.
+   * @type {Set<Promise<void>>}
+   */
+  #pendingSaves = new Set();
+
+  /**
    * @param {string} connectionString - Database connection string or path
    * @param {BunSqlIdempotencyStoreOptions} [options]
    */
@@ -251,11 +257,18 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * Close the database connection
+   * Close the database connection. On SQLite, if `complete` waits for a lock,
+   * this method first waits until the response is saved or lost.
    * @returns {Promise<void>}
    */
   async close() {
     if (this.isSqlite) {
+      // Without pending saves, close at once: an application can call this
+      // method and then stop the process without a wait.
+      // A new save can start during the wait.
+      while (this.#pendingSaves.size > 0) {
+        await Promise.allSettled(this.#pendingSaves);
+      }
       void this.db.close();
     } else {
       this.#setup.close();
@@ -315,6 +328,22 @@ export class BunSqlIdempotencyStore {
    * @throws {Error} If no claim is given and no record found for key
    */
   async complete(key, response, claimed) {
+    const save = this.#save(key, response, claimed);
+    this.#pendingSaves.add(save);
+    try {
+      await save;
+    } finally {
+      this.#pendingSaves.delete(save);
+    }
+  }
+
+  /**
+   * @param {string} key
+   * @param {StoredResponse} response
+   * @param {{claim: any, ttlMs: number}} [claimed]
+   * @returns {Promise<void>}
+   */
+  async #save(key, response, claimed) {
     await this.#ready();
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     const saved = await this.#database.saveResponse(this.db, key, response, {

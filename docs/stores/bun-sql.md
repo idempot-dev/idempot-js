@@ -49,9 +49,11 @@ The address of a server thus always needs a scheme. For example, the store does 
 
 ## SQLite files with more than one process
 
-If another process holds the write lock of the SQLite file, an operation waits for at most 100 ms for the lock. It then fails with `SQLITE_BUSY`.
+If another process holds the write lock of the SQLite file, `lookup`, `startProcessing` and the constructor wait for at most 100 ms for the lock. They then fail with `SQLITE_BUSY`.
 
-The wait blocks the event loop, because `bun:sqlite` is synchronous. Concurrent operations wait one after another, so the waits add up. For example, 20 concurrent lookups can block all routes of the application for 2 seconds. The middleware can then report a store timeout and not `SQLITE_BUSY`.
+`complete` tries again for at most 5 seconds, and it does not block the event loop. After `resilience.timeoutMs`, the middleware logs `Failed to cache response` and continues, but the store can still save the response. If the lock stays for longer than 5 seconds, the response is lost. Retries then get a `409` until `lockTtlMs` ends, and the next retry runs the handler again.
+
+The wait of 100 ms blocks the event loop, because `bun:sqlite` is synchronous. Concurrent operations wait one after another, so the waits add up. For example, 20 concurrent lookups can block all routes of the application for 2 seconds. The middleware can then report a store timeout and not `SQLITE_BUSY`.
 
 Keep the write transactions of other processes short. If they are frequently longer than 100 ms, use PostgreSQL or MySQL.
 
@@ -141,7 +143,7 @@ Mark a request as complete with its response data. Updates the record with statu
 
 ### `store.close()`
 
-Close the database connection. Call this on shutdown.
+Close the database connection. Call this on shutdown, and wait for the promise. On SQLite, if `complete` waits for a lock, `close` first waits until the response is saved or lost.
 
 ## Requirements
 
