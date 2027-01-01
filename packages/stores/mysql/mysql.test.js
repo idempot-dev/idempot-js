@@ -605,6 +605,19 @@ test("MysqlIdempotencyStore - an undefined top-level option keeps the value in t
   });
 });
 
+test("MysqlIdempotencyStore - an undefined uri keeps the connectionString", async (t) => {
+  const store = new MysqlIdempotencyStore({
+    connectionString: "mysql://u@string.example.invalid/x",
+    uri: undefined
+  });
+  t.teardown(() => store.close());
+
+  t.match(store.pool.pool.config.connectionConfig, {
+    host: "string.example.invalid",
+    user: "u"
+  });
+});
+
 test("MysqlIdempotencyStore - claims a key when each statement first ends in a deadlock", async (t) => {
   const pool = createFakeMysqlPool();
   const store = new MysqlIdempotencyStore({ pool });

@@ -111,8 +111,8 @@ export class MysqlIdempotencyStore {
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
       const merged = mergePoolOptions(connection, {
-        uri: connectionString,
-        ...poolOptions
+        ...poolOptions,
+        uri: poolOptions.uri ?? connectionString
       });
       // mysql2 prefers an option to the value in the connection string.
       if (
