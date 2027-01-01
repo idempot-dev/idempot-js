@@ -55,7 +55,7 @@ function poolSupportsMultipleStatements(pool) {
  * @property {string} [tableName] - MySQL table name (default: "idempotency_records")
  * @property {import("mysql2/promise").PoolOptions} [connection] - Additional pool options.
  *   Top-level options take precedence.
- * @property {import("mysql2/promise").Pool} [pool] - A mysql2 pool to use instead of an own pool.
+ * @property {import("mysql2/promise").Pool | import("mysql2").Pool} [pool] - A mysql2 pool to use instead of an own pool.
  *   It must have getConnection(), so a single connection does not work.
  */
 
@@ -106,7 +106,9 @@ export class MysqlIdempotencyStore {
     this.tableName = tableName;
     this.#escapedTableName = tableName.replaceAll("`", "``");
     if (pool) {
-      this.pool = pool;
+      // A pool from "mysql2" takes callbacks. Its promise() gives the pool that
+      // "mysql2/promise" creates.
+      this.pool = pool.promise?.() ?? pool;
       this.multipleStatements = poolSupportsMultipleStatements(pool);
     } else /* c8 ignore start */ {
       const mysql = require("mysql2/promise");
