@@ -24,6 +24,20 @@ test("toLoggable - copies only the fields that are safe to log", (t) => {
   t.end();
 });
 
+test("toLoggable - keeps three causes", (t) => {
+  let error = new Error("cause 4");
+  for (const message of ["cause 3", "cause 2", "cause 1", "failed"]) {
+    error = new Error(message, { cause: error });
+  }
+
+  const messages = [];
+  for (let copy = toLoggable(error); copy; copy = copy.cause) {
+    messages.push(copy.message);
+  }
+  t.same(messages, ["failed", "cause 1", "cause 2", "cause 3"]);
+  t.end();
+});
+
 const noString = Object.create(null);
 const PLACEHOLDER = "A value that is not safe to log";
 for (const [name, error, expected] of [

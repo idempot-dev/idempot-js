@@ -75,6 +75,19 @@ test("markdown-formatter - include idempotency_key when present", (t) => {
   t.end();
 });
 
+test("markdown-formatter - has no idempotency_key without a key", (t) => {
+  const result = formatAsMarkdown({
+    type: "https://example.com/probs/missing-key",
+    title: "Missing key",
+    status: 400,
+    instance: "urn:uuid:test-def",
+    retryable: false
+  });
+
+  t.notMatch(result, "idempotency_key");
+  t.end();
+});
+
 test("markdown-formatter - a key with quotes and a backslash", (t) => {
   const result = formatAsMarkdown({
     type: "https://example.com/probs/conflict",

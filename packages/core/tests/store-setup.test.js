@@ -1,7 +1,7 @@
 import sinon from "sinon";
 import { test } from "tap";
 import { withResilience } from "@idempot/core";
-import { StoreSetup } from "@idempot/core/store-setup";
+import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 
 const LOCKED = 1205;
 
@@ -89,6 +89,17 @@ test("StoreSetup - run stops after 5 seconds", async (t) => {
   t.same(handle.close.args, [[connection]]);
 });
 
+test("CONNECT_TIMEOUT_MS - ends a connection attempt before the setup stops", async (t) => {
+  const { clock, run } = setupFixture(t);
+
+  const result = run(() => new Promise(() => {}));
+  let isStopped = false;
+  result.catch(() => (isStopped = true));
+  await clock.tickAsync(CONNECT_TIMEOUT_MS);
+
+  t.equal(isStopped, false);
+});
+
 test("StoreSetup - a connection that arrives after the limit does no work", async (t) => {
   const { clock, connection, handle, run } = setupFixture(t);
   const arrival = Promise.withResolvers();
@@ -138,6 +149,14 @@ test("StoreSetup - retryLocked tries again only after a lock error", async (t) =
     failure
   );
   t.equal(attempt.callCount, 3);
+});
+
+test("StoreSetup - retryLocked gives a rejection without an error to the caller", async (t) => {
+  const { run } = setupFixture(t);
+  const result = run((connection, retryLocked) =>
+    retryLocked(() => Promise.reject(null))
+  );
+  t.equal(await result.catch((error) => error), null);
 });
 
 test("StoreSetup - run does not try again without retryLocked", async (t) => {

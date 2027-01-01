@@ -550,7 +550,9 @@ test("withResilience - coalesces concurrent same-key startProcessing", async (t)
   const winner = store.startProcessing("key", "fp", 60000);
   await t.rejects(
     store.startProcessing("key", "fp", 60000),
-    IdempotencyKeyExistsError,
+    new IdempotencyKeyExistsError(
+      "startProcessing already in flight for this idempotency key"
+    ),
     "concurrent same-key call should get key-exists error without hitting the store"
   );
   t.equal(calls, 1, "store startProcessing should be called exactly once");
