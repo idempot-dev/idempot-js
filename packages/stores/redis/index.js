@@ -11,38 +11,9 @@ import {
   IdempotencyClaimLostError,
   IdempotencyKeyExistsError
 } from "@idempot/core";
+import { CLAIM_AND_INDEX, COMPLETE_AND_INDEX } from "./scripts.js";
 
 const DEFAULT_PREFIX = "idempotency:";
-
-const CLAIM_AND_INDEX = `
-  if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
-    return 'exists'
-  end
-  redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
-  return 'claimed'
-`;
-
-// A client can send the script again after a lost reply. The second run finds
-// the expiry time of the first run and does not write.
-const COMPLETE_AND_INDEX = `
-  local current = redis.call('GET', KEYS[1])
-  if not current then
-    return 'lost'
-  end
-  local record = cjson.decode(current)
-  if record.expiresAt ~= tonumber(ARGV[1]) then
-    if record.status == 'complete' and record.expiresAt == tonumber(ARGV[2]) then
-      return 'saved'
-    end
-    return 'lost'
-  end
-  redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[5])
-  local indexed = redis.call('GET', KEYS[2])
-  if not indexed or indexed == ARGV[4] then
-    redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[5])
-  end
-  return 'saved'
-`;
 
 /**
  * @typedef {Object} RedisIdempotencyStoreOptions
@@ -242,11 +213,11 @@ export class RedisIdempotencyStore {
       2,
       this.#recordKey(key),
       this.#indexKey(fingerprint),
-      claim.expiresAt,
-      expiresAt,
       JSON.stringify(record),
       key,
-      Math.ceil(ttlMs / 1000)
+      Math.ceil(ttlMs / 1000),
+      claim.expiresAt,
+      expiresAt
     );
 
     if (result === "lost") {

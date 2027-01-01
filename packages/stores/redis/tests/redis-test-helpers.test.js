@@ -31,6 +31,11 @@ test("createFakeRedisClient - ttl returns remaining seconds for existing key", a
   t.end();
 });
 
+test("createFakeRedisClient - eval rejects an unknown script", async (t) => {
+  const client = createFakeRedisClient();
+  await t.rejects(client.eval("return 1", 2, "a", "b"), /does not know/);
+});
+
 test("createFakeRedisClient - get returns null for non-existent key", async (t) => {
   const client = createFakeRedisClient();
   const result = await client.get("nonexistent");

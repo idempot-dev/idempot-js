@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js",
+    "scripts.js",
     "types",
     "README.md",
     "LICENSE"
