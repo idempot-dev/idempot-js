@@ -307,3 +307,18 @@ test("RedisIdempotencyStore - constructor throws without a client", async (t) =>
     expected
   );
 });
+
+test("RedisIdempotencyStore - constructor throws for a prefix that can mix records with the index", async (t) => {
+  const client = createFakeRedisClient();
+
+  for (const prefix of ["", "fingerprint:", "fingerprint:app:"]) {
+    t.throws(
+      () => new RedisIdempotencyStore({ client, prefix }),
+      /requires a `prefix` that is not empty/
+    );
+  }
+  t.equal(
+    new RedisIdempotencyStore({ client, prefix: "fingerprint" }).prefix,
+    "fingerprint"
+  );
+});

@@ -13,6 +13,7 @@ import {
 } from "@idempot/core";
 
 const DEFAULT_PREFIX = "idempotency:";
+const INDEX_PREFIX = "fingerprint:";
 
 const CLAIM_AND_INDEX = `
   if not redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3], 'NX') then
@@ -47,7 +48,8 @@ const COMPLETE_AND_INDEX = `
 /**
  * @typedef {Object} RedisIdempotencyStoreOptions
  * @property {Redis} client - The Redis client instance
- * @property {string} [prefix] - Key prefix (default: "idempotency:")
+ * @property {string} [prefix] - Key prefix (default: "idempotency:"). It must not
+ *   be empty or start with "fingerprint:", which the store uses for its index
  */
 
 /**
@@ -74,7 +76,7 @@ export class RedisIdempotencyStore {
   /**
    * Create a store that uses the given client. `close` also closes the client.
    * @param {RedisIdempotencyStoreOptions} options
-   * @throws {Error} If `client` is missing
+   * @throws {Error} If `client` is missing, or if `prefix` is not permitted
    */
   constructor(options) {
     if (!options?.client) {
@@ -83,7 +85,13 @@ export class RedisIdempotencyStore {
       );
     }
     this.client = options.client;
-    this.prefix = options.prefix ?? DEFAULT_PREFIX;
+    const prefix = options.prefix ?? DEFAULT_PREFIX;
+    if (prefix === "" || prefix.startsWith(INDEX_PREFIX)) {
+      throw new Error(
+        `RedisIdempotencyStore requires a \`prefix\` that is not empty and does not start with "${INDEX_PREFIX}"`
+      );
+    }
+    this.prefix = prefix;
   }
 
   /**
@@ -101,7 +109,7 @@ export class RedisIdempotencyStore {
   #indexKey(fingerprint) {
     // The default prefix is not in the name, so that existing entries stay valid.
     const prefix = this.prefix === DEFAULT_PREFIX ? "" : this.prefix;
-    return `fingerprint:${prefix}${fingerprint}`;
+    return `${INDEX_PREFIX}${prefix}${fingerprint}`;
   }
 
   /**
