@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import t from "tap";
+import callbackMysql from "mysql2";
 import mysql from "mysql2/promise";
 import { MysqlIdempotencyStore } from "../../packages/stores/mysql/index.js";
 import { generateTableName, initMysqlSchema } from "./shared/mysql-helpers.js";
@@ -326,6 +327,20 @@ t.test("reports missing indexes and does not create them", async (t) => {
   t.equal(entries.length, 1);
   t.match(entries[0].args[0], /no index on: fingerprint, expires_at$/);
   t.same(await indexesOf(t.context), ["PRIMARY", "idx_status", "idx_status"]);
+});
+
+t.test("accepts a pool with callbacks", async (t) => {
+  const { tableName } = t.context;
+  const store = new MysqlIdempotencyStore({
+    pool: callbackMysql.createPool(connectionOptions),
+    tableName
+  });
+  t.teardown(() => store.close());
+
+  const claim = await store.startProcessing("key", "fp", 60000);
+  await store.complete("key", response, { claim, ttlMs: 60000 });
+
+  t.same((await store.lookup("key", "fp")).byKey?.response, response);
 });
 
 t.test("accepts indexes with other names", async (t) => {
