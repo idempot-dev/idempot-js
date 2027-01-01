@@ -104,13 +104,13 @@ It also exports `captureWebResponse`, for a framework that uses the web `Respons
 
 ### sql-store.js
 
-Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record, the error codes for a duplicate key and for a lock, and the retry of a statement after a MySQL deadlock.
+Contains what the SQL stores know about their table: its definition for each database, the check of its indexes, the conversion of a row to a record and of a response to a row, the error codes for a duplicate key and for a lock, and the retry of a statement after a MySQL deadlock.
 
 A store imports it from `@idempot/core/sql-store`. This path is internal, and its interface can change in each release. For the reason, see [Table Definitions in Core](#table-definitions-in-core).
 
 ### store-claim.js
 
-Contains the rules for a claim that do not depend on the database: how long a claim holds its key, and the errors that `complete` throws if it cannot save the response.
+Contains the rules for a claim that do not depend on the database: how long a claim holds its key, the times that `complete` writes and compares, and the errors that it throws if it cannot save the response.
 
 A store imports it from `@idempot/core/store-claim`. This path is internal, and its interface can change in each release. Release a change to the interface in core before a store uses it.
 

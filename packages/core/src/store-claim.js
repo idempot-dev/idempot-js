@@ -38,3 +38,28 @@ export function claimLostError(key) {
 export function missingRecordError(key) {
   return new Error(`No record found for key: ${key}`);
 }
+
+/**
+ * The times for the update that saves a response.
+ * @param {number} now - Unix time in milliseconds
+ * @param {{claim: any, ttlMs: number}} [claimed] - the argument of complete(),
+ *   with a claim from `createClaim`
+ * @returns {{expiresAt: number | null, claimedAt: number | null}} the new expiry
+ *   time, and the expiry time that the record must have. Without a claim, both
+ *   are `null`: the record keeps its time and can have any.
+ */
+export function completionTimes(now, claimed) {
+  return claimed
+    ? { expiresAt: now + claimed.ttlMs, claimedAt: claimed.claim.expiresAt }
+    : { expiresAt: null, claimedAt: null };
+}
+
+/**
+ * The error of complete() if the update found no record to change.
+ * @param {string} key
+ * @param {object} [claimed] - the argument of complete()
+ * @returns {Error} an IdempotencyClaimLostError if the caller gave a claim
+ */
+export function completionError(key, claimed) {
+  return claimed ? claimLostError(key) : missingRecordError(key);
+}
