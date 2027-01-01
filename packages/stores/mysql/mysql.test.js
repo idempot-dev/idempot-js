@@ -31,8 +31,8 @@ runStoreTests({
   name: "mysql",
   test,
   createStore: () => {
-    const pool = createFakeMysqlPool();
-    return new MysqlIdempotencyStore({ pool });
+    const pool = createFakeMysqlPool("my ``records");
+    return new MysqlIdempotencyStore({ pool, tableName: "my `records" });
   }
 });
 
@@ -426,7 +426,8 @@ test("MysqlIdempotencyStore - close ends a setup before it ends the pool", async
 });
 
 test("MysqlIdempotencyStore - reports the columns that are not the first column of an index", async (t) => {
-  const { pool, log } = setupFixture(t);
+  const { log } = setupFixture(t);
+  const pool = createFakeMysqlPool("my_records");
   pool.__connection.query = async (sql) =>
     sql.startsWith("SHOW INDEX")
       ? [

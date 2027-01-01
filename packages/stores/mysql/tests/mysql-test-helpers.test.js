@@ -157,7 +157,8 @@ test("createFakeMysqlPool - end is a sinon fake", async (t) => {
 for (const [name, sql] of [
   ["an unknown statement", "DROP TABLE nonexistent"],
   ["a changed statement", SQL.COMPLETE.replace("'complete'", "'processing'")],
-  ["a batch with an unknown statement", `${SQL.EXPIRED_KEYS}; DROP TABLE x`]
+  ["a batch with an unknown statement", `${SQL.EXPIRED_KEYS}; DROP TABLE x`],
+  ["a different table", SQL.PURGE.replace("idempotency_records", "other")]
 ]) {
   test(`createFakeMysqlPool - rejects ${name}`, async (t) => {
     await t.rejects(
@@ -167,8 +168,9 @@ for (const [name, sql] of [
   });
 }
 
-test("createFakeMysqlPool - accepts a different table name", async (t) => {
-  const sql = SQL.LOOKUP.replace("idempotency_records", "my ``records");
+test("createFakeMysqlPool - accepts the table of the store", async (t) => {
+  const sql = SQL.LOOKUP.replace("idempotency_records", "records");
+  const pool = createFakeMysqlPool("records");
 
-  t.same(await createFakeMysqlPool().query(sql, ["key", "fp", 0]), [[], []]);
+  t.same(await pool.query(sql, ["key", "fp", 0]), [[], []]);
 });

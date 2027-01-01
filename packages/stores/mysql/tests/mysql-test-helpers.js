@@ -20,9 +20,6 @@ export const SQL = {
     "SELECT * FROM `idempotency_records` WHERE (`key` = ? OR fingerprint = ?) AND expires_at > ?"
 };
 
-/** A quoted table name, which can contain spaces and doubled backticks. */
-const TABLE_NAME = /(?<=\b(?:FROM|INTO|UPDATE|STRAIGHT_JOIN) )`(?:[^`]|``)+`/g;
-
 /**
  * @param {Map<string, any>} store
  * @param {any[]} params - key, fingerprint, now
@@ -47,31 +44,33 @@ function createInMemoryStore() {
 /**
  * Split a query into the statements that the store sends.
  * @param {string} sql
+ * @param {string} tableName - the table that each statement must use
  * @returns {string[]} the names of the statements in `SQL`
  * @throws {Error} if the store does not send such a statement
  */
-function parseSql(sql) {
-  return sql
-    .replace(TABLE_NAME, "`idempotency_records`")
-    .split("; ")
-    .map((statement) => {
-      const known = Object.entries(SQL).find(([, text]) => text === statement);
-      if (!known) {
-        throw new Error(
-          `The fake pool does not know this statement: ${statement}`
-        );
-      }
-      return known[0];
-    });
+function parseSql(sql, tableName) {
+  return sql.split("; ").map((statement) => {
+    const known = Object.entries(SQL).find(
+      ([, text]) =>
+        text.replaceAll("idempotency_records", tableName) === statement
+    );
+    if (!known) {
+      throw new Error(
+        `The fake pool does not know this statement: ${statement}`
+      );
+    }
+    return known[0];
+  });
 }
 
 /**
  * Creates a fake MySQL pool for unit testing using sinon
  * Uses an in-memory Map to simulate database operations
  *
+ * @param {string} [tableName] - the table of the store, with doubled backticks
  * @returns {object} Fake MySQL pool with sinon spies
  */
-export function createFakeMysqlPool() {
+export function createFakeMysqlPool(tableName = "idempotency_records") {
   const store = createInMemoryStore();
 
   // The connection of the setup. By default, the table exists.
@@ -106,7 +105,7 @@ export function createFakeMysqlPool() {
       if (pool.end.called) {
         throw new Error("The pool is closed");
       }
-      const [operation, second] = parseSql(sql);
+      const [operation, second] = parseSql(sql, tableName);
 
       if (operation === "EXPIRED_KEYS") {
         const [now, ...lookupParams] = params;
