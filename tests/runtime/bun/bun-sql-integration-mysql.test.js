@@ -205,6 +205,56 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     }
   );
 
+  // MySQL has a different plan for only one record.
+  test.each([
+    [0, []],
+    [1, ["free"]]
+  ])("a purge skips a held record and removes %d others", async (_, others) => {
+    for (const key of ["held", ...others]) {
+      await store.startProcessing(key, `f-${key}`, 1);
+    }
+    await sleep(10);
+    await mysqlConnection.beginTransaction();
+    await mysqlConnection.query(
+      "SELECT * FROM idempotency_records WHERE `key` = 'held' FOR UPDATE"
+    );
+
+    const lookup = store.lookup("other", "other").then(() => "done");
+    const outcome = await Promise.race([
+      lookup,
+      sleep(2000).then(() => "waits")
+    ]);
+    await mysqlConnection.commit();
+    await lookup;
+
+    expect(outcome).toBe("done");
+    const [rows] = await mysqlConnection.query(
+      "SELECT `key` FROM idempotency_records"
+    );
+    expect(rows.map(({ key }) => key)).toEqual(["held"]);
+  });
+
+  test("a purge uses the primary key, also in a small table", async () => {
+    const other = new BunSqlIdempotencyStore(mysqlUrl(database), {
+      allowPublicKeyRetrieval: true,
+      // The setting belongs to a connection.
+      max: 1
+    });
+    try {
+      for (let i = 0; i < 12; i++) {
+        await other.startProcessing(`${i}`, `f${i}`, -1);
+      }
+
+      // MySQL then rejects a DELETE that reads the full table.
+      await other.db.unsafe("SET sql_safe_updates = 1");
+
+      const { byKey } = await other.lookup("other", "other");
+      expect(byKey).toBeNull();
+    } finally {
+      await other.close();
+    }
+  });
+
   test("parallel lookups purge different records", async () => {
     await store.lookup("a", "fa");
     await mysqlConnection.query(

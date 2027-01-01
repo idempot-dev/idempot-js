@@ -65,9 +65,10 @@ async function lookup(db, key, fingerprint, now) {
 }
 
 /**
- * Delete at most 10 expired records by primary key. A delete by `expires_at`
- * locks the index entry before the row, and also the entry of the next
- * record. It can then deadlock with `saveResponse`, which locks the row first.
+ * Delete at most 10 expired records by primary key, except those that another
+ * transaction holds. A delete by `expires_at` locks the index entry before the
+ * row, and also the entry of the next record. It can then deadlock with
+ * `saveResponse`, which locks the row first.
  * @param {SQL} db
  * @param {number} now
  * @returns {Promise<void>}
@@ -83,9 +84,12 @@ async function purge(db, now) {
     return;
   }
   // A request can claim or complete a record after the read, so compare the
-  // time again. Without "+ 0", MySQL can use the index on expires_at.
+  // time again. Without FORCE INDEX, MySQL locks all records of a small table.
+  // Without LIMIT, it merges the two reads if there is only one key, and then
+  // waits. MySQL before 8.0.1 and MariaDB before 10.6 ignore SKIP LOCKED in
+  // these comments and wait.
   await db.unsafe(
-    `DELETE FROM idempotency_records WHERE \`key\` IN (${expired.map(() => "?").join(", ")}) AND expires_at + 0 <= ?`,
+    `DELETE records FROM (SELECT \`key\` FROM idempotency_records FORCE INDEX (PRIMARY) WHERE \`key\` IN (${expired.map(() => "?").join(", ")}) AND expires_at <= ? LIMIT 10 FOR UPDATE /*!80001 SKIP LOCKED */ /*M!100600 SKIP LOCKED */) AS expired STRAIGHT_JOIN idempotency_records AS records FORCE INDEX (PRIMARY) ON records.\`key\` = expired.\`key\``,
     [...expired.map(({ key }) => key), now]
   );
 }
