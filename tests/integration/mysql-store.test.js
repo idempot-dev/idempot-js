@@ -541,6 +541,58 @@ for (const [state, lockTtlMs] of [
   );
 }
 
+for (const others of [[], ["free"]]) {
+  // MySQL has a different plan for only one record.
+  t.test(
+    `a purge skips a held record and removes ${others.length} others`,
+    async (t) => {
+      const { store, tableName } = t.context;
+      for (const key of ["held", ...others]) {
+        await store.startProcessing(key, `f-${key}`, 1);
+      }
+      await sleep(10);
+      const connection = await store.pool.getConnection();
+      t.teardown(() => connection.release());
+      await connection.beginTransaction();
+      await connection.query(
+        `SELECT * FROM \`${tableName}\` WHERE \`key\` = 'held' FOR UPDATE`
+      );
+
+      const lookup = store.lookup("other", "other").then(() => "done");
+      const outcome = await Promise.race([lookup, sleep(2000, "waits")]);
+      await connection.commit();
+      await lookup;
+
+      t.equal(outcome, "done", "the lookup does not wait for the transaction");
+      const [rows] = await store.pool.query(
+        `SELECT \`key\` FROM \`${tableName}\``
+      );
+      t.strictSame(
+        rows.map(({ key }) => key),
+        ["held"]
+      );
+    }
+  );
+}
+
+t.test("a purge uses the primary key, also in a small table", async (t) => {
+  const { tableName } = t.context;
+  const store = new MysqlIdempotencyStore({
+    ...nodeMysqlOptions(tableName),
+    // The setting belongs to a connection.
+    connectionLimit: 1
+  });
+  t.teardown(() => store.close());
+  for (let i = 0; i < 12; i++) {
+    await store.startProcessing(`${i}`, `f${i}`, -1);
+  }
+
+  // MySQL then rejects a DELETE that reads the full table.
+  await store.pool.query("SET sql_safe_updates = 1");
+
+  await t.resolves(store.lookup("other", "other"));
+});
+
 t.test("parallel lookups purge different records", async (t) => {
   const { store, tableName } = t.context;
   await store.lookup("a", "fa");

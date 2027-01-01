@@ -227,9 +227,10 @@ export class MysqlIdempotencyStore {
   }
 
   /**
-   * Delete records by primary key. A delete by `expires_at` locks the index
-   * entry before the row, and also the entry of the next record. It can then
-   * deadlock with `complete`, which locks the row first.
+   * Delete records by primary key, except those that another transaction holds.
+   * A delete by `expires_at` locks the index entry before the row, and also the
+   * entry of the next record. It can then deadlock with `complete`, which locks
+   * the row first.
    * @param {string[]} keys
    * @param {number} now - a record that expires later stays, because a request
    *   claimed or completed it after the read
@@ -239,9 +240,12 @@ export class MysqlIdempotencyStore {
     if (keys.length === 0) {
       return;
     }
-    // Without "+ 0", MySQL can use the index on expires_at.
+    // Without FORCE INDEX, MySQL locks all records of a small table. Without
+    // LIMIT, it merges the two reads if there is only one key, and then waits.
+    // MySQL before 8.0.1 and MariaDB before 10.6 ignore SKIP LOCKED in these
+    // comments and wait.
     await this.pool.query(
-      `DELETE FROM \`${this.#escapedTableName}\` WHERE \`key\` IN (?) AND expires_at + 0 <= ?`,
+      `DELETE records FROM (SELECT \`key\` FROM \`${this.#escapedTableName}\` FORCE INDEX (PRIMARY) WHERE \`key\` IN (?) AND expires_at <= ? LIMIT 10 FOR UPDATE /*!80001 SKIP LOCKED */ /*M!100600 SKIP LOCKED */) AS expired STRAIGHT_JOIN \`${this.#escapedTableName}\` AS records FORCE INDEX (PRIMARY) ON records.\`key\` = expired.\`key\``,
       [keys, now]
     );
   }
