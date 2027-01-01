@@ -27,21 +27,10 @@ const INDEX_PREFIX = "fingerprint:";
  */
 
 /**
- * A claim of a key. It is opaque to callers: give it to `complete`, and do not
- * read it.
- * @typedef {{expiresAt: number, fingerprint: string}} RedisClaim
+ * A claim of a key: the text of its record in Redis. It is opaque to callers:
+ * give it to `complete`, and do not read it.
+ * @typedef {string} RedisClaim
  */
-
-/**
- * The record of a claim. Its JSON text must always be the same for a claim,
- * because the store compares it with the record in Redis.
- * @param {string} key
- * @param {RedisClaim} claim
- * @returns {IdempotencyRecord}
- */
-function toProcessingRecord(key, { expiresAt, fingerprint }) {
-  return { key, fingerprint, status: "processing", expiresAt };
-}
 
 /**
  * @implements {IdempotencyStore}
@@ -155,16 +144,19 @@ export class RedisIdempotencyStore {
    */
   async startProcessing(key, fingerprint, ttlMs, lock) {
     const now = Date.now();
-    const claim = { ...createClaim(now, ttlMs, lock), fingerprint };
+    const { expiresAt } = createClaim(now, ttlMs, lock);
+    /** @type {IdempotencyRecord} */
+    const record = { key, fingerprint, status: "processing", expiresAt };
+    const claim = JSON.stringify(record);
 
-    const ttlSeconds = Math.ceil((claim.expiresAt - now) / 1000);
+    const ttlSeconds = Math.ceil((expiresAt - now) / 1000);
 
     const result = await this.client.eval(
       CLAIM_AND_INDEX,
       2,
       this.#recordKey(key),
       this.#indexKey(fingerprint),
-      JSON.stringify(toProcessingRecord(key, claim)),
+      claim,
       key,
       ttlSeconds
     );
@@ -192,46 +184,40 @@ export class RedisIdempotencyStore {
    * @throws {Error} If no claim is given and no record found for key
    */
   async complete(key, response, claimed) {
-    if (claimed) {
-      const { claim, ttlMs } = claimed;
-      const current = toProcessingRecord(key, claim);
-      const expiresAt = Date.now() + ttlMs;
-      return this.#replaceRecord(
-        JSON.stringify(current),
-        { ...current, status: "complete", expiresAt, response },
-        ttlMs
-      );
-    }
-
-    const currentJson = await this.client.get(this.#recordKey(key));
+    const currentJson = claimed
+      ? claimed.claim
+      : await this.client.get(this.#recordKey(key));
     if (!currentJson) {
       throw missingRecordError(key);
     }
     const current = JSON.parse(currentJson);
+    const now = Date.now();
+    const expiresAt = claimed ? now + claimed.ttlMs : current.expiresAt;
     // Redis rounds up, so it can still have a record that expired.
-    const ttlMs = Math.max(current.expiresAt - Date.now(), 1);
+    const ttlMs = claimed ? claimed.ttlMs : Math.max(expiresAt - now, 1);
     return this.#replaceRecord(
+      key,
       currentJson,
-      { ...current, status: "complete", response },
+      { ...current, status: "complete", expiresAt, response },
       ttlMs
     );
   }
 
   /**
    * Replace a record and renew its fingerprint entry
+   * @param {string} key - The request key. A claim of a different key is lost
    * @param {string} currentJson - The record that Redis must still have
-   * @param {IdempotencyRecord} record - The new record, with the same key and fingerprint
+   * @param {IdempotencyRecord} record - The new record, with the same fingerprint
    * @param {number} ttlMs - Time to live in milliseconds
    * @returns {Promise<void>}
    * @throws {IdempotencyClaimLostError} If Redis has a different record, or none
    */
-  async #replaceRecord(currentJson, record, ttlMs) {
-    const { key, fingerprint } = record;
+  async #replaceRecord(key, currentJson, record, ttlMs) {
     const result = await this.client.eval(
       COMPLETE_AND_INDEX,
       2,
       this.#recordKey(key),
-      this.#indexKey(fingerprint),
+      this.#indexKey(record.fingerprint),
       JSON.stringify(record),
       key,
       Math.ceil(ttlMs / 1000),
