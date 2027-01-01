@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js",
+    "mysql.js",
     "sqlite.js",
     "types",
     "README.md",
