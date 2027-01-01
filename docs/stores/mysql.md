@@ -106,14 +106,14 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 - `connectionString`: MySQL connection string (e.g., `mysql://user:pass@host:port/db`)
 - `host`: MySQL host (default: `localhost`)
 - `port`: MySQL port (default: `3306`)
-- `user`: MySQL user (default: `root`)
+- `user`: MySQL user
 - `password`: MySQL password
 - `database`: MySQL database name
 - `connection`: Object with more `mysql2` pool options. If an option is also at the top level, the top-level value applies. Separate fields, for example `host`, override `connectionString`, also when they are in `connection`.
 - `connectTimeout`: Time limit in milliseconds for a connection attempt (default: `4000`). You can also set it in `connectionString`.
 - `tableName`: Name of the table (default: `idempotency_records`)
-- `pool`: A pool from `mysql2/promise` that the store uses instead of its own. The pool must have `getConnection()`, so a single connection does not work. Set `connectTimeout` on this pool to less than 5 seconds. The default of `mysql2` is 10 seconds, and an attempt that stalls keeps its place in the pool for that time.
+- `pool`: A pool from `mysql2/promise` or `mysql2` that the store uses instead of its own. The pool must have `getConnection()`, so a single connection does not work. Set `connectTimeout` on this pool to less than 5 seconds. The default of `mysql2` is 10 seconds, and an attempt that stalls keeps its place in the pool for that time.
 
 ### `store.close()`
 
-Close the connection pool. If the database does not reply to a connection attempt, this call fails when `connectTimeout` ends.
+Close the connection pool, also if you supplied it with the `pool` option. If the database does not reply to a connection attempt, this call fails when `connectTimeout` ends.
