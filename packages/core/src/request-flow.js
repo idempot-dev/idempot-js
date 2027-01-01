@@ -10,7 +10,7 @@ import { FailureLog } from "./failure-log.js";
 import { generateFingerprint } from "./fingerprint.js";
 import { formatAsMarkdown } from "./markdown-formatter.js";
 import {
-  conflictErrorResponse,
+  conflictProblem,
   keyValidationErrorResponse,
   missingKeyResponse,
   nestedTooDeeplyResponse,
@@ -25,9 +25,7 @@ import {
 } from "./stored-response.js";
 import { toLoggable } from "./to-loggable.js";
 import {
-  checkLookupConflicts,
-  getCachedResponse,
-  IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
+  classifyLookup,
   reconcileLookup,
   shouldProcessRequest,
   validateIdempotencyKey,
@@ -42,6 +40,7 @@ export { createParsedBodyReader } from "./parsed-body.js";
  * @typedef {import("./store/interface.js").LookupResult} LookupResult
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./resilience.js").IdempotencyCircuit} IdempotencyCircuit
+ * @typedef {import("./problem-json.js").ConflictReason} ConflictReason
  * @typedef {import("./problem-json.js").ProblemDetails} ProblemDetails
  * @typedef {import("./default-options.js").ErrorFormatter} ErrorFormatter
  * @typedef {import("./stored-response.js").CachedResponse} CachedResponse
@@ -320,12 +319,11 @@ export function createRequestFlow(options) {
     const refuseUnavailable = () =>
       refuse(storeUnavailableResponse({ status: 503, instance }));
     /**
-     * @param {number} status
-     * @param {string} error
+     * @param {ConflictReason} reason
      * @returns {ProblemOutcome}
      */
-    const refuseConflict = (status, error) => {
-      const problem = conflictErrorResponse(status, error, {
+    const refuseConflict = (reason) => {
+      const problem = conflictProblem(reason, {
         instance,
         idempotencyKey: key
       });
@@ -342,7 +340,7 @@ export function createRequestFlow(options) {
         status: record.status,
         instance
       });
-      return refuseConflict(409, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
+      return refuseConflict("in-progress");
     };
 
     /**
@@ -350,42 +348,43 @@ export function createRequestFlow(options) {
      * @param {LookupResult} lookup
      * @param {string} storedKey
      * @param {string} storedFingerprint
-     * @returns {ProblemOutcome | ReplayOutcome | undefined}
+     * @returns {{outcome?: ProblemOutcome | ReplayOutcome, damaged?: IdempotencyRecord}}
      */
     const decideOutcome = (lookup, storedKey, storedFingerprint) => {
-      const conflict = checkLookupConflicts(
-        lookup,
-        storedKey,
-        storedFingerprint
-      );
-      if (conflict.conflict) {
-        return refuseConflict(conflict.status, conflict.error);
-      }
-      const cached = getCachedResponse(lookup);
-      if (cached) {
-        return { kind: "replay", response: prepareCachedResponse(cached) };
+      const result = classifyLookup(lookup, storedKey, storedFingerprint);
+      switch (result.kind) {
+        case "conflict":
+          return { outcome: refuseConflict(result.reason) };
+        case "replay":
+          return {
+            outcome: {
+              kind: "replay",
+              response: prepareCachedResponse(result.response)
+            }
+          };
+        case "damaged":
+          return { damaged: result.record };
+        default:
+          return {};
       }
     };
 
     /**
      * Finds the outcome that the store already has for this request. Without an
-     * outcome, `record` is a record that cannot be replayed, if there is one.
+     * outcome, `damaged` is a record that cannot be replayed, if there is one.
      *
      * Earlier versions saved a record with the key of the client and the
      * fingerprint of the body. Such a record applies if the request has no
      * record of its own, because the handler possibly ran before the upgrade.
-     * @returns {Promise<{outcome?: ProblemOutcome | ReplayOutcome, record?: IdempotencyRecord | null}>}
+     * @returns {Promise<{outcome?: ProblemOutcome | ReplayOutcome, damaged?: IdempotencyRecord}>}
      */
     const findOutcome = async () => {
       let lookup;
       /** @type {IdempotencyRecord | null} */
       let earlier = null;
       try {
-        lookup = reconcileLookup(
-          await store.lookup(recordKey, fingerprint),
-          recordKey
-        );
-        if (!lookup.byKey) {
+        lookup = await store.lookup(recordKey, fingerprint);
+        if (!reconcileLookup(lookup, recordKey).byKey) {
           earlier = reconcileLookup(
             await store.lookup(key, bodyFingerprint),
             key
@@ -398,16 +397,10 @@ export function createRequestFlow(options) {
         // A record with a different key does not apply: it has no path, so its
         // request can be a different operation.
         const lookupByKey = { byKey: earlier, byFingerprint: null };
-        return {
-          outcome:
-            decideOutcome(lookupByKey, key, bodyFingerprint) ??
-            refuseDamaged(earlier)
-        };
+        const { outcome } = decideOutcome(lookupByKey, key, bodyFingerprint);
+        return { outcome: outcome ?? refuseDamaged(earlier) };
       }
-      return {
-        outcome: decideOutcome(lookup, recordKey, fingerprint),
-        record: lookup.byKey
-      };
+      return decideOutcome(lookup, recordKey, fingerprint);
     };
 
     const { outcome } = await findOutcome();
@@ -432,10 +425,10 @@ export function createRequestFlow(options) {
       }
       // The record of the winner expired, or it is damaged. The handler possibly
       // ran, so the client must retry.
-      if (winner.record) {
-        return refuseDamaged(winner.record);
+      if (winner.damaged) {
+        return refuseDamaged(winner.damaged);
       }
-      return refuseConflict(409, IDEMPOTENCY_KEY_PROCESSING_MESSAGE);
+      return refuseConflict("in-progress");
     }
 
     return {

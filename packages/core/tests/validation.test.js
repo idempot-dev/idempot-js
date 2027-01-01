@@ -8,6 +8,7 @@ import {
   shouldProcessRequest,
   getCachedResponse
 } from "@idempot/core";
+import { classifyLookup } from "../src/validation.js";
 
 test("validateExcludeFields - accepts valid array", (t) => {
   t.doesNotThrow(() => validateExcludeFields(["foo", "bar"]));
@@ -264,6 +265,86 @@ test("checkLookupConflicts - no conflict for matching key and fingerprint", (t) 
   t.equal(result.conflict, false);
   t.end();
 });
+
+// classifyLookup tests
+const response = { status: 200, headers: {}, body: "{}" };
+const complete = {
+  key: "key",
+  fingerprint: "fp",
+  status: "complete",
+  response,
+  expiresAt: 1
+};
+const processing = { ...complete, status: "processing", response: undefined };
+const damaged = { ...complete, response: undefined };
+const otherKey = { ...complete, key: "other-key" };
+
+for (const [name, byKey, byFingerprint, expected] of [
+  ["no record", null, null, { kind: "none" }],
+  ["a complete record", complete, complete, { kind: "replay", response }],
+  [
+    "a record in progress",
+    processing,
+    processing,
+    { kind: "conflict", reason: "in-progress" }
+  ],
+  [
+    "a record without a response",
+    damaged,
+    damaged,
+    { kind: "damaged", record: damaged }
+  ],
+  [
+    "a complete record with a different payload",
+    { ...complete, fingerprint: "other-fp" },
+    null,
+    { kind: "conflict", reason: "payload-mismatch" }
+  ],
+  [
+    "a different payload in progress, and a different key",
+    { ...processing, fingerprint: "other-fp" },
+    otherKey,
+    { kind: "conflict", reason: "payload-mismatch" }
+  ],
+  [
+    "a record in progress, and a different key",
+    processing,
+    otherKey,
+    { kind: "conflict", reason: "in-progress" }
+  ],
+  [
+    "a complete record, and a different key",
+    complete,
+    otherKey,
+    { kind: "conflict", reason: "key-mismatch" }
+  ],
+  [
+    "only a different key",
+    null,
+    otherKey,
+    { kind: "conflict", reason: "key-mismatch" }
+  ],
+  [
+    "a complete record that only the fingerprint finds",
+    null,
+    complete,
+    { kind: "replay", response }
+  ],
+  [
+    "a record in progress that only the fingerprint finds",
+    null,
+    processing,
+    { kind: "conflict", reason: "in-progress" }
+  ]
+]) {
+  test(`classifyLookup - ${name}`, (t) => {
+    t.strictSame(
+      classifyLookup({ byKey, byFingerprint }, "key", "fp"),
+      expected
+    );
+    t.end();
+  });
+}
 
 // reconcileLookup tests
 test("reconcileLookup - promotes matching byFingerprint to byKey when byKey is missing", (t) => {

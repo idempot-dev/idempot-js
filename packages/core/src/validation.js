@@ -1,10 +1,14 @@
 import { DEFAULT_OPTIONS } from "./default-options.js";
+import { CONFLICTS } from "./problem-json.js";
 
 /**
  * @typedef {import("./default-options.js").IdempotencyOptions} IdempotencyOptions
  * @typedef {import("./resilience.js").ResilienceOptions} ResilienceOptions
  * @typedef {import("./store/interface.js").IdempotencyStore} IdempotencyStore
+ * @typedef {import("./problem-json.js").ConflictReason} ConflictReason
+ * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("./store/interface.js").LookupResult} LookupResult
+ * @typedef {import("./store/interface.js").StoredResponse} StoredResponse
  */
 
 /**
@@ -13,15 +17,6 @@ import { DEFAULT_OPTIONS } from "./default-options.js";
  */
 const LOWEST_KEY_LENGTH = 21;
 const HIGHEST_KEY_LENGTH = 255;
-
-/**
- * Message returned when an idempotency key is already being processed by a
- * concurrent request. Exposed as a constant so that the request flow can use the
- * same text as `checkLookupConflicts` after a lost claim.
- * `conflictErrorResponse` recognizes a concurrent request by this value.
- */
-export const IDEMPOTENCY_KEY_PROCESSING_MESSAGE =
-  "A request with this idempotency key is already being processed";
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -294,6 +289,51 @@ export function validateIdempotencyKey(key, options = {}) {
 }
 
 /**
+ * Tells what the records of a lookup mean for a request. The first match
+ * applies:
+ * 1. The key was used with a different payload: a conflict.
+ * 2. A request with the key is in progress: a conflict.
+ * 3. The payload was used with a different key: a conflict.
+ * 4. The record of the key has a response: a replay.
+ * 5. The record of the key has no response: it is damaged.
+ * @param {LookupResult} lookup
+ * @param {string} key
+ * @param {string} fingerprint
+ * @returns {{kind: "conflict", reason: ConflictReason} | {kind: "replay", response: StoredResponse} | {kind: "damaged", record: IdempotencyRecord} | {kind: "none"}}
+ */
+export function classifyLookup(lookup, key, fingerprint) {
+  const reconciled = reconcileLookup(lookup, key);
+  const reason = findConflict(reconciled, key, fingerprint);
+  if (reason) {
+    return { kind: "conflict", reason };
+  }
+  const record = reconciled.byKey;
+  if (!record) {
+    return { kind: "none" };
+  }
+  const response = getCachedResponse(reconciled);
+  return response ? { kind: "replay", response } : { kind: "damaged", record };
+}
+
+/**
+ * @param {LookupResult} lookup
+ * @param {string} key
+ * @param {string} fingerprint
+ * @returns {ConflictReason | undefined}
+ */
+function findConflict({ byKey, byFingerprint }, key, fingerprint) {
+  if (byKey && byKey.fingerprint !== fingerprint) {
+    return "payload-mismatch";
+  }
+  if (byKey?.status === "processing") {
+    return "in-progress";
+  }
+  if (byFingerprint && byFingerprint.key !== key) {
+    return "key-mismatch";
+  }
+}
+
+/**
  * Finds the reason why a request must not run, from the records in the store.
  * The first match applies:
  * 1. The key was used with a different payload (422).
@@ -308,32 +348,12 @@ export function validateIdempotencyKey(key, options = {}) {
  * @returns {{conflict: false, status?: undefined, error?: undefined} | {conflict: true, status: number, error: string}}
  */
 export function checkLookupConflicts(lookup, key, fingerprint) {
-  if (lookup.byKey && lookup.byKey.fingerprint !== fingerprint) {
-    return {
-      conflict: true,
-      status: 422,
-      error: "Idempotency key reused with different request payload"
-    };
+  const reason = findConflict(lookup, key, fingerprint);
+  if (!reason) {
+    return { conflict: false };
   }
-
-  if (lookup.byKey?.status === "processing") {
-    return {
-      conflict: true,
-      status: 409,
-      error: IDEMPOTENCY_KEY_PROCESSING_MESSAGE
-    };
-  }
-
-  if (lookup.byFingerprint && lookup.byFingerprint.key !== key) {
-    return {
-      conflict: true,
-      status: 409,
-      error:
-        "This request was already processed with a different idempotency key"
-    };
-  }
-
-  return { conflict: false };
+  const { status, detail } = CONFLICTS[reason];
+  return { conflict: true, status, error: detail };
 }
 
 /**

@@ -1,12 +1,12 @@
 import { test } from "tap";
 import {
+  IDEMPOTENCY_KEY_PROCESSING_MESSAGE,
   conflictErrorResponse,
   keyValidationErrorResponse,
   missingKeyResponse,
   scopeUnavailableResponse,
   storeUnavailableResponse
 } from "../src/problem-json.js";
-import { IDEMPOTENCY_KEY_PROCESSING_MESSAGE } from "../src/validation.js";
 
 test("missingKeyResponse - include RFC 9457 fields", (t) => {
   const result = missingKeyResponse({
