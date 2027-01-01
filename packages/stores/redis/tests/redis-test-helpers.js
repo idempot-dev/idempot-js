@@ -1,4 +1,5 @@
 import sinon from "sinon";
+import { CLAIM_AND_INDEX, COMPLETE_AND_INDEX } from "../scripts.js";
 
 /**
  * Creates an in-memory store that simulates Redis operations
@@ -31,14 +32,14 @@ export function createFakeRedisClient() {
   function completeClaim(
     recordKey,
     indexKey,
-    claimedAt,
-    newExpiresAt,
     record,
     key,
-    ttlSeconds
+    ttlSeconds,
+    claimedExpiresAt,
+    newExpiresAt
   ) {
     const current = JSON.parse(read(recordKey));
-    if (current?.expiresAt !== claimedAt) {
+    if (current?.expiresAt !== claimedExpiresAt) {
       const isRepeat =
         current?.status === "complete" && current.expiresAt === newExpiresAt;
       return isRepeat ? "saved" : "lost";
@@ -83,8 +84,11 @@ export function createFakeRedisClient() {
 
     eval: sinon.fake(
       async (script, _keyCount, recordKey, indexKey, ...args) => {
-        if (script.includes("cjson.decode")) {
+        if (script === COMPLETE_AND_INDEX) {
           return completeClaim(recordKey, indexKey, ...args);
+        }
+        if (script !== CLAIM_AND_INDEX) {
+          throw new Error("The fake client does not know this script");
         }
         const [record, key, ttlSeconds] = args;
         if (read(recordKey)) {

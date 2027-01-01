@@ -166,7 +166,7 @@ test("RedisIdempotencyStore - completion script receives the time to live of the
     { claim, ttlMs: 1001 }
   );
 
-  t.equal(client.eval.lastCall.args.at(-1), 2);
+  t.equal(client.eval.lastCall.args[6], 2);
 });
 
 test("RedisIdempotencyStore - claim script rejects an unexpected reply as an infrastructure error", async (t) => {
