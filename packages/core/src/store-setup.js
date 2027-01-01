@@ -1,12 +1,29 @@
 import { FailureLog } from "./failure-log.js";
 
-const SETUP_TIMEOUT_MS = 5000;
+/** The limit for one table setup, which includes its connection attempt. */
+export const SETUP_TIMEOUT_MS = 5000;
 
 /**
  * The default limit for a connection attempt. A stalled attempt keeps its place
  * in the pool, so it must end before the setup does.
  */
 export const CONNECT_TIMEOUT_MS = SETUP_TIMEOUT_MS - 1000;
+
+/**
+ * Merge the pool options of a store. A top-level option takes precedence over
+ * the same option in `connection`, but not if it is undefined.
+ * @param {object | undefined} connection
+ * @param {object} topLevelOptions
+ * @returns {Record<string, any>} a new object
+ */
+export function mergePoolOptions(connection, topLevelOptions) {
+  return {
+    ...connection,
+    ...Object.fromEntries(
+      Object.entries(topLevelOptions).filter(([, value]) => value !== undefined)
+    )
+  };
+}
 
 /** @type {WeakSet<object>} */
 const reportedErrors = new WeakSet();
