@@ -605,6 +605,14 @@ test("MysqlIdempotencyStore - an undefined top-level option keeps the value in t
   });
 });
 
+test("MysqlIdempotencyStore - uses the promise version of a pool with callbacks", async (t) => {
+  const pool = createFakeMysqlPool();
+
+  const store = new MysqlIdempotencyStore({ pool: { promise: () => pool } });
+
+  t.equal(store.pool, pool);
+});
+
 test("MysqlIdempotencyStore - an undefined uri keeps the connectionString", async (t) => {
   const store = new MysqlIdempotencyStore({
     connectionString: "mysql://u@string.example.invalid/x",
