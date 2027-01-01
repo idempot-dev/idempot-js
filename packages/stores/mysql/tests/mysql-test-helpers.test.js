@@ -240,7 +240,7 @@ test("createFakeMysqlPool - DELETE removes expired records", async (t) => {
   });
 
   await pool.query(
-    "DELETE FROM idempotency_records WHERE `key` IN (?) AND expires_at + 0 <= ?",
+    "DELETE records FROM (SELECT `key` FROM idempotency_records FORCE INDEX (PRIMARY) WHERE `key` IN (?) AND expires_at <= ? LIMIT 10 FOR UPDATE /*!80001 SKIP LOCKED */ /*M!100600 SKIP LOCKED */) AS expired STRAIGHT_JOIN idempotency_records AS records FORCE INDEX (PRIMARY) ON records.`key` = expired.`key`",
     [["expired-key", "valid-key"], Date.now()]
   );
 
