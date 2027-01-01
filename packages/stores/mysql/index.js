@@ -8,16 +8,17 @@
 
 import { createRequire } from "node:module";
 import {
-  claimLostError,
-  createClaim,
-  missingRecordError
+  completionError,
+  completionTimes,
+  createClaim
 } from "@idempot/core/store-claim";
 import {
   MYSQL_LOCK_ERRORS,
   prepareMysqlTable,
   retryOnMysqlDeadlock,
   selectRecords,
-  toClaimError
+  toClaimError,
+  toResponseValues
 } from "@idempot/core/sql-store";
 import {
   CONNECT_TIMEOUT_MS,
@@ -300,22 +301,15 @@ export class MysqlIdempotencyStore {
    */
   async complete(key, response, claimed) {
     await this.#ready();
-    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
+    const { expiresAt, claimedAt } = completionTimes(Date.now(), claimed);
     /** @type {any} */
     const result = await this.#write(
       `UPDATE \`${this.#escapedTableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE \`key\` = ? AND expires_at = COALESCE(?, expires_at)`,
-      [
-        response.status,
-        JSON.stringify(response.headers),
-        response.body,
-        expiresAt,
-        key,
-        claimed?.claim.expiresAt ?? null
-      ]
+      [...toResponseValues(response), expiresAt, key, claimedAt]
     );
 
     if (result[0]?.affectedRows === 0) {
-      throw claimed ? claimLostError(key) : missingRecordError(key);
+      throw completionError(key, claimed);
     }
   }
 

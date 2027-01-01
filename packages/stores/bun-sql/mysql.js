@@ -1,7 +1,8 @@
 import {
   prepareMysqlTable,
   retryOnMysqlDeadlock,
-  toRecord
+  toRecord,
+  toResponseValues
 } from "@idempot/core/sql-store";
 
 /**
@@ -139,14 +140,7 @@ async function saveResponse(db, key, response, { expiresAt, claimedAt }) {
   const result = await retryOnMysqlDeadlock(() =>
     db.unsafe(
       "UPDATE idempotency_records SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE `key` = ? AND expires_at = COALESCE(?, expires_at)",
-      [
-        response.status,
-        JSON.stringify(response.headers),
-        response.body,
-        expiresAt,
-        key,
-        claimedAt
-      ]
+      [...toResponseValues(response), expiresAt, key, claimedAt]
     )
   );
   if (changedRows(result) > 0) {
