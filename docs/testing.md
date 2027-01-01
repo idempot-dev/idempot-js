@@ -147,7 +147,7 @@ Run the command again before you change a limit. A slow machine can turn a survi
 
 A `Stryker disable` comment in a protected file is a failure. A mutant that no test can detect is part of the limit.
 
-Add each new file of core that has mutants. Add a file of a different package if a defect in it can give a client the wrong response, and if its unit tests need no server and no Bun. Run the command three times first, and add the file only if each run gives the same number. Give the new time of the CI job in the pull request. If you move code from a protected file to a new file, add the new file too.
+Add each new file of core that has mutants. `pnpm test:mutation-script` fails if a file of core has no limit. If the file has no mutants, add it to the exceptions in that test. Add a file of a different package if a defect in it can give a client the wrong response, and if its unit tests need no server and no Bun. Run the command three times first, and add the file only if each run gives the same number. Give the new time of the CI job in the pull request. If you move code from a protected file to a new file, add the new file too.
 
 ### Limits
 
