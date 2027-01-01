@@ -25,6 +25,7 @@
       "minimatch@10": "^11.0.13",
       "postcss": "^8.5.18",
       "qs@6": "^6.16.1",
+      "semver@7": "^7.8.6",
       "sync-content@2>path-scurry": "^4.1.8",
       "@npmcli/run-script@10>node-gyp": "^13.2.0",
       "tar": "^8.2.1",
