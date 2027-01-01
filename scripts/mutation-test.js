@@ -12,7 +12,7 @@
  * Only for protected files, the mutants that survive can change the exit code.
  * See docs/testing.md.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -74,6 +74,37 @@ function signalStryker(signal) {
 }
 
 /**
+ * List the tests of a package. Stryker stops at the first test that fails, so
+ * the property tests, which take seconds, come last. The tap runner keeps the
+ * order of paths, but not the order of the files that match a pattern.
+ * @param {string} directory
+ * @returns {string[]}
+ */
+function listTestFiles(directory) {
+  const files = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      `${directory}/*.test.js`
+    ],
+    { cwd: root, encoding: "utf8" }
+  )
+    .split("\0")
+    .filter(Boolean);
+  const isPropertyTest = (/** @type {string} */ file) =>
+    file.endsWith(".properties.test.js");
+  return [
+    ...files.filter((file) => !isPropertyTest(file)),
+    ...files.filter(isPropertyTest)
+  ];
+}
+
+/**
  * @param {PackageScope} scope
  * @param {string} report The path of the JSON report.
  * @param {number} [timeoutMS] Without it, the default of Stryker applies.
@@ -87,10 +118,7 @@ function strykerConfiguration({ directory, mutate }, report, timeoutMS) {
     // Stryker looks for a bare name next to itself, in the store of pnpm.
     plugins: [import.meta.resolve("@stryker-mutator/tap-runner")],
     tap: {
-      testFiles: [
-        `${directory}/*.test.js`,
-        `${directory}/!(node_modules)/**/*.test.js`
-      ]
+      testFiles: listTestFiles(directory)
     },
     symlinkNodeModules: false,
     buildCommand: "node scripts/link-mutation-sandbox.js",

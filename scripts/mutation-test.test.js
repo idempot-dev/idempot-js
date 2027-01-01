@@ -356,7 +356,7 @@ function createCommandRepository() {
     [`${stryker}/core/bin/stryker.js`]: `
       import { spawn } from "node:child_process";
       import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-      const { mutate, tempDirName, jsonReporter, timeoutMS } = JSON.parse(
+      const { mutate, tap, tempDirName, jsonReporter, timeoutMS } = JSON.parse(
         readFileSync(process.argv[3], "utf8")
       );
       const { STUB_CODE, STUB_FILES, STUB_HANGS, STUB_STATUSES = "" } =
@@ -384,6 +384,7 @@ function createCommandRepository() {
         "stub.json",
         JSON.stringify({
           mutate,
+          testFiles: tap.testFiles,
           timeoutMS,
           env: process.env,
           testProcess: testProcess?.pid
@@ -433,6 +434,25 @@ test("command - exits with the code of a failed run, without a report", () => {
   assert.match(stdout, /core: failed with code 3/);
   assert.equal(status, 3);
   assert.equal(existsSync(join(root, "reports/mutation/core.json")), false);
+});
+
+test("command - runs the property tests of the package last", () => {
+  const { root, run, recorded } = createCommandRepository();
+  writeFiles(root, {
+    "packages/core/tests/a.properties.test.js": "test\n",
+    "packages/core/tests/a.test.js": "test\n",
+    "packages/core/z.test.js": "test\n",
+    "packages/core/node_modules/b/b.test.js": "test\n",
+    "packages/stores/mysql/mysql.test.js": "test\n"
+  });
+
+  run({}, CORE);
+
+  assert.deepEqual(recorded().testFiles, [
+    "packages/core/tests/a.test.js",
+    "packages/core/z.test.js",
+    "packages/core/tests/a.properties.test.js"
+  ]);
 });
 
 test("command - gives no tap options to Stryker", () => {
