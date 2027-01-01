@@ -8,11 +8,16 @@
 
 import Database from "better-sqlite3";
 import {
-  claimLostError,
-  createClaim,
-  missingRecordError
+  completionError,
+  completionTimes,
+  createClaim
 } from "@idempot/core/store-claim";
-import { SQLITE_SCHEMA, toClaimError, toRecord } from "@idempot/core/sql-store";
+import {
+  SQLITE_SCHEMA,
+  toClaimError,
+  toRecord,
+  toResponseValues
+} from "@idempot/core/sql-store";
 
 // better-sqlite3 is synchronous, so the wait for a lock blocks the event loop,
 // and the waits of concurrent operations add up. With this value, the three
@@ -166,7 +171,7 @@ export class SqliteIdempotencyStore {
    * @throws {Error} If no claim is given and no record found for key
    */
   async complete(key, response, claimed) {
-    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
+    const { expiresAt, claimedAt } = completionTimes(Date.now(), claimed);
     const save = this.#retryWhileLocked(() =>
       this.db
         .prepare(
@@ -180,20 +185,13 @@ export class SqliteIdempotencyStore {
       WHERE key = ? AND expires_at = COALESCE(?, expires_at)
     `
         )
-        .run(
-          response.status,
-          JSON.stringify(response.headers),
-          response.body,
-          expiresAt,
-          key,
-          claimed?.claim.expiresAt ?? null
-        )
+        .run(...toResponseValues(response), expiresAt, key, claimedAt)
     );
     this.#pendingSaves.add(save);
     const result = await save.finally(() => this.#pendingSaves.delete(save));
 
     if (result.changes === 0) {
-      throw claimed ? claimLostError(key) : missingRecordError(key);
+      throw completionError(key, claimed);
     }
   }
 

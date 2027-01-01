@@ -1,4 +1,4 @@
-import { toRecord } from "@idempot/core/sql-store";
+import { toRecord, toResponseValues } from "@idempot/core/sql-store";
 
 /**
  * @typedef {import("bun:sqlite").Database} Database
@@ -142,14 +142,7 @@ async function saveResponse(db, key, response, { expiresAt, claimedAt }) {
         WHERE key = ? AND expires_at = COALESCE(?, expires_at)
       `
       )
-      .run(
-        response.status,
-        JSON.stringify(response.headers),
-        response.body,
-        expiresAt,
-        key,
-        claimedAt
-      )
+      .run(...toResponseValues(response), expiresAt, key, claimedAt)
   );
   return result.changes > 0;
 }

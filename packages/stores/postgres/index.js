@@ -8,16 +8,17 @@
 
 import { createRequire } from "node:module";
 import {
-  claimLostError,
-  createClaim,
-  missingRecordError
+  completionError,
+  completionTimes,
+  createClaim
 } from "@idempot/core/store-claim";
 import {
   POSTGRES_LOCK_NOT_AVAILABLE,
   createPostgresIndexes,
   createPostgresTableSql,
   selectRecords,
-  toClaimError
+  toClaimError,
+  toResponseValues
 } from "@idempot/core/sql-store";
 import {
   SETUP_TIMEOUT_MS,
@@ -514,7 +515,7 @@ export class PostgresIdempotencyStore {
    */
   async complete(key, response, claimed) {
     await this.#ensureSchema();
-    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
+    const { expiresAt, claimedAt } = completionTimes(Date.now(), claimed);
     const result = await this.#runStatement({
       name: "idempotency_update",
       text: `UPDATE ${this.#table}
@@ -524,21 +525,14 @@ export class PostgresIdempotencyStore {
            response_body = $3,
            expires_at = COALESCE($5, expires_at)
        WHERE key = $4 AND expires_at = COALESCE($6, expires_at)`,
-      values: [
-        response.status,
-        JSON.stringify(response.headers),
-        response.body,
-        key,
-        expiresAt,
-        claimed?.claim.expiresAt ?? null
-      ],
+      values: [...toResponseValues(response), key, expiresAt, claimedAt],
       repeatable: true
     });
     if (result.rowCount > 0) {
       return;
     }
     if (!claimed) {
-      throw missingRecordError(key);
+      throw completionError(key);
     }
 
     // The first run can save the response and then lose its connection. The
@@ -549,7 +543,7 @@ export class PostgresIdempotencyStore {
       [key, expiresAt]
     );
     if (rows.length === 0) {
-      throw claimLostError(key);
+      throw completionError(key, claimed);
     }
   }
 }

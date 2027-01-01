@@ -10,9 +10,9 @@
 /* global require -- Bun supplies it in ES modules */
 import { Database } from "bun:sqlite";
 import {
-  claimLostError,
-  createClaim,
-  missingRecordError
+  completionError,
+  completionTimes,
+  createClaim
 } from "@idempot/core/store-claim";
 import {
   MYSQL_LOCK_ERRORS,
@@ -345,13 +345,14 @@ export class BunSqlIdempotencyStore {
    */
   async #save(key, response, claimed) {
     await this.#ready();
-    const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
-    const saved = await this.#database.saveResponse(this.db, key, response, {
-      expiresAt,
-      claimedAt: claimed?.claim.expiresAt ?? null
-    });
+    const saved = await this.#database.saveResponse(
+      this.db,
+      key,
+      response,
+      completionTimes(Date.now(), claimed)
+    );
     if (!saved) {
-      throw claimed ? claimLostError(key) : missingRecordError(key);
+      throw completionError(key, claimed);
     }
   }
 }

@@ -1,7 +1,8 @@
 import {
   createPostgresIndexes,
   createPostgresTableSql,
-  toRecord
+  toRecord,
+  toResponseValues
 } from "@idempot/core/sql-store";
 
 /**
@@ -187,14 +188,7 @@ async function claim(db, key, fingerprint, expiresAt, now) {
 async function saveResponse(db, key, response, { expiresAt, claimedAt }) {
   const result = await db.unsafe(
     `UPDATE idempotency_records SET status = 'complete', response_status = $1, response_headers = $2, response_body = $3, expires_at = COALESCE($4, expires_at) WHERE "key" = $5 AND expires_at = COALESCE($6, expires_at)`,
-    [
-      response.status,
-      JSON.stringify(response.headers),
-      response.body,
-      expiresAt,
-      key,
-      claimedAt
-    ]
+    [...toResponseValues(response), expiresAt, key, claimedAt]
   );
   return writtenRows(result) > 0;
 }
