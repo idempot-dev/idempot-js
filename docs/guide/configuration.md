@@ -385,6 +385,8 @@ This ensures requests with different timestamps but otherwise identical payloads
 
 The order of the entries has no effect.
 
+A JSONPath must start with `$.`. Each other entry is the exact name of a top-level field. Thus `$['metadata']`, `$[*].id` and `metadata.requestId` usually exclude nothing, and the middleware does not report an error. Use `$.metadata`, `$.*.id` and `$.metadata.requestId`.
+
 ### Array items
 
 A JSONPath can match the items of an array, for example `$.items[*]` or `$.items[?(@.type=='log')]`. The values of the matched items then have no effect, but the number of items does. To exclude the array and its length, use `$.items`.
