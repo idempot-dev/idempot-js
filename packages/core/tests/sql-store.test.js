@@ -11,7 +11,8 @@ import {
   retryOnMysqlDeadlock,
   selectRecords,
   toClaimError,
-  toRecord
+  toRecord,
+  toResponseValues
 } from "@idempot/core/sql-store";
 
 const row = {
@@ -75,6 +76,23 @@ test("toRecord - has no response before the request completes", async (t) => {
   });
   t.equal(record.status, "processing");
   t.equal(record.response, undefined);
+});
+
+test("toResponseValues - toRecord reverses it", async (t) => {
+  const response = {
+    status: 201,
+    headers: { "content-type": "text/plain" },
+    body: "saved"
+  };
+  const values = toResponseValues(response);
+  t.strictSame(values, [201, '{"content-type":"text/plain"}', "saved"]);
+
+  const [response_status, response_headers, response_body] = values;
+  t.strictSame(
+    toRecord({ ...row, response_status, response_headers, response_body })
+      .response,
+    response
+  );
 });
 
 test("selectRecords - finds nothing without rows", async (t) => {

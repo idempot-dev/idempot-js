@@ -5,6 +5,7 @@
  *
  * @typedef {import("./store/interface.js").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("./store/interface.js").LookupResult} LookupResult
+ * @typedef {import("./store/interface.js").StoredResponse} StoredResponse
  */
 
 import { IdempotencyKeyExistsError } from "./errors.js";
@@ -96,6 +97,16 @@ export function toRecord(row) {
     // Some drivers return a BIGINT as text.
     expiresAt: Number(row.expires_at)
   };
+}
+
+/**
+ * Convert a response to values for the table. `toRecord` reverses this.
+ * @param {StoredResponse} response
+ * @returns {[status: number, headers: string, body: string]} the values of
+ *   `response_status`, `response_headers` and `response_body`, in this order
+ */
+export function toResponseValues({ status, headers, body }) {
+  return [status, JSON.stringify(headers), body];
 }
 
 /**
