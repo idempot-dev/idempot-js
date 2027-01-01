@@ -207,4 +207,4 @@ export class MyStore {
 
 `IdempotencyOptions` requires a `store`. For settings without a store, for example to share them between adapters, use `Partial<IdempotencyOptions>`.
 
-The paths `@idempot/core/request-flow`, `@idempot/core/sql-store` and `@idempot/core/store-setup` are internal. They can change in each release, so do not import them.
+The paths `@idempot/core/request-flow`, `@idempot/core/sql-store`, `@idempot/core/store-claim` and `@idempot/core/store-setup` are internal. They can change in each release, so do not import them.
