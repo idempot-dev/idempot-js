@@ -19,7 +19,7 @@ import { idempotency } from "@idempot/hono-middleware";
 Framework adapters and storage backends depend on this package for:
 
 - Request fingerprinting (`generateFingerprint`)
-- Validation logic (`validateIdempotencyKey`, `checkLookupConflicts`)
+- Validation logic (`validateIdempotencyKey`, `validateIdempotencyOptions`)
 - Resilience patterns (`withResilience`)
 - Default configuration (`defaultOptions`)
 - Store interface definition (`IdempotencyStore`)

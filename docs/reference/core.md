@@ -7,7 +7,7 @@ description: Reference for @idempot/core, the package that framework adapters an
 
 `@idempot/core` contains the idempotency logic that the framework adapters and the stores share. Applications do not use it directly. For an application, install a framework adapter and a store: see [Installation](/guide/installation).
 
-Use this page to write a store or a framework adapter. The package has no middleware of its own. Each adapter exports its own `idempotency()` function.
+Use this page to write a store. To add support for a framework, contribute an adapter to idempot-js: see [Adding a New Framework Adapter](https://github.com/idempot-dev/idempot-js/blob/main/ARCHITECTURE.md#adding-a-new-framework-adapter). Open an issue first. The package has no middleware of its own. Each adapter exports its own `idempotency()` function.
 
 ## Store interface
 
@@ -144,14 +144,16 @@ For the options and their defaults, see [Configuration](/guide/configuration#con
 
 These functions use the result of `lookup`.
 
+`reconcileLookup`, `checkLookupConflicts`, `getCachedResponse`, `conflictErrorResponse` and `IDEMPOTENCY_KEY_PROCESSING_MESSAGE` are deprecated. The next major version of `@idempot/core` removes them. They have no replacement: use one of the framework adapters of idempot-js.
+
 | Export                                           | Description                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reconcileLookup(lookup, key)`                   | Sets `byKey` to the `byFingerprint` record if `byKey` is empty and that record has the same key. Call it before the functions below.                                                                                                                                                                                                                |
-| `checkLookupConflicts(lookup, key, fingerprint)` | Returns `{ conflict, status?, error? }`. The status is `409` or `422`.                                                                                                                                                                                                                                                                              |
-| `getCachedResponse(lookup)`                      | Returns the saved response of a complete record, or `null`.                                                                                                                                                                                                                                                                                         |
+| `reconcileLookup(lookup, key)`                   | Deprecated. Sets `byKey` to the `byFingerprint` record if `byKey` is empty and that record has the same key. Call it before the functions below.                                                                                                                                                                                                    |
+| `checkLookupConflicts(lookup, key, fingerprint)` | Deprecated. Returns `{ conflict, status?, error? }`. The status is `409` or `422`.                                                                                                                                                                                                                                                                  |
+| `getCachedResponse(lookup)`                      | Deprecated. Returns the saved response of a complete record, or `null`. Call `checkLookupConflicts` first, because this function does not compare the payloads.                                                                                                                                                                                     |
 | `prepareCachedResponse(cached)`                  | Returns `{ status, headers, body, text?, isSentBody }` for a replay. The headers have no `Set-Cookie`, and they have `x-idempotent-replayed: true`. `body` has the bytes, or `null` if the status does not allow a body. `text` is the body as a string, if the store has it as text. `isSentBody` is `false` for a record from an earlier version. |
 | `isSetCookieHeader(name)`                        | Returns `true` if the header name is `Set-Cookie`, in any letter case.                                                                                                                                                                                                                                                                              |
-| `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`             | The error text for a key that another request is processing. `conflictErrorResponse` gives a retryable response only for this text.                                                                                                                                                                                                                 |
+| `IDEMPOTENCY_KEY_PROCESSING_MESSAGE`             | Deprecated. The error text for a key that another request is processing. `conflictErrorResponse` gives a retryable response only for this text.                                                                                                                                                                                                     |
 
 ### Response to save
 
@@ -172,12 +174,12 @@ A failed `lookup` or `startProcessing` is logged with `console.error`. A failed 
 
 These functions return an [RFC 9457](https://datatracker.ietf.org/doc/html/rfc9457) problem object. The adapter sends it. For the fields and the error types, see the [Error Reference](/reference/errors).
 
-| Export                                          | Description                                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `missingKeyResponse(options)`                   | The request has no `Idempotency-Key` header.                                       |
-| `keyValidationErrorResponse(error, options)`    | The key is invalid. `error` is the text from `validateIdempotencyKey`.             |
-| `conflictErrorResponse(status, error, options)` | The request has a conflict. `status` and `error` come from `checkLookupConflicts`. |
-| `storeUnavailableResponse(options)`             | The store failed or the circuit breaker is open.                                   |
+| Export                                          | Description                                                                                    |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `missingKeyResponse(options)`                   | The request has no `Idempotency-Key` header.                                                   |
+| `keyValidationErrorResponse(error, options)`    | The key is invalid. `error` is the text from `validateIdempotencyKey`.                         |
+| `conflictErrorResponse(status, error, options)` | Deprecated. The request has a conflict. `status` and `error` come from `checkLookupConflicts`. |
+| `storeUnavailableResponse(options)`             | The store failed or the circuit breaker is open.                                               |
 
 `options.instance` is a unique URI for the error. `missingKeyResponse`, `keyValidationErrorResponse` and `storeUnavailableResponse` also use `options.status`, the HTTP status code. `keyValidationErrorResponse` and `conflictErrorResponse` accept `options.idempotencyKey`.
 
