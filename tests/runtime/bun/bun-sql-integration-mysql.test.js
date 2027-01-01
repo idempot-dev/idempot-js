@@ -18,29 +18,41 @@ import {
 // The dev containers publish MySQL on 3307, while CI uses the default, so the
 // port comes from the same variable the tap suites read.
 const MYSQL_PORT = process.env.MYSQL_PORT ?? "3306";
-const MYSQL_URL = `mysql://idempot:idempot@localhost:${MYSQL_PORT}/test`;
+
+// Only root can create the database of a test.
+const ROOT_OPTIONS = {
+  host: "localhost",
+  port: Number(MYSQL_PORT),
+  user: "root",
+  password: "rootpass",
+  allowPublicKeyRetrieval: true
+};
+
+/**
+ * @param {string} database
+ * @returns {string}
+ */
+function mysqlUrl(database) {
+  return `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`;
+}
 
 describe("BunSqlIdempotencyStore with MySQL", () => {
   let server;
   let port;
   let store;
   let mysqlConnection;
+  let database;
 
   beforeEach(async () => {
-    mysqlConnection = await mysql.createConnection({
-      host: "localhost",
-      port: Number(MYSQL_PORT),
-      user: "idempot",
-      password: "idempot",
-      allowPublicKeyRetrieval: true,
-      database: "test"
-    });
-    // A stopped run can leave the table.
-    await mysqlConnection.query("DROP TABLE IF EXISTS idempotency_records");
+    // The name of the table is fixed, so each test has its own database.
+    database = generateTestId();
+    mysqlConnection = await mysql.createConnection(ROOT_OPTIONS);
+    await mysqlConnection.query(`CREATE DATABASE ${database}`);
+    await mysqlConnection.query(`USE ${database}`);
 
     // Bun >= 1.4 refuses the MySQL caching_sha2_password RSA public-key
     // handshake over insecure connections unless explicitly allowed.
-    store = new BunSqlIdempotencyStore(MYSQL_URL, {
+    store = new BunSqlIdempotencyStore(mysqlUrl(database), {
       allowPublicKeyRetrieval: true
     });
     const app = createApp(store);
@@ -56,7 +68,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
 
   afterEach(async () => {
     await store.close();
-    await mysqlConnection.query("DROP TABLE IF EXISTS idempotency_records");
+    await mysqlConnection.query(`DROP DATABASE ${database}`);
     await mysqlConnection.end();
     server.close();
   });
@@ -193,7 +205,9 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     name: "bun-sql mysql",
     test,
     createStore: () =>
-      new BunSqlIdempotencyStore(MYSQL_URL, { allowPublicKeyRetrieval: true })
+      new BunSqlIdempotencyStore(mysqlUrl(database), {
+        allowPublicKeyRetrieval: true
+      })
   });
 
   test("first request creates record", async () => {
@@ -285,23 +299,19 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
   test("recovers from a stalled setup", async () => {
     await expectRecoveryFromStall(
       (port) =>
-        new BunSqlIdempotencyStore(MYSQL_URL.replace(MYSQL_PORT, port), {
-          allowPublicKeyRetrieval: true,
-          max: 1
-        }),
+        new BunSqlIdempotencyStore(
+          mysqlUrl(database).replace(MYSQL_PORT, port),
+          {
+            allowPublicKeyRetrieval: true,
+            max: 1
+          }
+        ),
       MYSQL_PORT,
       "SHOW INDEX"
     );
   }, 15000);
 
   describe("schema setup", () => {
-    const rootOptions = {
-      host: "localhost",
-      port: Number(MYSQL_PORT),
-      user: "root",
-      password: "rootpass",
-      allowPublicKeyRetrieval: true
-    };
     let log;
 
     beforeEach(() => {
@@ -311,7 +321,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     afterEach(() => log.mockRestore());
 
     function createStore(options) {
-      return new BunSqlIdempotencyStore(MYSQL_URL, {
+      return new BunSqlIdempotencyStore(mysqlUrl(database), {
         allowPublicKeyRetrieval: true,
         ...options
       });
@@ -331,12 +341,9 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
      * @returns {Promise<{stop: () => Promise<void>}>}
      */
     async function createTableSlowly(seconds) {
-      // The user of mysqlConnection can stop only its own connections.
       const connection = await mysql.createConnection({
-        ...rootOptions,
-        user: "idempot",
-        password: "idempot",
-        database: "test"
+        ...ROOT_OPTIONS,
+        database
       });
       const done = connection
         .query(
@@ -418,7 +425,8 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
 
         await sleep(2000);
         const [waiting] = await mysqlConnection.query(
-          "SELECT info FROM information_schema.processlist WHERE state LIKE 'Waiting for%lock' AND info LIKE '%idempotency_records'"
+          "SELECT info FROM information_schema.processlist WHERE state LIKE 'Waiting for%lock' AND db = ?",
+          [database]
         );
         expect(waiting).toEqual([]);
       } finally {
@@ -485,13 +493,12 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     });
 
     test("saves all Unicode text in a latin1 database", async () => {
-      const admin = await mysql.createConnection(rootOptions);
+      const admin = await mysql.createConnection(ROOT_OPTIONS);
       const database = generateTestId();
       await admin.query(`CREATE DATABASE ${database} CHARACTER SET latin1`);
-      const instance = new BunSqlIdempotencyStore(
-        `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`,
-        { allowPublicKeyRetrieval: true }
-      );
+      const instance = new BunSqlIdempotencyStore(mysqlUrl(database), {
+        allowPublicKeyRetrieval: true
+      });
       const text = "😀 日本";
       const response = { status: 200, headers: { "x-name": text }, body: text };
 
@@ -547,20 +554,13 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     // Create the table and the indexes.
     await store.lookup("key", "fp");
     const user = generateTestId();
-    const admin = await mysql.createConnection({
-      host: "localhost",
-      port: Number(MYSQL_PORT),
-      user: "root",
-      password: "rootpass",
-      allowPublicKeyRetrieval: true,
-      database: "test"
-    });
+    const admin = await mysql.createConnection({ ...ROOT_OPTIONS, database });
     await admin.query(`CREATE USER ${user} IDENTIFIED BY 'idempot'`);
     await admin.query(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_records TO ${user}`
     );
     const limited = new BunSqlIdempotencyStore(
-      MYSQL_URL.replace("idempot:", `${user}:`),
+      mysqlUrl(database).replace("root:rootpass", `${user}:idempot`),
       { allowPublicKeyRetrieval: true }
     );
 
@@ -574,7 +574,7 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
       await admin.query("DROP TABLE idempotency_records");
       const log = spyOn(console, "error").mockImplementation(() => {});
       const denied = new BunSqlIdempotencyStore(
-        MYSQL_URL.replace("idempot:", `${user}:`),
+        mysqlUrl(database).replace("root:rootpass", `${user}:idempot`),
         { allowPublicKeyRetrieval: true }
       );
       const lookup = denied.lookup("key", "fp");
@@ -593,18 +593,11 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
 describe("BunSqlIdempotencyStore with the name of another database type", () => {
   test("uses a MySQL database with postgres in its name", async () => {
     const database = `postgres_${generateTestId()}`;
-    const admin = await mysql.createConnection({
-      host: "localhost",
-      port: Number(MYSQL_PORT),
-      user: "root",
-      password: "rootpass",
+    const admin = await mysql.createConnection(ROOT_OPTIONS);
+    await admin.query(`CREATE DATABASE ${database}`);
+    const store = new BunSqlIdempotencyStore(mysqlUrl(database), {
       allowPublicKeyRetrieval: true
     });
-    await admin.query(`CREATE DATABASE ${database}`);
-    const store = new BunSqlIdempotencyStore(
-      `mysql://root:rootpass@localhost:${MYSQL_PORT}/${database}`,
-      { allowPublicKeyRetrieval: true }
-    );
 
     try {
       await expectSavedResponse(store);

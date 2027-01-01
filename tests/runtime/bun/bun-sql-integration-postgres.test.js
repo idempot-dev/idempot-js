@@ -701,7 +701,9 @@ describe("BunSqlIdempotencyStore with PostgreSQL", () => {
       const instances = Array.from(
         { length: 6 },
         () =>
-          new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`)
+          new BunSqlIdempotencyStore(`${POSTGRES_URL}?search_path=${schema}`, {
+            max: 2
+          })
       );
 
       const results = await Promise.allSettled(
