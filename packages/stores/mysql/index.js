@@ -264,7 +264,7 @@ export class MysqlIdempotencyStore {
     // yet. The expiry predicate matches the lookup guard exactly, so every
     // row lookup hides is reclaimable.
     /** @type {any} */
-    const reclaimed = await this.pool.query(
+    const reclaimed = await this.#write(
       `UPDATE \`${this.#escapedTableName}\` SET fingerprint = ?, status = 'processing', expires_at = ?, response_status = NULL, response_headers = NULL, response_body = NULL WHERE \`key\` = ? AND expires_at <= ?`,
       [fingerprint, claim.expiresAt, key, now]
     );
@@ -273,7 +273,7 @@ export class MysqlIdempotencyStore {
     }
 
     try {
-      await this.pool.query(
+      await this.#write(
         `INSERT INTO \`${this.#escapedTableName}\` (\`key\`, fingerprint, status, expires_at) VALUES (?, ?, 'processing', ?)`,
         [key, fingerprint, claim.expiresAt]
       );
@@ -295,7 +295,7 @@ export class MysqlIdempotencyStore {
     await this.#ready();
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
     /** @type {any} */
-    const result = await this.#save(
+    const result = await this.#write(
       `UPDATE \`${this.#escapedTableName}\` SET status = 'complete', response_status = ?, response_headers = ?, response_body = ?, expires_at = COALESCE(?, expires_at) WHERE \`key\` = ? AND expires_at = COALESCE(?, expires_at)`,
       [
         response.status,
@@ -313,15 +313,16 @@ export class MysqlIdempotencyStore {
   }
 
   /**
-   * Run an update, and run it again after a deadlock. Other statements, such as
-   * the purge of an earlier version of the store, can lock the index entry of a
-   * record before its row, and the update locks them in the reverse order.
+   * Run a statement, and run it again after a deadlock. Concurrent claims can
+   * deadlock, also if they have different keys. Other statements, such as the
+   * purge of an earlier version of the store, can lock the index entry of a
+   * record before its row, and an update locks them in the reverse order.
    * MySQL then undoes one of the two statements.
    * @param {string} sql
    * @param {any[]} values
    * @returns {Promise<any>}
    */
-  #save(sql, values) {
+  #write(sql, values) {
     return retryOnMysqlDeadlock(() => this.pool.query(sql, values));
   }
 }
