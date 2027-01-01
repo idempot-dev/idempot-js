@@ -5,9 +5,13 @@
 import { test } from "tap";
 import { runStoreTests } from "../../core/tests/store-adapter-suite.js";
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
+import Database from "better-sqlite3";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
+import sinon from "sinon";
 
 runStoreTests({
   name: "sqlite",
@@ -134,4 +138,180 @@ test("sqlite - a new table rejects an unknown status", async (t) => {
       ),
     { code: "SQLITE_CONSTRAINT_CHECK" }
   );
+});
+
+/**
+ * @param {object} t
+ * @returns {string} the path of a file that does not exist yet
+ */
+function databasePath(t) {
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-lock-"));
+  t.teardown(() => fs.rmSync(workdir, { recursive: true, force: true }));
+  return path.join(workdir, "locked.db");
+}
+
+for (const [method, args] of [
+  ["lookup", ["key", "fp"]],
+  ["startProcessing", ["key", "fp", 60000]]
+]) {
+  test(`sqlite - ${method} waits at most 100 ms for a write lock`, async (t) => {
+    const dbPath = databasePath(t);
+    const store = new SqliteIdempotencyStore({ path: dbPath });
+    const lockHolder = new Database(dbPath);
+    t.teardown(async () => {
+      lockHolder.close();
+      await store.close();
+    });
+    lockHolder.exec("BEGIN IMMEDIATE");
+
+    const start = performance.now();
+    await t.rejects(store[method](...args), { code: "SQLITE_BUSY" });
+    const elapsed = performance.now() - start;
+
+    t.ok(elapsed >= 90, `waits for the lock (${elapsed} ms)`);
+    t.ok(elapsed < 500, `does not use the driver default (${elapsed} ms)`);
+  });
+}
+
+test("sqlite - complete saves the response after another connection releases the lock", async (t) => {
+  const dbPath = databasePath(t);
+  const store = new SqliteIdempotencyStore({ path: dbPath });
+  const lockHolder = new Database(dbPath);
+  t.teardown(async () => {
+    lockHolder.close();
+    await store.close();
+  });
+  const claim = await store.startProcessing("key", "fp", 60000);
+  store.db.pragma("busy_timeout = 150");
+  lockHolder.exec("BEGIN IMMEDIATE");
+  // The attempts must not block the event loop, or this timer is late.
+  const start = performance.now();
+  let released;
+  setTimeout(() => {
+    lockHolder.exec("ROLLBACK");
+    released = performance.now() - start;
+  }, 600);
+
+  const response = { status: 200, headers: {}, body: "saved" };
+  const waits = sinon.spy(store.db, "pragma");
+  await store.complete("key", response, { claim, ttlMs: 60000 });
+
+  t.ok(released < 700, `the event loop runs during the wait (${released} ms)`);
+  t.ok(waits.calledWith("busy_timeout = 0"), "no attempt blocks");
+  t.equal(
+    store.db.pragma("busy_timeout", { simple: true }),
+    150,
+    "keeps the limit of the application"
+  );
+  const { byKey } = await store.lookup("key", "fp");
+  t.same(byKey.response, response);
+});
+
+test("sqlite - complete fails if the lock stays for 5 seconds", async (t) => {
+  const dbPath = databasePath(t);
+  const store = new SqliteIdempotencyStore({ path: dbPath });
+  const lockHolder = new Database(dbPath);
+  const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  t.teardown(async () => {
+    clock.restore();
+    lockHolder.close();
+    await store.close();
+  });
+  lockHolder.exec("BEGIN IMMEDIATE");
+
+  let failedAt;
+  const failure = store
+    .complete("key", { status: 200, headers: {}, body: "" })
+    .catch((error) => {
+      failedAt = Date.now();
+      return error;
+    });
+  await clock.tickAsync(6000);
+
+  t.match(await failure, { code: "SQLITE_BUSY" });
+  t.equal(failedAt, 5000);
+});
+
+test("sqlite - close waits for a response that complete tries to save", async (t) => {
+  const dbPath = databasePath(t);
+  const store = new SqliteIdempotencyStore({ path: dbPath });
+  const other = new Database(dbPath);
+  t.teardown(() => other.close());
+  const claim = await store.startProcessing("key", "fp", 60000);
+  other.exec("BEGIN IMMEDIATE");
+
+  const saved = store.complete(
+    "key",
+    { status: 200, headers: {}, body: "" },
+    { claim, ttlMs: 60000 }
+  );
+  const closed = store.close();
+  t.equal(store.db.open, true, "stays open during the save");
+  other.exec("ROLLBACK");
+  await saved;
+  await closed;
+
+  t.equal(store.db.open, false);
+  t.match(other.prepare("SELECT status FROM idempotency_records").get(), {
+    status: "complete"
+  });
+});
+
+test("sqlite - close does not wait without a pending save", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  await store.startProcessing("key", "fp", 60000);
+  await store.complete("key", { status: 200, headers: {}, body: "" });
+
+  const closed = store.close();
+  t.equal(store.db.open, false);
+  await closed;
+});
+
+test("sqlite - complete does not repeat a statement after another error", async (t) => {
+  const store = new SqliteIdempotencyStore({ path: ":memory:" });
+  t.teardown(() => store.close());
+  store.db.exec("DROP TABLE idempotency_records");
+  const prepare = sinon.spy(store.db, "prepare");
+
+  await t.rejects(
+    store.complete("key", { status: 200, headers: {}, body: "" }),
+    /no such table/
+  );
+  t.equal(prepare.callCount, 1);
+});
+
+test("sqlite - the constructor waits longer for a write lock", async (t) => {
+  const dbPath = databasePath(t);
+  const locked = new Int32Array(new SharedArrayBuffer(4));
+  // The constructor blocks this thread, so another thread releases the lock.
+  const worker = new Worker(
+    `
+      const { workerData } = require("node:worker_threads");
+      const Database = require(workerData.driver);
+      const db = new Database(workerData.dbPath);
+      db.exec("BEGIN IMMEDIATE");
+      Atomics.store(workerData.locked, 0, 1);
+      Atomics.notify(workerData.locked, 0);
+      setTimeout(() => db.close(), 400);
+    `,
+    {
+      eval: true,
+      workerData: {
+        dbPath,
+        driver: createRequire(import.meta.url).resolve("better-sqlite3"),
+        locked
+      }
+    }
+  );
+  const exited = new Promise((resolve, reject) => {
+    worker.once("exit", resolve);
+    worker.once("error", reject);
+  });
+  await Promise.race([Atomics.waitAsync(locked, 0, 0).value, exited]);
+
+  const store = new SqliteIdempotencyStore({ path: dbPath });
+  t.teardown(() => store.close());
+  await exited;
+
+  t.same(await store.lookup("key", "fp"), { byKey: null, byFingerprint: null });
 });
