@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { NAMED_PARTS } from "./mutation-parts.js";
 
 const BASE = "origin/main";
 
@@ -25,10 +26,38 @@ export const PACKAGES = {
   "packages/stores/sqlite": {}
 };
 
-/** The folders in `packages/` that contain the packages. CI has a job for each. */
-export const FOLDERS = [
+/** The folders in `packages/` that contain the packages. */
+const FOLDERS = [
   ...new Set(Object.keys(PACKAGES).map((directory) => directory.split("/")[1]))
 ];
+
+/**
+ * The names that select protected files: each folder, and each part of a folder
+ * that has parts, such as `core/1`.
+ */
+export const TARGETS = FOLDERS.flatMap((folder) => {
+  const named = NAMED_PARTS[folder];
+  const parts = named ? [...named.keys(), named.length] : [];
+  return [folder, ...parts.map((index) => `${folder}/${index + 1}`)];
+});
+
+/**
+ * @param {string} file The path from the root.
+ * @param {string} target One of `TARGETS`.
+ * @returns {boolean}
+ */
+export function isInTarget(file, target) {
+  const [folder, part] = target.split("/");
+  if (!file.startsWith(`packages/${folder}/`)) {
+    return false;
+  }
+  if (part === undefined) {
+    return true;
+  }
+  const named = NAMED_PARTS[folder];
+  const index = named.findIndex((files) => files.includes(file));
+  return Number(part) === (index === -1 ? named.length : index) + 1;
+}
 
 /**
  * @typedef {object} PackageScope
