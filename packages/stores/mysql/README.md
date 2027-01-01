@@ -103,13 +103,13 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 - `connectionString`: MySQL connection string (e.g., `mysql://user:pass@host:port/db`)
 - `host`: MySQL host (default: `localhost`)
 - `port`: MySQL port (default: `3306`)
-- `user`: MySQL user (default: `root`)
+- `user`: MySQL user
 - `password`: MySQL password
 - `database`: MySQL database name
 - `connection`: Object with more `mysql2` pool options. If an option is also at the top level, the top-level value applies. Separate fields, for example `host`, override `connectionString`, also when they are in `connection`.
 - `connectTimeout`: Time limit in milliseconds for a connection attempt (default: `4000`). You can also set it in `connectionString`.
 - `tableName`: Name of the table (default: `idempotency_records`)
-- `pool`: A pool from `mysql2/promise` that the store uses instead of its own. The pool must have `getConnection()`, so a single connection does not work. Set `connectTimeout` on this pool to less than 5 seconds. The default of `mysql2` is 10 seconds, and an attempt that stalls keeps its place in the pool for that time.
+- `pool`: A pool from `mysql2/promise` or `mysql2` that the store uses instead of its own. The pool must have `getConnection()`, so a single connection does not work. Set `connectTimeout` on this pool to less than 5 seconds. The default of `mysql2` is 10 seconds, and an attempt that stalls keeps its place in the pool for that time.
 
 **Pool Options:**
 
@@ -119,11 +119,7 @@ Creates a new MySQL store. Options are passed directly to `mysql2.createPool()`.
 
 See [mysql2 documentation](https://github.com/sidorares/node-mysql2#connection-options) for all available options.
 
-When the store creates its own pool it enables `multipleStatements` so a lookup
-reads the record and the expired keys in one round trip (all values are bound
-placeholders). It sends a second statement only to delete expired records. Pools passed via the `pool` option keep
-mysql2's defaults; lookups then use a single `key = ? OR fingerprint = ?`
-SELECT instead.
+When the store creates its own pool, it enables `multipleStatements`. A lookup then reads the record and the expired keys in one round trip. All values are bound placeholders. On a pool from the `pool` option, a lookup uses two round trips, unless you create the pool with `multipleStatements: true`. If a lookup finds expired records, it sends one more statement to delete them.
 
 ### `store.lookup(key, fingerprint)`
 
@@ -139,7 +135,7 @@ Mark a request as complete with its response data. Updates the record with statu
 
 ### `store.close()`
 
-Close the connection pool. If the database does not reply to a connection attempt, this call fails when `connectTimeout` ends.
+Close the connection pool, also if you supplied it with the `pool` option. If the database does not reply to a connection attempt, this call fails when `connectTimeout` ends.
 
 ## TypeScript Support
 

@@ -135,7 +135,8 @@ export class MysqlIdempotencyStore {
   }
 
   /**
-   * Close the database connection
+   * Close all connections of the store. This also ends a pool that the
+   * application supplied.
    * @returns {Promise<void>}
    */
   async close() {
