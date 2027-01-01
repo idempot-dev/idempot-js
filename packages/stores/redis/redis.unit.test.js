@@ -329,6 +329,56 @@ test("RedisIdempotencyStore - lookup ignores a fingerprint entry of an earlier r
 
   t.equal(await client.get("fingerprint:fp-1"), "key-1");
   t.equal((await store.lookup("key-2", "fp-1")).byFingerprint, null);
+  t.equal((await store.lookup("key-1", "fp-1")).byFingerprint, null);
+});
+
+test("RedisIdempotencyStore - lookup reads the record again if the index has the same key", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("key-1", "fp-1", 60000);
+
+  const { byKey, byFingerprint } = await store.lookup("key-1", "fp-1");
+
+  t.equal(byKey?.key, "key-1");
+  t.same(byFingerprint, byKey);
+  t.equal(client.get.callCount, 1);
+});
+
+test("RedisIdempotencyStore - lookup finds a record by fingerprint that starts after the read by key", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("key-1", "fp-1", 60000);
+  client.pipeline = () => ({
+    get() {},
+    exec: async () => [
+      [null, null],
+      [null, "key-1"]
+    ]
+  });
+
+  const { byKey, byFingerprint } = await store.lookup("key-1", "fp-1");
+
+  t.equal(byKey, null);
+  t.equal(byFingerprint?.key, "key-1");
+});
+
+test("RedisIdempotencyStore - lookup does not find a record with an empty key by its fingerprint", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+  await store.startProcessing("", "fp-1", 60000);
+
+  for (const key of ["", "key-2"]) {
+    t.equal((await store.lookup(key, "fp-1")).byFingerprint, null);
+  }
+});
+
+test("RedisIdempotencyStore - lookup does not read a record without a fingerprint entry", async (t) => {
+  const client = createFakeRedisClient();
+  const store = new RedisIdempotencyStore({ client });
+
+  await store.lookup("key-1", "fp-1");
+
+  t.equal(client.get.callCount, 0);
 });
 
 test("RedisIdempotencyStore - lookup handles deleted fingerprint record", async (t) => {
