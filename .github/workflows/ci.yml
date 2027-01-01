@@ -44,7 +44,7 @@ jobs:
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             echo "$files"
             mutation=true
-            if ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+            if ! grep -qvE '^(docs|openspec)/|\.md$' <<< "$files"; then
               code=false
               mutation=false
               grep -qx 'SPEC\.md' <<< "$files" || spec=false
