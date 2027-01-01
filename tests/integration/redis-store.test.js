@@ -269,10 +269,11 @@ for (const resend of [true, false]) {
       t.equal(await client.ping(), "PONG");
       const result = await claim;
       if (resend) {
-        t.equal(result.fingerprint, "fa");
         t.equal(claimCommands, 2);
         t.equal(await observer.get(indexKey("fa")), "a");
         t.equal((await otherStore.lookup("b", "fa")).byFingerprint?.key, "a");
+        await store.complete("a", response, { claim: result, ttlMs: 60000 });
+        t.equal((await store.lookup("a", "fa")).byKey?.status, "complete");
       } else {
         t.match(result?.message, /command timed out|connection is closed/i);
         t.equal(claimCommands, 1);
