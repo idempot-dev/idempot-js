@@ -332,6 +332,26 @@ describe("BunSqlIdempotencyStore", () => {
     });
   });
 
+  test("on MySQL, claims a key when each statement first ends in a deadlock", async () => {
+    const mysqlStore = new BunSqlIdempotencyStore(
+      "mysql://user:pass@localhost:3306/test"
+    );
+    replaceConnections(mysqlStore, async () => []);
+    await mysqlStore.lookup("key", "fp");
+    const sent = [];
+    mysqlStore.db.unsafe = async (sql) => {
+      sent.push(sql.split(" ")[0]);
+      if (sent.length % 2 === 1) {
+        throw Object.assign(new Error("Deadlock found"), { errno: 1213 });
+      }
+      return { affectedRows: 0 };
+    };
+
+    await mysqlStore.startProcessing("key", "fp", 60000);
+
+    expect(sent).toEqual(["UPDATE", "UPDATE", "INSERT", "INSERT"]);
+  });
+
   describe("complete", () => {
     test.each([
       ["three times if each update ends in a deadlock", 1213, 3],

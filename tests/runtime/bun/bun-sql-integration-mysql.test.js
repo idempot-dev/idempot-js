@@ -118,6 +118,53 @@ describe("BunSqlIdempotencyStore with MySQL", () => {
     expect((await store.lookup("a", "fa")).byKey?.response).toEqual(response);
   });
 
+  test("one of two claims succeeds when MySQL ends the other because of a deadlock", async () => {
+    await store.lookup("a", "fa");
+
+    // Both claims wait for the row of a third one. When that row disappears,
+    // each claim gets a lock that the other one must wait for.
+    const bothInsert = Promise.withResolvers();
+    const rowExists = Promise.withResolvers();
+    const errors = [];
+    let inserts = 0;
+    const { db } = store;
+    const { unsafe } = db;
+    db.unsafe = async (sql, values) => {
+      if (sql.startsWith("INSERT")) {
+        if (++inserts === 2) {
+          bothInsert.resolve();
+        }
+        await rowExists.promise;
+      }
+      return unsafe(sql, values).catch((error) => {
+        errors.push(error.errno);
+        throw error;
+      });
+    };
+    const claims = Promise.allSettled([
+      store.startProcessing("a", "fa", 60000),
+      store.startProcessing("a", "fa", 60000)
+    ]);
+    await bothInsert.promise;
+    await mysqlConnection.beginTransaction();
+    await mysqlConnection.query(
+      "INSERT INTO idempotency_records (`key`, fingerprint, status, expires_at) VALUES ('a', 'fa', 'processing', 1)"
+    );
+    rowExists.resolve();
+    await sleep(200);
+    await mysqlConnection.rollback();
+    const results = await claims;
+    db.unsafe = unsafe;
+
+    expect(errors).toEqual([1213, 1062]);
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      "fulfilled",
+      "rejected"
+    ]);
+    const { reason } = results.find(({ status }) => status === "rejected");
+    expect(reason.name).toBe("IdempotencyKeyExistsError");
+  });
+
   test.each([
     ["in progress", 30000],
     ["expired", 1]
