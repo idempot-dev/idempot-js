@@ -176,6 +176,12 @@ test("prepareMysqlTable - gives another error to the caller", async (t) => {
   t.equal(statements.length, 2);
 });
 
+test("prepareMysqlTable - gives a rejection without an error to the caller", async (t) => {
+  const { statements, error } = await prepare(t, () => Promise.reject(null));
+  t.equal(error, null);
+  t.equal(statements.length, 2);
+});
+
 for (const first of [1, "1"]) {
   test(`prepareMysqlTable - accepts complete indexes with the position ${JSON.stringify(first)}`, async (t) => {
     const { statements, logs } = await prepare(t, () => [
@@ -289,6 +295,18 @@ test("createPostgresIndexes - logs the indexes that are still missing", async (t
   );
   t.equal(error.message, "lock timeout");
   t.equal(error.client, undefined);
+});
+
+test("createPostgresIndexes - logs the names of all missing indexes", async (t) => {
+  const { logs } = await createIndexes(t, {
+    create: rejectWith("lock timeout")
+  });
+  t.same(
+    logs.map(([message]) => message),
+    [
+      "The idempotency store is slower, because indexes are missing: idx_fingerprint, idx_expires_at"
+    ]
+  );
 });
 
 test("createPostgresIndexes - logs nothing if another instance created the indexes", async (t) => {

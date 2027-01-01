@@ -7,6 +7,11 @@ test("defaultOptions - has the default key length limits", (t) => {
   t.end();
 });
 
+test("defaultOptions - excludes no field from the fingerprint", (t) => {
+  t.strictSame(defaultOptions.excludeFields, []);
+  t.end();
+});
+
 test("defaultOptions - has the default of each resilience option", (t) => {
   t.strictSame(defaultOptions.resilience, {
     timeoutMs: 500,
