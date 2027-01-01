@@ -432,6 +432,11 @@ test("getCachedResponse - returns cached response when complete", (t) => {
   t.end();
 });
 
+test("getCachedResponse - returns null when the key has no record", (t) => {
+  t.equal(getCachedResponse({ byKey: null, byFingerprint: null }), null);
+  t.end();
+});
+
 test("getCachedResponse - returns null when not complete", (t) => {
   const lookup = {
     byKey: { status: "processing" },
