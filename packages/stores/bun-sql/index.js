@@ -18,13 +18,11 @@ import {
   MYSQL_LOCK_ERRORS,
   POSTGRES_LOCK_NOT_AVAILABLE,
   SQLITE_SCHEMA,
-  createPostgresIndexes,
-  createPostgresTableSql,
-  toClaimError,
-  toRecord
+  toClaimError
 } from "@idempot/core/sql-store";
 import { CONNECT_TIMEOUT_MS, StoreSetup } from "@idempot/core/store-setup";
 import { mysql } from "./mysql.js";
+import { postgres } from "./postgres.js";
 import { sqlite } from "./sqlite.js";
 
 // Bun opens a string without the slashes, such as mysql:3306/app, as PostgreSQL.
@@ -39,9 +37,6 @@ const CONNECT_TIMEOUT_OPTIONS = [
   "connect_timeout"
 ];
 
-// The setup tries again after a lock error, so an attempt can be short.
-const TABLE_LOCK_TIMEOUT_MS = 100;
-
 // bun:sqlite is synchronous, so the wait for a lock blocks the event loop, and
 // the waits of concurrent operations add up. With this value, the three attempts
 // of a single lookup and the delays between them take approximately the default
@@ -49,26 +44,6 @@ const TABLE_LOCK_TIMEOUT_MS = 100;
 const SQLITE_BUSY_TIMEOUT_MS = 100;
 
 const LOCK_ERRORS = [...MYSQL_LOCK_ERRORS, POSTGRES_LOCK_NOT_AVAILABLE];
-
-/**
- * Limit the wait of a PostgreSQL statement for a lock. Without a limit, a
- * blocked statement stays on the server after its connection closes.
- * @param {string} statement
- * @param {number} lockTimeoutMs
- * @returns {string}
- */
-function withLockLimit(statement, lockTimeoutMs) {
-  return `SET LOCAL lock_timeout = '${lockTimeoutMs}ms'; ${statement}`;
-}
-
-/**
- * @param {any} result - of a write on PostgreSQL
- * @returns {number} the number of rows
- */
-function writtenRows(result) {
-  // Bun 1.3 does not set affectedRows on PostgreSQL.
-  return Number(result.count);
-}
 
 /**
  * @typedef {Object} BunSqlIdempotencyStoreOptions
@@ -108,6 +83,12 @@ export class BunSqlIdempotencyStore {
   /** @type {BunSqlIdempotencyStoreOptions} */
   #options;
 
+  /**
+   * The statements of the database type. `lookup`, `claim` and `saveResponse`
+   * take `this.db`. SQLite has no `prepareTable`.
+   */
+  #database;
+
   #setup = new StoreSetup(LOCK_ERRORS);
 
   /**
@@ -118,6 +99,7 @@ export class BunSqlIdempotencyStore {
     this.isSqlite = this.isSqliteConnection(connectionString);
     this.isMySQL = this.isMySqlConnection(connectionString);
     this.isPostgres = this.isPostgresConnection(connectionString);
+    this.#database = this.isSqlite ? sqlite : this.isMySQL ? mysql : postgres;
     this.#connectionString = connectionString;
     this.#options = CONNECT_TIMEOUT_OPTIONS.some(
       (name) => options[name] !== undefined
@@ -238,20 +220,12 @@ export class BunSqlIdempotencyStore {
     if (this.isSqlite) {
       return;
     }
-    return this.#setup.ready(async () => {
-      if (this.isMySQL) {
-        return mysql.prepareTable(
-          (work) => this.#onSetupConnection(work),
-          () => this.#setup.closed
-        );
-      }
-      const postgresIndexes = await this.#onSetupConnection(
-        (connection, retryLocked) =>
-          retryLocked(() => this.#preparePostgresTable(connection))
-      );
-      // Operations do not wait for the indexes.
-      void this.#createPostgresIndexes(postgresIndexes);
-    });
+    return this.#setup.ready(() =>
+      this.#database.prepareTable(
+        (work) => this.#onSetupConnection(work),
+        () => this.#setup.closed
+      )
+    );
   }
 
   /**
@@ -277,85 +251,6 @@ export class BunSqlIdempotencyStore {
   }
 
   /**
-   * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<string[]>} the names of the indexes that existed
-   */
-  async #preparePostgresTable(connection) {
-    // The CREATE statements need more privileges, and CREATE INDEX locks the
-    // table, also when the index exists.
-    const indexes = await this.#postgresIndexes(connection);
-    // The primary key is also an index, so no index means no table.
-    if (indexes.length === 0) {
-      await this.#createPostgresTable(connection);
-    }
-
-    return indexes;
-  }
-
-  /**
-   * Create the missing indexes, each on its own connection with its own limit.
-   * @param {string[]} existing - names of the indexes that exist
-   * @returns {Promise<void>} never rejects
-   */
-  #createPostgresIndexes(existing) {
-    return createPostgresIndexes(existing, {
-      table: "idempotency_records",
-      create: (statement, lockTimeoutMs) =>
-        this.#onSetupConnection((connection) =>
-          connection.unsafe(withLockLimit(statement, lockTimeoutMs))
-        ),
-      findIndexes: () =>
-        this.#onSetupConnection((connection) =>
-          this.#postgresIndexes(connection)
-        ),
-      isClosed: () => this.#setup.closed
-    });
-  }
-
-  /**
-   * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<string[]>} the names of the indexes of the table in the
-   *   schema where CREATE TABLE puts it
-   */
-  async #postgresIndexes(connection) {
-    const rows = await connection.unsafe(
-      `SELECT indexname AS name
-       FROM pg_indexes
-       WHERE schemaname = current_schema()
-         AND tablename = 'idempotency_records'`
-    );
-    return rows.map(({ name }) => name);
-  }
-
-  /**
-   * @param {import("bun").ReservedSQL} connection
-   * @returns {Promise<void>}
-   */
-  async #createPostgresTable(connection) {
-    try {
-      await connection.unsafe(
-        withLockLimit(
-          createPostgresTableSql("idempotency_records"),
-          TABLE_LOCK_TIMEOUT_MS
-        )
-      );
-    } catch (error) {
-      // The table can exist here: another instance created it at the same
-      // time, or the user can use the table but not create it.
-      const tables = await connection
-        .unsafe(
-          `SELECT 1 FROM information_schema.tables
-           WHERE table_schema = current_schema()
-             AND table_name = 'idempotency_records'`
-        )
-        .catch(() => []);
-      if (tables.length === 0) {
-        throw error;
-      }
-    }
-  }
-
-  /**
    * Close the database connection
    * @returns {Promise<void>}
    */
@@ -376,39 +271,7 @@ export class BunSqlIdempotencyStore {
    */
   async lookup(key, fingerprint) {
     await this.#ready();
-    const now = Date.now();
-
-    if (this.isSqlite) {
-      return sqlite.lookup(this.db, key, fingerprint, now);
-    }
-    if (this.isMySQL) {
-      return mysql.lookup(this.db, key, fingerprint, now);
-    }
-
-    // PostgreSQL doesn't support LIMIT in DELETE, use subquery. Without the
-    // ORDER BY, PostgreSQL can read the whole table in each lookup after a
-    // purge of many records, until it updates the statistics of the table.
-    // Without "+ 0", it can read all expired records for the same reason.
-    await this.db.unsafe(
-      "DELETE FROM idempotency_records WHERE key IN (SELECT key FROM idempotency_records WHERE expires_at <= $1 ORDER BY expires_at LIMIT 10) AND expires_at + 0 <= $1",
-      [now]
-    );
-
-    // The expiry guard on each SELECT keeps expired records invisible
-    // even when more rows are expired than the purge batch of 10.
-    const [byKeyResult, byFingerprintResult] = await Promise.all([
-      this.db.unsafe(
-        'SELECT * FROM idempotency_records WHERE "key" = $1 AND expires_at > $2',
-        [key, now]
-      ),
-      this
-        .db`SELECT * FROM idempotency_records WHERE fingerprint = ${fingerprint} AND expires_at > ${now}`
-    ]);
-
-    return {
-      byKey: toRecord(byKeyResult[0]),
-      byFingerprint: toRecord(byFingerprintResult[0])
-    };
+    return this.#database.lookup(this.db, key, fingerprint, Date.now());
   }
 
   /**
@@ -429,39 +292,17 @@ export class BunSqlIdempotencyStore {
     // expiry predicate matches the lookup guard exactly, so every row lookup
     // hides is reclaimable.
     try {
-      if (this.isSqlite) {
-        sqlite.claim(this.db, key, fingerprint, claim.expiresAt, now);
-      } else if (this.isMySQL) {
-        await mysql.claim(this.db, key, fingerprint, claim.expiresAt, now);
-      } else {
-        await this.#claimOnPostgres(key, fingerprint, claim.expiresAt, now);
-      }
+      await this.#database.claim(
+        this.db,
+        key,
+        fingerprint,
+        claim.expiresAt,
+        now
+      );
     } catch (error) {
       throw toClaimError(error, key);
     }
     return claim;
-  }
-
-  /**
-   * @param {string} key
-   * @param {string} fingerprint
-   * @param {number} expiresAt
-   * @param {number} now
-   * @returns {Promise<void>}
-   */
-  async #claimOnPostgres(key, fingerprint, expiresAt, now) {
-    const reclaimed = await this.db.unsafe(
-      `UPDATE idempotency_records SET fingerprint = $2, status = 'processing', expires_at = $3, response_status = NULL, response_headers = NULL, response_body = NULL WHERE "key" = $1 AND expires_at <= $4`,
-      [key, fingerprint, expiresAt, now]
-    );
-    if (writtenRows(reclaimed) > 0) {
-      return;
-    }
-
-    await this.db.unsafe(
-      `INSERT INTO idempotency_records ("key", fingerprint, status, expires_at) VALUES ($1, $2, 'processing', $3)`,
-      [key, fingerprint, expiresAt]
-    );
   }
 
   /**
@@ -476,41 +317,12 @@ export class BunSqlIdempotencyStore {
   async complete(key, response, claimed) {
     await this.#ready();
     const expiresAt = claimed ? Date.now() + claimed.ttlMs : null;
-    const saved = await this.#saveResponse(key, response, {
+    const saved = await this.#database.saveResponse(this.db, key, response, {
       expiresAt,
       claimedAt: claimed?.claim.expiresAt ?? null
     });
     if (!saved) {
       throw claimed ? claimLostError(key) : missingRecordError(key);
     }
-  }
-
-  /**
-   * @param {string} key
-   * @param {StoredResponse} response
-   * @param {{expiresAt: number | null, claimedAt: number | null}} times - the new expiry time, and the
-   *   expiry time that the record must have. With `null`, the record keeps its time and can have any.
-   * @returns {Promise<boolean>} whether the record exists and has the response
-   */
-  async #saveResponse(key, response, times) {
-    if (this.isSqlite) {
-      return sqlite.saveResponse(this.db, key, response, times);
-    }
-    if (this.isMySQL) {
-      return mysql.saveResponse(this.db, key, response, times);
-    }
-
-    const result = await this.db.unsafe(
-      `UPDATE idempotency_records SET status = 'complete', response_status = $1, response_headers = $2, response_body = $3, expires_at = COALESCE($4, expires_at) WHERE "key" = $5 AND expires_at = COALESCE($6, expires_at)`,
-      [
-        response.status,
-        JSON.stringify(response.headers),
-        response.body,
-        times.expiresAt,
-        key,
-        times.claimedAt
-      ]
-    );
-    return writtenRows(result) > 0;
   }
 }

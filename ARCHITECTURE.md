@@ -252,6 +252,7 @@ All storage backends implement the `IdempotencyStore` interface. Each has differ
 - Supports SQLite, PostgreSQL, and MySQL via connection string
 - Auto-detects adapter from URL format
 - Maximum performance for Bun environment
+- `index.js` selects the database and applies the claim rules. `sqlite.js`, `mysql.js` and `postgres.js` contain the statements of each database
 
 ## Request Flow
 
