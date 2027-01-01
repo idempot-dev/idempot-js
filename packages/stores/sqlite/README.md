@@ -13,10 +13,6 @@ npm install @idempot/sqlite-store better-sqlite3
 ```javascript
 import { SqliteIdempotencyStore } from "@idempot/sqlite-store";
 
-// In-memory (development)
-const store = new SqliteIdempotencyStore({ path: ":memory:" });
-
-// Persistent file
 const store = new SqliteIdempotencyStore({ path: "./idempotency.db" });
 
 // Close on shutdown
@@ -25,6 +21,16 @@ process.on("SIGINT", () => {
   process.exit(0);
 });
 ```
+
+For development, you can keep the records in memory. They are lost when the process stops:
+
+```javascript
+const store = new SqliteIdempotencyStore({ path: ":memory:" });
+```
+
+## Stored keys
+
+The `key` column contains a hash of the method, the path, the user and the idempotency key. You cannot find a record by the key that the client sent. See [Upgrade to records for each route](https://js.idempot.dev/guide/configuration#upgrade-to-records-for-each-route).
 
 ## API
 
