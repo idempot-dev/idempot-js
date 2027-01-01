@@ -1,4 +1,5 @@
 /**
+ * @typedef {import("@idempot/core").IdempotencyClaimLostError} IdempotencyClaimLostError
  * @typedef {import("@idempot/core").IdempotencyRecord} IdempotencyRecord
  * @typedef {import("@idempot/core").IdempotencyStore} IdempotencyStore
  * @typedef {import("@idempot/core").LookupResult} LookupResult
@@ -6,7 +7,11 @@
  */
 
 import Database from "better-sqlite3";
-import { IdempotencyClaimLostError } from "@idempot/core";
+import {
+  claimLostError,
+  createClaim,
+  missingRecordError
+} from "@idempot/core/store-claim";
 import { SQLITE_SCHEMA, toClaimError, toRecord } from "@idempot/core/sql-store";
 
 /**
@@ -88,9 +93,7 @@ export class SqliteIdempotencyStore {
    */
   async startProcessing(key, fingerprint, ttlMs, lock) {
     const now = Date.now();
-    // Each claim of a key has a later time than the claim before it, so the
-    // time identifies the claim.
-    const claim = { expiresAt: now + (lock?.lockTtlMs ?? ttlMs) };
+    const claim = createClaim(now, ttlMs, lock);
 
     // Reclaim an expired row unconditionally, so a same-key retry after
     // expiry succeeds even when the purge batch has not reached the row
@@ -159,9 +162,7 @@ export class SqliteIdempotencyStore {
       );
 
     if (result.changes === 0) {
-      throw claimed
-        ? new IdempotencyClaimLostError(`Claim lost for key: ${key}`)
-        : new Error(`No record found for key: ${key}`);
+      throw claimed ? claimLostError(key) : missingRecordError(key);
     }
   }
 }
