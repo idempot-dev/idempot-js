@@ -126,12 +126,8 @@ export function captureNodeResponse(
     const [chunk, encoding] = args;
     const recorded = chunks.length;
     if (typeof chunk === "string") {
-      chunks.push(
-        Buffer.from(
-          chunk,
-          typeof encoding === "string" ? /** @type {any} */ (encoding) : "utf8"
-        )
-      );
+      // If the second argument is a callback, Buffer.from uses UTF-8.
+      chunks.push(Buffer.from(chunk, encoding));
     } else if (chunk instanceof Uint8Array) {
       chunks.push(Buffer.from(chunk));
     }
