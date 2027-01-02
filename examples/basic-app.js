@@ -8,7 +8,7 @@ const app = new Hono();
 const store = new SqliteIdempotencyStore({ path: ":memory:" });
 
 // Basic usage with default options (optional idempotency-key)
-app.post("/orders", idempotency({ store }), async (c) => {
+app.post("/orders", idempotency({ store, required: false }), async (c) => {
   // Simulate order creation
   const body = await c.req.json();
   const orderId = ulid();
@@ -42,7 +42,7 @@ app.post("/payments", idempotency({ store }), async (c) => {
   );
 });
 
-// Custom header name
+// Transfers use the standard Idempotency-Key header
 app.post(
   "/transfers",
   idempotency({
@@ -116,19 +116,19 @@ serve(
     console.log("# Create order (optional idempotency-key)");
     console.log("curl -X POST http://localhost:3000/orders \\");
     console.log('  -H "Content-Type: application/json" \\');
-    console.log('  -H "idempotency-key: order-123" \\');
+    console.log('  -H "idempotency-key: demo-order-000000000001" \\');
     console.log('  -d \'{"item": "widget", "quantity": 5}\'');
     console.log("");
     console.log("# Replay - same key and body returns cached response");
     console.log("curl -X POST http://localhost:3000/orders \\");
     console.log('  -H "Content-Type: application/json" \\');
-    console.log('  -H "idempotency-key: order-123" \\');
+    console.log('  -H "idempotency-key: demo-order-000000000001" \\');
     console.log('  -d \'{"item": "widget", "quantity": 5}\'');
     console.log("");
     console.log("# Payment (required idempotency-key)");
     console.log("curl -X POST http://localhost:3000/payments \\");
     console.log('  -H "Content-Type: application/json" \\');
-    console.log('  -H "idempotency-key: payment-456" \\');
+    console.log('  -H "idempotency-key: demo-payment-000000000456" \\');
     console.log('  -d \'{"amount": 100, "currency": "USD"}\'');
     console.log("");
   }

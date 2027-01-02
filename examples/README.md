@@ -59,13 +59,13 @@ Then test with curl:
 # Create order (optional idempotency-key)
 curl -X POST http://localhost:3000/orders \
   -H "Content-Type: application/json" \
-  -H "idempotency-key: order-123" \
+  -H "idempotency-key: demo-order-000000000001" \
   -d '{"item": "widget", "quantity": 5}'
 
 # Replay - same key and body returns cached response
 curl -X POST http://localhost:3000/orders \
   -H "Content-Type: application/json" \
-  -H "idempotency-key: order-123" \
+  -H "idempotency-key: demo-order-000000000001" \
   -d '{"item": "widget", "quantity": 5}'
 ```
 
@@ -121,10 +121,10 @@ redis-server
 
 ### PostgreSQL
 
-Run the setup script to create the required table:
+Run the setup script to start a local PostgreSQL container. The store creates its own table.
 
 ```bash
-psql -d your_database -f examples/postgres-setup.sh
+bash examples/postgres-setup.sh
 ```
 
 ## Feature Demonstrations
